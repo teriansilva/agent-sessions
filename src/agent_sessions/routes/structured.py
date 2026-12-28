@@ -59,7 +59,7 @@ import asyncio
 import logging
 import re
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from .. import (
@@ -77,7 +77,8 @@ from .. import (
     shares,
     structured_runtime,
 )
-from ..api_errors import api_error
+from ..api_errors import api_error, from_said, request_language
+from ..error_text import said, said_with
 
 log = logging.getLogger("agent_sessions.routes.structured")
 
@@ -102,6 +103,14 @@ async def _json(request: Request, allowed: set[str], required: set[str]) -> dict
     return body
 
 
+def _localized(request: Request, body: dict) -> dict:
+    """A refusal's body in the reader's language (#2614 L2 F): English for an in-process call (HQ,
+    a drive), so what HQ reads and stages stays English. Its codes stay codes."""
+    from .. import view_text
+
+    return view_text.localize(body, request_language(request))
+
+
 def _revision(value: object) -> int | None:
     if value is None:
         return None
@@ -120,7 +129,7 @@ def _specialist(raw: object) -> tuple[str, int] | None:
     try:
         parsed = specialist_launch.parse(raw["id"], raw["version"])
     except specialist_launch.Refused as exc:
-        raise HTTPException(status_code=422, detail=exc.detail) from None
+        raise from_said(422, exc.detail) from None
     if parsed is None:  # an empty `{id, version}` is not "no specialist"
         raise api_error(422, "errors.structured.specialistInvalid")
     return parsed
@@ -138,7 +147,7 @@ async def _run(coroutine):
     try:
         return await coroutine
     except structured_runtime.StructuredError as exc:
-        raise HTTPException(status_code=exc.status, detail=exc.detail) from None
+        raise from_said(exc.status, exc.detail) from None
 
 
 def _peer_authors(app: FastAPI, session_key: str) -> dict:
@@ -214,20 +223,21 @@ def _drive_binding(request: Request, verb: str) -> dict | None:
         return None
     binding = session_driver.binding_of(request.scope.get(asgi_call.DRIVE))
     if binding is None or binding["verb"] != verb:
-        raise HTTPException(
-            status_code=403, detail="HQ reaches an API session only through a drive request"
-        )
+        raise api_error(403, "errors.structured.driveRequestOnly")
     return binding
 
 
-def _refused(detail: str, *, grant: bool) -> JSONResponse:
+def _refused(request: Request, detail: str, *, grant: bool) -> JSONResponse:
     """A drive request refused before anything was claimed. ``grant``: the act's own grant refused
     it (the card returns to the Commander, `ask_operations._route_once`); else the driver moved
     (a closed reason the catalog reads as stale)."""
     if grant:
-        return JSONResponse({"detail": detail, "act_refused": True}, status_code=409)
+        return JSONResponse(
+            {**_localized(request, {"detail": detail}), "act_refused": True}, status_code=409
+        )
+    words = said_with(f"not sent: {detail}", "errorsApiSessions.route.notSent", "reason", detail)
     return JSONResponse(
-        {"detail": f"not sent: {detail}", "reason": session_driver.REFUSED_REASON},
+        {**_localized(request, {"detail": words}), "reason": session_driver.REFUSED_REASON},
         status_code=409,
     )
 
@@ -304,17 +314,23 @@ async def _take_over(key: str) -> None:
 
 
 def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
-    async def _drive_failed(key: str, drive: dict, refused: dict, exc, act: bool) -> JSONResponse:
+    async def _drive_failed(
+        request: Request, key: str, drive: dict, refused: dict, exc, act: bool
+    ) -> JSONResponse:
         """A drive turn or interrupt the runtime refused: by the act's grant (back to the
         Commander), by the driver check at admission, or by the worker at its claim (the tokens
         were replaced by a take-over or an adoption: re-read why)."""
         if refused["grant"]:
-            return _refused(refused["grant"], grant=True)
+            return _refused(request, refused["grant"], grant=True)
         if refused["why"]:
-            return _refused(refused["why"], grant=False)
+            return _refused(request, refused["why"], grant=False)
         if getattr(exc, "reason", None) == native_ipc.AUTHORITY_WITHDRAWN:
             _ok, why = await asyncio.to_thread(session_driver.check, key, drive)
-            return _refused(why or "its authority was withdrawn before it was claimed", grant=False)
+            withdrawn = said(
+                "its authority was withdrawn before it was claimed",
+                "errorsApiSessions.route.authorityWithdrawn",
+            )
+            return _refused(request, why or withdrawn, grant=False)
         if act and exc.status == 409:
             # The act's class at the boundary (#2397): an unattended send is refused in a session
             # that skips permission prompts, and that is a session whose send is *external*.
@@ -323,8 +339,15 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             except Exception:  # noqa: BLE001 — the runtime's own refusal stands
                 bypass = False
             if bypass:
-                return _refused("this session skips permission prompts now", grant=False)
-        raise HTTPException(status_code=exc.status, detail=exc.detail)
+                return _refused(
+                    request,
+                    said(
+                        "this session skips permission prompts now",
+                        "errorsApiSessions.route.skipsPromptsNow",
+                    ),
+                    grant=False,
+                )
+        raise from_said(exc.status, exc.detail)
 
     async def _drive_send(key: str, body: dict, drive: dict, request: Request) -> JSONResponse:
         """HQ's ``session.send`` (#2397): one turn, its id derived from the card, admitted by the
@@ -332,9 +355,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         only, plus (#2572) exactly the copies of the files its OWN card bound, as the card
         recorded them before this call: never any other upload."""
         if any(body.get(k) is not None for k in ("reply_to", "expected_revision")):
-            raise HTTPException(status_code=422, detail="a drive send is its text only")
+            raise api_error(422, "errors.structured.driveSendTextOnly")
         if body["operation_id"] != session_driver.send_operation_id(drive["pid"]):
-            raise HTTPException(status_code=422, detail="a drive send uses its card's turn id")
+            raise api_error(422, "errors.structured.driveSendCardTurnId")
         attachments = body.get("attachments")
         if attachments is not None:
             from .. import ask_proposals
@@ -350,9 +373,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
                 and isinstance(attachments, list)
                 and attachments == row.get("copies")
             ):
-                raise HTTPException(
-                    status_code=422, detail="a drive send carries only the files its card copied"
-                )
+                raise api_error(422, "errors.structured.driveSendCardFiles")
         act_admit = request.scope.get(asgi_call.ACT_ADMIT)
         guard, refused = session_driver.guard(
             key, drive, act_admit=act_admit, attended=act_admit is None
@@ -372,12 +393,12 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
                 execution_admission=guard,
             )
         except structured_runtime.StructuredError as exc:
-            return await _drive_failed(key, drive, refused, exc, act_admit is not None)
+            return await _drive_failed(request, key, drive, refused, exc, act_admit is not None)
         return JSONResponse(out, status_code=202 if out.get("state") == "running" else 200)
 
     async def _drive_interrupt(key: str, body: dict, drive: dict, request: Request) -> JSONResponse:
         if body["operation_id"] != session_driver.interrupt_operation_id(drive["pid"]):
-            raise HTTPException(status_code=422, detail="a drive interrupt uses its card's id")
+            raise api_error(422, "errors.structured.driveInterruptCardId")
         act_admit = request.scope.get(asgi_call.ACT_ADMIT)
         guard, refused = session_driver.guard(
             key, drive, act_admit=act_admit, attended=act_admit is None
@@ -390,15 +411,15 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
                 execution_admission=guard,
             )
         except structured_runtime.StructuredError as exc:
-            return await _drive_failed(key, drive, refused, exc, False)
+            return await _drive_failed(request, key, drive, refused, exc, False)
         return JSONResponse(out, status_code=202)
 
-    async def _drive_withdraw(key: str, body: dict, drive: dict) -> JSONResponse:
+    async def _drive_withdraw(key: str, body: dict, drive: dict, request: Request) -> JSONResponse:
         """HQ withdraws a queued turn HQ itself sent (#2397). It adds nothing to the session, so
         the driver check at the route suffices (the invariant says so); the turn must be one of
         HQ's drive sends."""
         if body["operation_id"] != session_driver.withdraw_operation_id(drive["pid"]):
-            raise HTTPException(status_code=422, detail="a drive withdraw uses its card's id")
+            raise api_error(422, "errors.structured.driveWithdrawCardId")
         snap = await _run(structured_runtime.snapshot(key))
         turn = next(
             (t for t in snap.get("turns") or [] if t.get("turn_id") == body["queued_turn_id"]),
@@ -410,10 +431,10 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             or not isinstance(rid, str)
             or (body["queued_turn_id"] != session_driver.send_operation_id(rid))
         ):
-            raise HTTPException(status_code=422, detail="HQ withdraws only a message HQ sent")
+            raise api_error(422, "errors.structured.driveWithdrawOwnOnly")
         ok, why = await asyncio.to_thread(session_driver.check, key, drive)
         if not ok:
-            return _refused(why, grant=False)
+            return _refused(request, why, grant=False)
         return JSONResponse(await _run(structured_runtime.withdraw(key, **body)), status_code=202)
 
     @app.post("/api/sessions/{sid}/driver")
@@ -445,7 +466,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         try:
             await asyncio.to_thread(session_driver.hand_back, canon, gen)
         except session_driver.DriverError as exc:
-            raise HTTPException(status_code=exc.status, detail=exc.detail) from None
+            raise from_said(exc.status, exc.detail) from None
         except session_input.AuthorityFenceBusy:
             raise api_error(503, "errors.structured.busyTryAgain") from None
         return JSONResponse(await asyncio.to_thread(driver_view, canon))
@@ -465,22 +486,26 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         key = sid
         drive = _drive_binding(request, "adopt")
         if drive is None:
-            raise HTTPException(
-                status_code=403, detail="HQ takes a session over only through its card"
-            )
+            raise api_error(403, "errors.structured.adoptCardOnly")
         body = await _json(request, {"generation"}, {"generation"})
         if body["generation"] != drive["generation"]:
-            raise HTTPException(status_code=422, detail="the generation is the card's")
+            raise api_error(422, "errors.structured.adoptGenerationCard")
         canon = _canonical(key)
         if not await asyncio.to_thread(mission_structured.is_api_key, canon):
-            raise HTTPException(status_code=422, detail="HQ drives API sessions only")
+            raise api_error(422, "errors.structured.adoptApiOnly")
         act_admit = request.scope.get(asgi_call.ACT_ADMIT)
 
         def admit() -> str:
             why = act_admit() if act_admit is not None else ""
             if not why and act_admit is not None and session_driver.bypass_now(canon):
                 # An act's adopt of a session that skips permission prompts is *external*.
-                raise session_driver.DriverError(409, "this session skips permission prompts now")
+                raise session_driver.DriverError(
+                    409,
+                    said(
+                        "this session skips permission prompts now",
+                        "errorsApiSessions.route.skipsPromptsNow",
+                    ),
+                )
             return why
 
         task = await asyncio.to_thread(_adopting_task, drive)
@@ -496,13 +521,11 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
                 )
             )
         except session_driver.GrantRefused as exc:
-            return _refused(exc.detail, grant=True)
+            return _refused(request, exc.detail, grant=True)
         except session_driver.DriverError as exc:
-            return _refused(exc.detail, grant=False)
+            return _refused(request, exc.detail, grant=False)
         except session_input.AuthorityFenceBusy:
-            raise HTTPException(
-                status_code=503, detail="this session is busy right now; try again in a moment"
-            ) from None
+            raise api_error(503, "errors.structured.busyTryAgain") from None
         try:
             await asyncio.to_thread(
                 lambda: ask_follow.follow(
@@ -574,7 +597,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         try:
             skills = session_skills.parse(body.get("skills"))
         except session_skills.Refused as exc:
-            raise HTTPException(status_code=422, detail=exc.detail) from None
+            raise from_said(422, exc.detail) from None
         out = await _run(
             structured_runtime.create_session(
                 body["engine"],
@@ -822,19 +845,17 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             )
         except structured_runtime.StructuredError as exc:
             if exc.remedy is None and exc.reason != native_ipc.JOURNAL_UNWRITABLE:
-                raise HTTPException(status_code=exc.status, detail=exc.detail) from None
+                raise from_said(exc.status, exc.detail) from None
             # A known refusal before any claim (#1733): the pane keeps the draft and offers a NEW
             # send, never a Retry of an uncertain one. Or one that names its action (#1725): the
             # pane offers that action, through the route that already exists. Closed values,
             # never free text.
-            return JSONResponse(
-                {
-                    "detail": exc.detail,
-                    **({"reason": exc.reason} if exc.reason else {}),
-                    **({"remedy": exc.remedy} if exc.remedy else {}),
-                },
-                status_code=exc.status,
-            )
+            body = {
+                "detail": exc.detail,
+                **({"reason": exc.reason} if exc.reason else {}),
+                **({"remedy": exc.remedy} if exc.remedy else {}),
+            }
+            return JSONResponse(_localized(request, body), status_code=exc.status)
         # A receipt carries no state: accepted (202), and the conversation shows what became of it.
         accepted = out.get("state", "running") == "running"
         return JSONResponse(out, status_code=202 if accepted else 200)
@@ -897,16 +918,17 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         if asgi_call.in_process(request.scope):
             # Not a drive verb (#2397): it interrupts the running turn to deliver a queue, and has
             # no admission seam for HQ's binding.
-            raise HTTPException(status_code=403, detail="HQ does not use Send now")
+            raise api_error(403, "errors.structured.sendNowNotHq")
         try:
             result = await structured_runtime.send_now(key, **body)
         except structured_runtime.StructuredError as exc:
             if exc.reason is None:
-                raise HTTPException(status_code=exc.status, detail=exc.detail) from None
+                raise from_said(exc.status, exc.detail) from None
             # A closed reason the pane acts on (#1644): Wait or Stop all and send, or confirm
             # again. Never free text.
             return JSONResponse(
-                {"detail": exc.detail, "reason": exc.reason}, status_code=exc.status
+                _localized(request, {"detail": exc.detail, "reason": exc.reason}),
+                status_code=exc.status,
             )
         return JSONResponse(result, status_code=202)
 
@@ -921,7 +943,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         body = await _json(request, fields, fields)
         drive = _drive_binding(request, "withdraw")
         if drive is not None:
-            return await _drive_withdraw(_canonical(key), body, drive)
+            return await _drive_withdraw(_canonical(key), body, drive, request)
         return JSONResponse(await _run(structured_runtime.withdraw(key, **body)), status_code=202)
 
     @app.post("/api/structured/sessions/{key}/interrupt")
@@ -981,10 +1003,11 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             )
         except structured_runtime.StructuredError as exc:
             if exc.reason is None:
-                raise HTTPException(status_code=exc.status, detail=exc.detail) from None
+                raise from_said(exc.status, exc.detail) from None
             # Refused before anything stopped (#1724): the work running now, to confirm again.
             return JSONResponse(
-                {"detail": exc.detail, "reason": exc.reason, "inventory": exc.inventory},
+                {**_localized(request, {"detail": exc.detail}), "reason": exc.reason,
+                 "inventory": exc.inventory},
                 status_code=exc.status,
-            )
+            )  # fmt: skip
         return JSONResponse(result)

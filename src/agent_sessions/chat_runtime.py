@@ -56,12 +56,14 @@ from . import (
     chat_edits,
     chat_store,
     chat_tools,
+    error_text,
     freeze_lock,
     prompts,
     rate_wait,
     review,
     session_list_changes,
 )
+from .error_text import said
 from .plugins import admission
 from .structured_types import ExecutionGuard, normalize_context
 
@@ -195,7 +197,13 @@ async def _archive_admission(prov, session_id: str):
             key, exclusive=False, timeout=freeze_lock.SHARED_TIMEOUT
         )
     except freeze_lock.FreezeBusy:
-        raise ChatError(409, "this session is being archived or unarchived — try again") from None
+        raise ChatError(
+            409,
+            said(
+                "this session is being archived or unarchived — try again",
+                "errorsChat.runtime.sessionBeingArchivedUnarchived",
+            ),
+        ) from None
     try:
         try:
             await asyncio.to_thread(archive_gate.check, prov, session_id)
@@ -209,7 +217,12 @@ async def _archive_admission(prov, session_id: str):
 def _root(prov) -> Path:
     root = prov.store_root()
     if root is None:
-        raise ChatError(500, "this agent has no conversation store")
+        raise ChatError(
+            500,
+            said(
+                "this agent has no conversation store", "errorsChat.runtime.agentConversationStore"
+            ),
+        )
     return root
 
 
@@ -218,9 +231,18 @@ def _chat_provider(engine_id: str):
 
     prov = engines.get(engine_id)
     if prov is None or engines.is_retiring(prov):
-        raise ChatError(404, "unknown or removed agent")
+        raise ChatError(
+            404, said("unknown or removed agent", "errorsChat.runtime.unknownRemovedAgent")
+        )
     if prov.manifest.runtime != "chat":
-        raise ChatError(409, f"{engine_id} is not a chat agent")
+        raise ChatError(
+            409,
+            said(
+                f"{engine_id} is not a chat agent",
+                "errorsChat.runtime.chatAgent",
+                engine=str(engine_id),
+            ),
+        )
     return prov
 
 
@@ -228,7 +250,13 @@ def _admit_provider(prov) -> None:
     from .engines import registry
 
     if not registry.admits(prov):
-        raise ChatError(409, "this agent changed or was removed; reload before starting work")
+        raise ChatError(
+            409,
+            said(
+                "this agent changed or was removed; reload before starting work",
+                "errorsChat.runtime.agentChangedRemovedReload",
+            ),
+        )
 
 
 async def _admitted_write(prov, fn, *args, **kwargs):
@@ -243,7 +271,7 @@ async def _admitted_write(prov, fn, *args, **kwargs):
             task.result()
         raise
     except admission.Refused as exc:
-        raise ChatError(409, str(exc)) from None
+        raise ChatError(409, error_text.of(exc)) from None
 
 
 def _status(
@@ -275,7 +303,7 @@ def _view(log: chat_store.ChatLog) -> dict:
 async def _read(root: Path, session_id: str, *, durable: bool = False) -> chat_store.ChatLog:
     log = await asyncio.to_thread(chat_store.read, root, session_id, durable=durable)
     if log is None:
-        raise ChatError(404, "no such conversation")
+        raise ChatError(404, said("no such conversation", "errorsChat.runtime.suchConversation"))
     return log
 
 
@@ -301,7 +329,7 @@ def _reconcile_owned(root: Path, session_id: str) -> chat_store.ChatLog:
     # the shared fence; a worker may have finished a decision while this reader was acquiring it.
     log = chat_store.read(root, session_id)
     if log is None:
-        raise ChatError(404, "no such conversation")
+        raise ChatError(404, said("no such conversation", "errorsChat.runtime.suchConversation"))
     stale = [t for t in log.turns if t.status == "pending"]
     for turn in log.turns:
         if turn.status == "awaiting_approval":
@@ -346,30 +374,66 @@ def _binding(guard: ExecutionGuard | None) -> str | None:
 def _expected_revision(log: chat_store.ChatLog, expected: int | None) -> None:
     if expected is not None:
         if type(expected) is not int or expected < 0:
-            raise ChatError(422, "expected_revision must be a non-negative integer")
+            raise ChatError(
+                422,
+                said(
+                    "expected_revision must be a non-negative integer",
+                    "errorsChat.runtime.expectedRevisionNonNegative",
+                ),
+            )
         if log.revision != expected:
-            raise ChatError(409, "the conversation changed; read it again")
+            raise ChatError(
+                409,
+                said(
+                    "the conversation changed; read it again",
+                    "errorsChat.runtime.conversationChangedReadAgain",
+                ),
+            )
 
 
 def _check_binding(turn: chat_store.ChatTurn, guard: ExecutionGuard | None) -> None:
     if not turn.binding_valid or turn.execution_binding != _binding(guard):
-        raise ChatError(409, "this turn requires its original execution authority")
+        raise ChatError(
+            409,
+            said(
+                "this turn requires its original execution authority",
+                "errorsChat.runtime.turnRequiresOriginalExecution",
+            ),
+        )
 
 
 def _check_model(log: chat_store.ChatLog, cfg: dict) -> None:
     if log.request is not None and log.model != cfg["model"]:
-        raise ChatError(409, "the configured model changed since this conversation was created")
+        raise ChatError(
+            409,
+            said(
+                "the configured model changed since this conversation was created",
+                "errorsChat.runtime.configuredModelChangedSince",
+            ),
+        )
 
 
 def _can_send(prov, log: chat_store.ChatLog, turn_id: str) -> None:
     first = not log.turns or log.turns[0].turn_id == turn_id
     if not (prov.manifest.can("resume") or first and prov.manifest.can("new")):
-        raise ChatError(409, "this agent does not support another conversation turn")
+        raise ChatError(
+            409,
+            said(
+                "this agent does not support another conversation turn",
+                "errorsChat.runtime.agentDoesSupportAnother",
+            ),
+        )
 
 
 def _create_admitted(prov, root, sid, **kwargs):
     if not prov.manifest.can("new"):
-        raise ChatError(409, "this agent does not support creating conversations")
+        raise ChatError(
+            409,
+            said(
+                "this agent does not support creating conversations",
+                "errorsChat.runtime.agentDoesSupportCreating",
+            ),
+        )
     chat_store.create(root, sid, **kwargs)
 
 
@@ -409,11 +473,19 @@ async def new_session(
 ) -> str:
     prov = _chat_provider(engine_id)
     if not isinstance(cwd, str) or not os.path.isabs(cwd) or "\x00" in cwd:
-        raise ChatError(422, "cwd must be an absolute path")
+        raise ChatError(
+            422, said("cwd must be an absolute path", "errorsChat.runtime.cwdAbsolutePath")
+        )
     if session_id is not None and not chat_store.valid_turn_id(session_id):
-        raise ChatError(422, "session_id must be a UUID")
+        raise ChatError(422, said("session_id must be a UUID", "errorsChat.runtime.sessionIdUuid"))
     if model is not None and (not isinstance(model, str) or not model or len(model) > 200):
-        raise ChatError(422, "model must name the configured model or default")
+        raise ChatError(
+            422,
+            said(
+                "model must name the configured model or default",
+                "errorsChat.runtime.modelNameConfiguredModel",
+            ),
+        )
     binding = _binding(execution_admission)
     import uuid
 
@@ -427,26 +499,50 @@ async def new_session(
         try:
             fence = await _fence(root, sid) if structured else None
         except chat_edits.FsError as e:
-            raise ChatError(e.status, str(e)) from None
+            raise ChatError(e.status, error_text.of(e)) from None
         try:
             prior = await asyncio.to_thread(chat_store.read, root, sid)
             if prior is not None:
                 if request is None or prior.request != request:
-                    raise ChatError(409, "session id already used for a different creation request")
+                    raise ChatError(
+                        409,
+                        said(
+                            "session id already used for a different creation request",
+                            "errorsChat.runtime.sessionIdAlreadyUsed",
+                        ),
+                    )
                 # A lost acknowledgement may have followed a failed directory fsync.
                 await _write_io(chat_store.sync_directory, root)
                 return sid
             if fence is None and structured:
-                raise ChatError(409, "another worker is creating this conversation; retry")
+                raise ChatError(
+                    409,
+                    said(
+                        "another worker is creating this conversation; retry",
+                        "errorsChat.runtime.anotherWorkerCreatingConversation",
+                    ),
+                )
             if not await asyncio.to_thread(os.path.isdir, cwd):
-                raise ChatError(422, "cwd is not a directory")
+                raise ChatError(
+                    422, said("cwd is not a directory", "errorsChat.runtime.cwdDirectory")
+                )
             cfg = chat_config.snapshot(engine_id)
             if cfg is None:
                 raise ChatError(
-                    409, "this agent has no endpoint yet — configure it in Settings → Agents"
+                    409,
+                    said(
+                        "this agent has no endpoint yet — configure it in Settings → Agents",
+                        "errorsChat.runtime.agentEndpointYetConfigure",
+                    ),
                 )
             if model not in (None, "default", cfg["model"]):
-                raise ChatError(409, "this agent uses the configured endpoint model")
+                raise ChatError(
+                    409,
+                    said(
+                        "this agent uses the configured endpoint model",
+                        "errorsChat.runtime.agentUsesConfiguredEndpoint",
+                    ),
+                )
             _admit_provider(prov)
             async with _caller_admission(execution_admission):
                 try:
@@ -462,7 +558,11 @@ async def new_session(
                     )
                 except FileExistsError:
                     raise ChatError(
-                        409, "conversation exists but its creation cannot be verified"
+                        409,
+                        said(
+                            "conversation exists but its creation cannot be verified",
+                            "errorsChat.runtime.conversationExistsButCreation",
+                        ),
                     ) from None
         finally:
             if fence is not None:
@@ -495,11 +595,13 @@ async def send(
     idempotent: bool = False,
 ) -> dict:
     if not chat_store.valid_turn_id(turn_id):
-        raise ChatError(422, "turn_id must be a UUID")
+        raise ChatError(422, said("turn_id must be a UUID", "errorsChat.runtime.turnIdUuid"))
     if not isinstance(text, str) or not text.strip():
-        raise ChatError(422, "text must be a non-empty string")
+        raise ChatError(
+            422, said("text must be a non-empty string", "errorsChat.runtime.textNonEmptyString")
+        )
     if len(text) > chat_store.TEXT_MAX:
-        raise ChatError(413, "message is too long")
+        raise ChatError(413, said("message is too long", "errorsChat.runtime.messageTooLong"))
     try:
         context = normalize_context(context)
     except ValueError as exc:
@@ -526,7 +628,7 @@ async def retry(
     execution_admission: ExecutionGuard | None = None,
 ) -> dict:
     if not chat_store.valid_turn_id(turn_id):
-        raise ChatError(422, "turn_id must be a UUID")
+        raise ChatError(422, said("turn_id must be a UUID", "errorsChat.runtime.turnIdUuid"))
     _binding(execution_admission)
     return await _begin(
         engine_id,
@@ -552,9 +654,14 @@ async def decide(
 ) -> dict:
     """The operator's decision, serialized with reads/sends/retries for this conversation."""
     if decision not in ("approve", "reject"):
-        raise ChatError(422, "decision must be approve or reject")
+        raise ChatError(
+            422,
+            said("decision must be approve or reject", "errorsChat.runtime.decisionApproveReject"),
+        )
     if decision_id is not None and not chat_store.valid_turn_id(decision_id):
-        raise ChatError(422, "decision_id must be a UUID")
+        raise ChatError(
+            422, said("decision_id must be a UUID", "errorsChat.runtime.decisionIdUuid")
+        )
     _binding(execution_admission)
     prov = _chat_provider(engine_id)
     async with _archive_admission(prov, session_id):
@@ -592,7 +699,7 @@ async def _decide_admitted(
             log = await _read(root, session_id, durable=True)
             turn = log.turn(turn_id)
             if turn is None:
-                raise ChatError(404, "no such turn")
+                raise ChatError(404, said("no such turn", "errorsChat.runtime.suchTurn"))
             _check_binding(turn, execution_admission)
             prior = _decision_repeat(
                 log, decision_id, turn_id, proposal_id, decision, user, execution_admission
@@ -601,13 +708,25 @@ async def _decide_admitted(
             proposal = next((p for p in proposals if p["id"] == proposal_id), None)
             if proposal and proposal["status"] not in ("awaiting_approval", "deciding"):
                 if decision_id is not None and prior is None:
-                    raise ChatError(409, "this proposal was already decided by another operation")
+                    raise ChatError(
+                        409,
+                        said(
+                            "this proposal was already decided by another operation",
+                            "errorsChat.runtime.proposalAlreadyDecidedAnother",
+                        ),
+                    )
                 # Another worker may have published a terminal sidecar but not synced its
                 # directory yet. Its later durable transcript audit proves settlement completed.
                 audit = log.proposal_audits.get(proposal_id)
                 if audit is not None and audit.get("status") == proposal["status"]:
                     return {"proposal": proposal}
-            raise ChatError(409, "the agent or another decision is still working")
+            raise ChatError(
+                409,
+                said(
+                    "the agent or another decision is still working",
+                    "errorsChat.runtime.agentAnotherDecisionStill",
+                ),
+            )
         try:
             return await _decide_owned(
                 engine_id,
@@ -648,7 +767,13 @@ def _decision_repeat(log, decision_id, turn_id, proposal_id, decision, user, gua
     if prior is not None:
         request = _decision_request(decision_id, turn_id, proposal_id, decision, user, guard)
         if any(prior.get(k) != v for k, v in request.items()):
-            raise ChatError(409, "decision id already used for a different request")
+            raise ChatError(
+                409,
+                said(
+                    "decision id already used for a different request",
+                    "errorsChat.runtime.decisionIdAlreadyUsed",
+                ),
+            )
     return prior
 
 
@@ -673,7 +798,7 @@ async def _decide_owned(
     log = await _read(root, session_id)
     turn = log.turn(turn_id)
     if turn is None:
-        raise ChatError(404, "no such turn")
+        raise ChatError(404, said("no such turn", "errorsChat.runtime.suchTurn"))
     _check_binding(turn, execution_admission)
     prior = _decision_repeat(
         log, decision_id, turn_id, proposal_id, decision, user, execution_admission
@@ -683,26 +808,50 @@ async def _decide_owned(
     views = await asyncio.to_thread(chat_edits.views, root, session_id, turn_id)
     proposal = next((p for p in views if p["id"] == proposal_id), None)
     if proposal is None:
-        raise ChatError(404, "no such proposal")
+        raise ChatError(404, said("no such proposal", "errorsChat.runtime.suchProposal"))
     if proposal["status"] not in ("awaiting_approval", "deciding"):
         if decision_id is not None and prior is None:
-            raise ChatError(409, "this proposal was already decided by another operation")
+            raise ChatError(
+                409,
+                said(
+                    "this proposal was already decided by another operation",
+                    "errorsChat.runtime.proposalAlreadyDecidedAnother",
+                ),
+            )
         return {"proposal": proposal}
     if prior is not None and proposal["status"] == "awaiting_approval":
-        raise ChatError(409, "the earlier decision was interrupted; it is not replayed")
+        raise ChatError(
+            409,
+            said(
+                "the earlier decision was interrupted; it is not replayed",
+                "errorsChat.runtime.earlierDecisionInterruptedReplayed",
+            ),
+        )
     if prior is None and any(
         record.get("proposal_id") == proposal_id for record in log.decisions.values()
     ):
         raise ChatError(
-            409, "this proposal already has a decision; read its outcome before continuing"
+            409,
+            said(
+                "this proposal already has a decision; read its outcome before continuing",
+                "errorsChat.runtime.proposalAlreadyDecisionRead",
+            ),
         )
     _expected_revision(log, expected_revision)
     _can_send(prov, log, turn_id)
     running = _TASKS.get(key)
     if running is not None and not running.done():
-        raise ChatError(409, "the agent is still working")
+        raise ChatError(
+            409, said("the agent is still working", "errorsChat.runtime.agentStillWorking")
+        )
     if proposal["status"] == "awaiting_approval" and turn.status != "awaiting_approval":
-        raise ChatError(409, "this turn is no longer awaiting approval")
+        raise ChatError(
+            409,
+            said(
+                "this turn is no longer awaiting approval",
+                "errorsChat.runtime.turnLongerAwaitingApproval",
+            ),
+        )
     if decision == "approve" and proposal["status"] == "awaiting_approval":
         _admit_provider(prov)
     try:
@@ -724,7 +873,7 @@ async def _decide_owned(
                 provider=prov,
             )
     except FsError as e:
-        raise ChatError(e.status, str(e)) from None
+        raise ChatError(e.status, error_text.of(e)) from None
     audit = {"type": "proposal", "turn_id": turn_id, **chat_edits.summary(rec)}
     if checkpoint is not None:
         status = {**_status(turn_id, "pending"), "resume": True}
@@ -834,7 +983,13 @@ async def _begin_admitted(
 
 def _same_turn(turn, text, context):
     if turn.text != text or turn.context != (context or {}):
-        raise ChatError(409, "turn id already used for a different message or context")
+        raise ChatError(
+            409,
+            said(
+                "turn id already used for a different message or context",
+                "errorsChat.runtime.turnIdAlreadyUsed",
+            ),
+        )
 
 
 async def _begin_owned(
@@ -860,7 +1015,13 @@ async def _begin_owned(
         # Every turn carries exactly the conversation's own binding (Hermes on #1275). A guarded
         # conversation cannot be continued without its authority, and guarded work cannot enter
         # an ordinary conversation, whose later unguarded turns would resend it as history.
-        raise ChatError(409, "this conversation requires its original execution authority")
+        raise ChatError(
+            409,
+            said(
+                "this conversation requires its original execution authority",
+                "errorsChat.runtime.conversationRequiresOriginalExecution",
+            ),
+        )
     if text is not None and existing is not None:
         _same_turn(existing, text, context)
         if existing.status == "pending" and not idempotent:
@@ -869,7 +1030,7 @@ async def _begin_owned(
     _expected_revision(log, expected_revision)
     if text is None:
         if existing is None:
-            raise ChatError(404, "no such turn")
+            raise ChatError(404, said("no such turn", "errorsChat.runtime.suchTurn"))
         if existing.status != "failed":
             raise ChatError(409, "in_flight" if existing.status == "pending" else "already done")
     if any(t.status == "awaiting_approval" for t in log.turns):
@@ -879,13 +1040,25 @@ async def _begin_owned(
         raise ChatError(409, "another message is still waiting for its reply")
     cfg = chat_config.snapshot(engine_id)
     if cfg is None:
-        raise ChatError(409, "this agent has no endpoint — configure it in Settings → Agents")
+        raise ChatError(
+            409,
+            said(
+                "this agent has no endpoint — configure it in Settings → Agents",
+                "errorsChat.runtime.agentEndpointConfigureSettings",
+            ),
+        )
     _check_model(log, cfg)
     _can_send(prov, log, turn_id)
     body_text = text if text is not None else existing.text  # type: ignore[union-attr]
     budget = _budget(cfg, log)
     if _tokens(body_text) > budget:
-        raise ChatError(413, "too long for this endpoint's context window")
+        raise ChatError(
+            413,
+            said(
+                "too long for this endpoint's context window",
+                "errorsChat.runtime.tooLongEndpointContext",
+            ),
+        )
     recs = [_status(turn_id, "pending")]
     if text is not None:
         recs.insert(

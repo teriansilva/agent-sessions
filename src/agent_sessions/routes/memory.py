@@ -18,6 +18,7 @@ from fastapi.responses import JSONResponse, Response
 from .. import (
     asgi_call,
     brand,
+    error_text,
     hq_learning,
     memory,
     memory_embeddings,
@@ -28,6 +29,7 @@ from .. import (
     template_secrets,
 )
 from ..api_errors import api_error
+from ..error_text import said
 from .templates import _err, _json_object
 from .upload import NO_STORE
 
@@ -36,11 +38,24 @@ async def _run(fn: Callable, *args, **kwargs):
     try:
         return await asyncio.to_thread(fn, *args, **kwargs)
     except memory.MemoryStoreError as exc:
-        raise _err(exc.status, str(exc)) from None
+        raise _err(exc.status, error_text.of(exc)) from None
     except sqlite3.DatabaseError:
-        raise _err(503, "the memory store is unavailable; try again after repair") from None
+        raise _err(
+            503,
+            said(
+                "the memory store is unavailable; try again after repair",
+                "errorsMemory.route.storeUnavailable",
+            ),
+        ) from None
     except template_secrets.RedactionUnavailable as exc:
-        raise _err(503, f"secret check unavailable — nothing was taken in ({exc})") from None
+        raise _err(
+            503,
+            said(
+                f"secret check unavailable — nothing was taken in ({exc})",
+                "errorsMemory.route.secretCheckNotTakenIn",
+                error=str(exc),
+            ),
+        ) from None
     except secretfence.SecretFenceBusy:
         # Another memory operation (an import) holds the fence past its budget: retryable, and
         # never a 500 (#1501). Nothing was changed.
@@ -55,7 +70,7 @@ def _ok(payload, status: int = 200) -> JSONResponse:
 
 def _qid(raw: str) -> int:
     if not raw.isdigit() or len(raw) > 12:
-        raise _err(404, "no such item")
+        raise _err(404, said("no such item", "errorsFederation.route.noSuchItem"))
     return int(raw)
 
 
@@ -119,7 +134,13 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             or not isinstance(body.get("scopes", []), list)
             or len(body.get("scopes", [])) > 100
         ):
-            raise _err(422, "send a query and optional notebook scopes")
+            raise _err(
+                422,
+                said(
+                    "send a query and optional notebook scopes",
+                    "errorsMemory.route.sendQueryOptionalNotebook",
+                ),
+            )
         return _ok(
             await _run(
                 memory_service.search,
@@ -140,7 +161,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
     ) -> JSONResponse:
         body = await _json_object(request)
         if set(body) != {"enabled"} or type(body["enabled"]) is not bool:
-            raise _err(422, "send enabled: true or false")
+            raise _err(
+                422, said("send enabled: true or false", "errorsMemory.route.sendEnabledTrueFalse")
+            )
         return _ok(await _run(memory_service.set_capture, body["enabled"]))
 
     @app.get("/api/memory/{pid}")
@@ -170,7 +193,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         # Opaque source ids from a fresh preview — a path is never accepted (#1471).
         body = await _json_object(request)
         if set(body) != {"sources"}:
-            raise _err(422, 'send {"sources": [id, …]}')
+            raise _err(422, said('send {"sources": [id, …]}', "errorsMemory.route.sendSourcesId"))
         return _ok(await _run(memory.import_notes, pid, body["sources"]))
 
     @app.put("/api/memory/{pid}/enabled")
@@ -182,7 +205,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
     ) -> JSONResponse:
         body = await _json_object(request)
         if set(body) != {"enabled"} or not isinstance(body["enabled"], bool):
-            raise _err(422, 'send {"enabled": true|false}')
+            raise _err(
+                422, said('send {"enabled": true|false}', "errorsMemory.route.sendEnabledJson")
+            )
         await _run(memory.set_enabled, pid, body["enabled"])
         return _ok({"enabled": body["enabled"]})
 
@@ -201,7 +226,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
                 hq_learning.create, pid, body, in_process=asgi_call.in_process(request.scope)
             )
         except hq_learning.Refused as exc:
-            raise _err(exc.status, str(exc)) from None
+            raise _err(exc.status, error_text.of(exc)) from None
         return _ok(out, status)
 
     @app.patch("/api/memory/{pid}/notes/{slug}")
@@ -215,7 +240,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         body = await _json_object(request)
         revision = body.pop("revision", None)
         if revision is not None and (type(revision) is not int or revision < 0):
-            raise _err(422, "invalid note revision")
+            raise _err(422, said("invalid note revision", "errorsMemory.route.invalidNoteRevision"))
         await _run(memory.update_note, pid, slug, body, expected_revision=revision)
         return _ok({"slug": slug})
 
@@ -238,7 +263,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         if set(body) - {"revision"} or (
             "revision" in body and (type(body["revision"]) is not int or body["revision"] < 0)
         ):
-            raise _err(422, "invalid note revision")
+            raise _err(422, said("invalid note revision", "errorsMemory.route.invalidNoteRevision"))
         await _run(memory.delete_note, pid, slug, expected_revision=body.get("revision"))
         return Response(status_code=204, headers=NO_STORE)
 
@@ -269,7 +294,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
     ) -> JSONResponse:
         body = await _json_object(request)
         if set(body) != {"text"} or not isinstance(body["text"], str):
-            raise _err(422, 'send {"text": "…"}')
+            raise _err(422, said('send {"text": "…"}', "errorsMemory.route.sendText"))
         slug = await _run(memory.release_quarantined, pid, _qid(qid), body["text"])
         return _ok({"slug": slug})
 

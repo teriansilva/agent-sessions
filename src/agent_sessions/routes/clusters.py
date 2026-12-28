@@ -19,22 +19,24 @@ from __future__ import annotations
 
 import asyncio
 
-from fastapi import Depends, FastAPI, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 
 from .. import aitasks, clusters_loop, engines, metadata, prefs, projects, review
 from .. import session_clusters as sc
-from ..api_errors import api_error
+from ..api_errors import api_error, from_exception, from_said
+from ..error_text import said
 
 _UNREADABLE = "the clusters cannot be read right now"
 
 
-def _refused(e: sc.ClustersError) -> JSONResponse:
-    return JSONResponse({"detail": str(e)}, status_code=e.status)
+def _refused(e: sc.ClustersError) -> HTTPException:
+    """A refusal in the reader's language (#2614 L2 F); the body is ``{detail}`` as before."""
+    return from_exception(e.status, e)
 
 
-def _unreadable() -> JSONResponse:
-    return JSONResponse({"detail": _UNREADABLE}, status_code=503)
+def _unreadable() -> HTTPException:
+    return from_said(503, said(_UNREADABLE, "errorsChat.clusters.unreadable"))
 
 
 async def _body(request: Request) -> dict | None:
@@ -102,9 +104,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         try:
             out = await asyncio.to_thread(sc.create, body["project_id"], body.get("title"))
         except sc.ClustersError as e:
-            return _refused(e)
+            raise _refused(e) from None
         except sc.ClustersUnreadable:
-            return _unreadable()
+            raise _unreadable() from None
         return JSONResponse(out, status_code=201)
 
     # Before `/api/clusters/{cid}`-shaped POSTs so "recluster" is never read as a cluster id.
@@ -134,7 +136,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             clusters_loop.log.exception("re-cluster failed")
             raise api_error(503, "errors.clusters.sessionsUnreadable") from None
         if out.get("unreadable"):
-            return _unreadable()
+            raise _unreadable() from None
         return JSONResponse(out)
 
     @app.patch("/api/clusters/{cid}")
@@ -157,9 +159,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             else:
                 out = await asyncio.to_thread(sc.set_keep, cid, body["keep"])
         except sc.ClustersError as e:
-            return _refused(e)
+            raise _refused(e) from None
         except sc.ClustersUnreadable:
-            return _unreadable()
+            raise _unreadable() from None
         return JSONResponse(out)
 
     @app.post("/api/clusters/{cid}/merge")
@@ -176,9 +178,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         try:
             out = await asyncio.to_thread(sc.merge, cid, into)
         except sc.ClustersError as e:
-            return _refused(e)
+            raise _refused(e) from None
         except sc.ClustersUnreadable:
-            return _unreadable()
+            raise _unreadable() from None
         return JSONResponse(out)
 
     @app.delete("/api/clusters/{cid}")
@@ -190,9 +192,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         try:
             await asyncio.to_thread(sc.dissolve, cid)
         except sc.ClustersError as e:
-            return _refused(e)
+            raise _refused(e) from None
         except sc.ClustersUnreadable:
-            return _unreadable()
+            raise _unreadable() from None
         return JSONResponse({"ok": True})
 
     def _place_sync(key: str, cluster_id: str | None) -> dict:
@@ -200,14 +202,20 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         the sweep), and its project is read here, never taken from the request."""
         fact = clusters_loop.collect().live.get(key)
         if fact is None:
-            raise sc.ClustersError("unknown session", status=404)
+            raise sc.ClustersError(
+                said("unknown session", "errorsChat.clusters.unknownSession"), status=404
+            )
         if cluster_id is None:
             aliases = metadata.load_aliases()
             sc.unplace((key, engines.physical_key(key, aliases)))
             return {"id": key, "cluster": None}
         if fact.mission:
             raise sc.ClustersError(
-                "a mission holds this session; the mission is its group", status=409
+                said(
+                    "a mission holds this session; the mission is its group",
+                    "errorsChat.clusters.missionHolds",
+                ),
+                status=409,
             )
         return {"id": key, "cluster": sc.place(key, cluster_id, fact.project_id)}
 
@@ -231,9 +239,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         try:
             out = await asyncio.to_thread(_place_sync, key, cluster_id)
         except sc.ClustersError as e:
-            return _refused(e)
+            raise _refused(e) from None
         except sc.ClustersUnreadable:
-            return _unreadable()
+            raise _unreadable() from None
         except Exception:  # noqa: BLE001 — the fleet could not be read (missions store, scan)
             clusters_loop.log.exception("placing a session failed")
             raise api_error(503, "errors.clusters.sessionsUnreadable") from None

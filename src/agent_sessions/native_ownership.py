@@ -32,6 +32,7 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
+from .error_text import said
 from .plugins import kinds, provenance, storage
 from .plugins.manifest import MAX_NATIVE_ID_LEN, compile_id_pattern
 
@@ -138,7 +139,9 @@ def source_identity(prov) -> SourceIdentity | None:
         RuntimeError,
         provenance.ProvenanceError,
     ):
-        raise OwnershipError("unavailable", _UNAVAILABLE) from None
+        raise OwnershipError(
+            "unavailable", said(_UNAVAILABLE, "errorsApiSessions.ownership.unavailable")
+        ) from None
 
 
 def _source(source: SourceIdentity) -> None:
@@ -359,7 +362,9 @@ def _ledger(*, initialize: bool = False, wait: bool = False):
         # The caller only ever learns "unavailable"; the journal keeps the cause, so a refused
         # launch under load ("database is locked", a busy lock) can be told from damage (#2647).
         _log_unavailable(exc)
-        raise OwnershipError("unavailable", _UNAVAILABLE) from None
+        raise OwnershipError(
+            "unavailable", said(_UNAVAILABLE, "errorsApiSessions.ownership.unavailable")
+        ) from None
 
 
 def _log_unavailable(exc: BaseException) -> None:
@@ -483,7 +488,9 @@ def _intent(row) -> Intent:
             bound_at,
         )
     except (ValueError, TypeError, KeyError, OwnershipError):
-        raise OwnershipError("unavailable", _UNAVAILABLE) from None
+        raise OwnershipError(
+            "unavailable", said(_UNAVAILABLE, "errorsApiSessions.ownership.unavailable")
+        ) from None
 
 
 def _native(source: SourceIdentity, native: object) -> str:
@@ -492,7 +499,13 @@ def _native(source: SourceIdentity, native: object) -> str:
         or not 0 < len(native) <= MAX_NATIVE_ID_LEN
         or (native.startswith("-") or _pattern(source.id_pattern).fullmatch(native) is None)
     ):
-        raise OwnershipError("invalid", "native history id does not match its captured source")
+        raise OwnershipError(
+            "invalid",
+            said(
+                "native history id does not match its captured source",
+                "errorsApiSessions.ownership.nativeHistoryIdDoes",
+            ),
+        )
     return native
 
 
@@ -525,11 +538,21 @@ def reserve(
                 row["request_json"],
             ) != (app_session_key, operation_id, source, owner_token, encoded):
                 raise OwnershipError(
-                    "conflict", "creation identity was already used for another request"
+                    "conflict",
+                    said(
+                        "creation identity was already used for another request",
+                        "errorsApiSessions.ownership.creationIdentityAlreadyUsed",
+                    ),
                 )
             return previous
         if con.execute("SELECT COUNT(*) FROM ownership").fetchone()[0] >= MAX_RECORDS:
-            raise OwnershipError("unavailable", "native ownership capacity was reached")
+            raise OwnershipError(
+                "unavailable",
+                said(
+                    "native ownership capacity was reached",
+                    "errorsApiSessions.ownership.nativeOwnershipCapacityReached",
+                ),
+            )
         con.execute(
             "INSERT INTO ownership VALUES (?,?,?,?,?,?,?,?,NULL,?,NULL)",
             (
@@ -553,12 +576,30 @@ def reserve(
 
 def _binding_request(current, operation_id: str, owner_token: str, native_id: str) -> Intent:
     if current is None:
-        raise OwnershipError("conflict", "native creation has no recorded intent")
+        raise OwnershipError(
+            "conflict",
+            said(
+                "native creation has no recorded intent",
+                "errorsApiSessions.ownership.nativeCreationRecordedIntent",
+            ),
+        )
     if current.operation_id != operation_id or current.owner_token != owner_token:
-        raise OwnershipError("conflict", "native binding requires its original creation owner")
+        raise OwnershipError(
+            "conflict",
+            said(
+                "native binding requires its original creation owner",
+                "errorsApiSessions.ownership.nativeBindingRequiresOriginal",
+            ),
+        )
     _native(current.source, native_id)
     if current.native_id is not None and current.native_id != native_id:
-        raise OwnershipError("conflict", "native ownership is already bound to another history")
+        raise OwnershipError(
+            "conflict",
+            said(
+                "native ownership is already bound to another history",
+                "errorsApiSessions.ownership.nativeOwnershipAlreadyBound",
+            ),
+        )
     return current
 
 
@@ -576,10 +617,16 @@ def _binding_worker_guard():
         guard.__enter__()
     except storage.StateError:
         raise OwnershipError(
-            "busy", "native binding refused: plugin worker admission is busy or unavailable"
+            "busy",
+            said(
+                "native binding refused: plugin worker admission is busy or unavailable",
+                "errorsApiSessions.ownership.nativeBindingRefusedPlugin",
+            ),
         ) from None
     except (OSError, ValueError, provenance.ProvenanceError):
-        raise OwnershipError("unavailable", _UNAVAILABLE) from None
+        raise OwnershipError(
+            "unavailable", said(_UNAVAILABLE, "errorsApiSessions.ownership.unavailable")
+        ) from None
     try:
         yield
     finally:
@@ -668,27 +715,55 @@ def _console_binding_guard(source: SourceIdentity, native_id: str, *, fresh_crea
                         ptybridge.DEAD,
                     ):
                         raise OwnershipError(
-                            "busy", "native binding refused: unresolved console state is unknown"
+                            "busy",
+                            said(
+                                "native binding refused: unresolved console state is unknown",
+                                "errorsApiSessions.ownership.nativeBindingRefusedUnresolved",
+                            ),
                         )
                     continue
                 guard = sessionlock.acquire(key)
                 if guard is None:
                     reason = (
-                        "unresolved console creation" if key in unresolved else "console writer"
+                        said(
+                            "unresolved console creation",
+                            "errorsApiSessions.ownership.unresolvedCreation",
+                        )
+                        if key in unresolved
+                        else said("console writer", "errorsApiSessions.ownership.consoleWriter")
                     )
                     raise OwnershipError(
-                        "busy", f"native binding refused: {reason} is still active"
+                        "busy",
+                        said(
+                            f"native binding refused: {reason} is still active",
+                            "errorsApiSessions.ownership.nativeBindingRefusedStill",
+                            reason=reason,
+                        ),
                     )
                 stack.enter_context(guard)
                 engine, native = key.split(":", 1)
                 if ptybridge.probe_master(ptybridge.socket_path(engine, native)) != ptybridge.DEAD:
                     reason = (
-                        "unresolved console creation" if key in unresolved else "console master"
+                        said(
+                            "unresolved console creation",
+                            "errorsApiSessions.ownership.unresolvedCreation",
+                        )
+                        if key in unresolved
+                        else said("console master", "errorsApiSessions.ownership.consoleMaster")
                     )
-                    raise OwnershipError("busy", f"native binding refused: {reason} is not stopped")
+                    raise OwnershipError(
+                        "busy",
+                        said(
+                            f"native binding refused: {reason} is not stopped",
+                            "errorsApiSessions.ownership.nativeBindingRefusedStopped",
+                            reason=reason,
+                        ),
+                    )
             yield
     except (OSError, ValueError, metadata.MetadataUnreadable, provenance.ProvenanceError):
-        raise OwnershipError("unavailable", _UNAVAILABLE) from None
+        raise OwnershipError(
+            "unavailable", said(_UNAVAILABLE, "errorsApiSessions.ownership.unavailable")
+        ) from None
 
 
 def bind(
@@ -727,7 +802,9 @@ def bind(
         _ledger(wait=True) as con,
     ):
         if con is None:
-            raise OwnershipError("unavailable", _UNAVAILABLE)
+            raise OwnershipError(
+                "unavailable", said(_UNAVAILABLE, "errorsApiSessions.ownership.unavailable")
+            )
         row = con.execute(
             "SELECT * FROM ownership WHERE app_session_key=?", (app_session_key,)
         ).fetchone()
@@ -737,7 +814,13 @@ def bind(
         if checked.native_id is not None:
             return checked
         if checked.source != current.source:
-            raise OwnershipError("conflict", "native creation source changed")
+            raise OwnershipError(
+                "conflict",
+                said(
+                    "native creation source changed",
+                    "errorsApiSessions.ownership.nativeCreationSourceChanged",
+                ),
+            )
         try:
             con.execute(
                 "UPDATE ownership SET native_id=?,bound_at=? WHERE app_session_key=?",
@@ -745,7 +828,11 @@ def bind(
             )
         except sqlite3.IntegrityError:
             raise OwnershipError(
-                "conflict", "that native history already belongs to another API session"
+                "conflict",
+                said(
+                    "that native history already belongs to another API session",
+                    "errorsApiSessions.ownership.nativeHistoryAlreadyBelongs",
+                ),
             ) from None
         return _intent(
             con.execute(
@@ -775,9 +862,21 @@ def discharge(app_session_key: str, *, operation_id: str, owner_token: str) -> b
             return False
         current = _intent(row)
         if current.operation_id != operation_id or current.owner_token != owner_token:
-            raise OwnershipError("conflict", "only the original creation owner may discharge it")
+            raise OwnershipError(
+                "conflict",
+                said(
+                    "only the original creation owner may discharge it",
+                    "errorsApiSessions.ownership.originalCreationOwnerMay",
+                ),
+            )
         if current.native_id is not None:
-            raise OwnershipError("owned", "a bound native history is permanent")
+            raise OwnershipError(
+                "owned",
+                said(
+                    "a bound native history is permanent",
+                    "errorsApiSessions.ownership.boundNativeHistoryPermanent",
+                ),
+            )
         con.execute(
             "DELETE FROM ownership WHERE app_session_key=? AND native_id IS NULL",
             (app_session_key,),
@@ -815,7 +914,9 @@ def pending_keys() -> list[str]:
             "SELECT * FROM ownership WHERE native_id IS NULL LIMIT ?", (MAX_RECORDS + 1,)
         ).fetchall()
         if len(rows) > MAX_RECORDS:
-            raise OwnershipError("unavailable", _UNAVAILABLE)
+            raise OwnershipError(
+                "unavailable", said(_UNAVAILABLE, "errorsApiSessions.ownership.unavailable")
+            )
         return [_intent(row).app_session_key for row in rows]
 
 
@@ -864,7 +965,9 @@ def source_snapshot(source: SourceIdentity) -> SourceOwnership:
     # readers (2 s), and the launch then fails "unavailable".
     rows = json.loads(packed)
     if len(rows) > MAX_RECORDS:
-        raise OwnershipError("unavailable", _UNAVAILABLE)
+        raise OwnershipError(
+            "unavailable", said(_UNAVAILABLE, "errorsApiSessions.ownership.unavailable")
+        )
     intents = [_intent(dict(zip(_COLUMNS, row, strict=True))) for row in rows]
     return SourceOwnership(
         frozenset(i.native_id for i in intents if i.native_id is not None),
@@ -888,7 +991,17 @@ def check_console(prov, native_id: str | None = None, *, allow_pending: bool = F
     concrete = isinstance(native_id, str) and _pattern(source.id_pattern).match(native_id)
     if view.pending and not allow_pending and not concrete:
         raise OwnershipError(
-            "pending", "this source has an unresolved API creation; console launch was refused"
+            "pending",
+            said(
+                "this source has an unresolved API creation; console launch was refused",
+                "errorsApiSessions.ownership.sourceUnresolvedApiCreation",
+            ),
         )
     if native_id in view.bound_native_ids:
-        raise OwnershipError("owned", "this native history belongs to an API session")
+        raise OwnershipError(
+            "owned",
+            said(
+                "this native history belongs to an API session",
+                "errorsApiSessions.ownership.nativeHistoryBelongsApi",
+            ),
+        )

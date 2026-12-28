@@ -48,6 +48,7 @@ from pathlib import Path
 
 from . import i18n
 from .atomicjson import atomic_write_json, json_write_lock, read_json_doc
+from .error_text import said
 
 log = logging.getLogger(__name__)
 
@@ -253,16 +254,31 @@ def hand_back(key: str, generation: int) -> dict:
 
     def change(cur):
         if _held(key, missions):
-            raise DriverError(409, MISSION_HELD)
+            raise DriverError(409, said(MISSION_HELD, "errorsApiSessions.driver.missionHeld"))
         if _room(key):
-            raise DriverError(409, ROOM_HELD)
+            raise DriverError(409, said(ROOM_HELD, "errorsApiSessions.driver.roomHeld"))
         now = cur["generation"] if cur is not None else 0
         if now != generation:
-            raise DriverError(409, "who drives this session changed; reload and choose again")
+            raise DriverError(
+                409,
+                said(
+                    "who drives this session changed; reload and choose again",
+                    "errorsApiSessions.driver.whoDrivesChanged",
+                ),
+            )
         if cur is None or not cur["cid"]:
-            raise DriverError(422, "HQ never drove this session: ask HQ to take it over")
+            raise DriverError(
+                422,
+                said(
+                    "HQ never drove this session: ask HQ to take it over",
+                    "errorsApiSessions.driver.hqNeverDrove",
+                ),
+            )
         if cur["who"] == HQ:
-            raise DriverError(409, "HQ already drives this session")
+            raise DriverError(
+                409,
+                said("HQ already drives this session", "errorsApiSessions.driver.hqAlreadyDrives"),
+            )
         return {**cur, "who": HQ, "generation": now + 1, "since": time.time()}
 
     return _write(key, change) or {}
@@ -351,12 +367,20 @@ def refuse_room_bot(key: str) -> None:
         room = _room(key)
     except Exception as exc:  # noqa: BLE001 — unverifiable: adopt nothing
         raise missions.MissionError(
-            f"whether this session is a bot in a room could not be read ({type(exc).__name__})",
+            said(
+                f"whether this session is a bot in a room could not be read ({type(exc).__name__})",
+                "errorsApiSessions.driver.roomUnreadable",
+                error=type(exc).__name__,
+            ),
             status=503,
         ) from None
     if room:
         raise missions.MissionError(
-            "this session is a bot in a room; remove it from the room first", status=409
+            said(
+                "this session is a bot in a room; remove it from the room first",
+                "errorsApiSessions.driver.roomBotRemoveFirst",
+            ),
+            status=409,
         )
 
 

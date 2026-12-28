@@ -49,6 +49,7 @@ from . import (
     brand,
     chat_store,
     dirnames,
+    error_text,
     hq_report_broker,
     launchtiming,
     mcp_registry,
@@ -70,6 +71,7 @@ from . import (
     session_list_changes,
     share_guardrails,
 )
+from .error_text import said, said_around
 from .plugins import api_source, kinds, storage
 
 log = logging.getLogger("agent_sessions.native_runtime")
@@ -362,10 +364,16 @@ def source_environment(adapter: str, source) -> dict[str, str]:
         forced = forced_env(source)
         isolated = bool(isolation_env(source))
     except Exception as exc:  # noqa: BLE001 — EngineError: the isolation refusal, verbatim
-        raise NativeError(409, str(exc)) from None
+        raise NativeError(409, error_text.of(exc)) from None
     # The tree, not the whole forced env: a managed agent's self-update switch is no isolation.
     if adapter in _ISOLATED and not isolated:
-        raise NativeError(409, "this agent must run in its own isolated tree, and has none")
+        raise NativeError(
+            409,
+            said(
+                "this agent must run in its own isolated tree, and has none",
+                "errorsApiSessions.runtime.agentRunOwnIsolated",
+            ),
+        )
     return forced
 
 
@@ -375,14 +383,14 @@ def readiness(prov) -> tuple[bool, str | None]:
     try:
         binding = api_source.resolve(prov)
     except api_source.SourceError as exc:
-        return False, str(exc)
+        return False, error_text.of(exc)
     reason = HOST.available()
     if reason:
         return False, reason
     try:
         binary = binding.source.entrypoint_path()
     except Exception as exc:  # noqa: BLE001 — EngineError/provenance: a refusal reason
-        return False, str(exc)
+        return False, error_text.of(exc)
     # The source's isolated tree BEFORE its first process (#2084): an overlap with a 1.x store
     # refuses here, and the version check below runs inside the tree.
     try:
@@ -408,7 +416,7 @@ def _lease(release: Path | None, worker_id: str, *, remove: bool = False) -> Non
     try:
         native_state.lease(release, worker_id, remove=remove)
     except native_state.StateError as exc:
-        raise NativeError(503, str(exc)) from None
+        raise NativeError(503, error_text.of(exc)) from None
 
 
 def _proved_gone(worker_id: str) -> bool:
@@ -493,14 +501,26 @@ def _api_provider(engine_id: str, *, retiring_ok: bool = False):
         or prov.manifest.api is None
         or prov.manifest.api.kind not in _FLOORS
     ):
-        raise NativeError(404, "unknown or removed native client")
+        raise NativeError(
+            404,
+            said(
+                "unknown or removed native client",
+                "errorsApiSessions.runtime.unknownRemovedNativeClient",
+            ),
+        )
     return prov
 
 
 def _journal_root(prov) -> Path:
     root = prov.store_root()
     if root is None:
-        raise NativeError(500, "this client has no conversation store")
+        raise NativeError(
+            500,
+            said(
+                "this client has no conversation store",
+                "errorsApiSessions.runtime.clientConversationStore",
+            ),
+        )
     return Path(root)
 
 
@@ -519,7 +539,9 @@ def _session(engine_id: str, session_id: str, *, retiring_ok: bool = False) -> t
         or record.get("adapter") != prov.manifest.api.kind
         or record.get("source_engine") != prov.manifest.api.source
     ):
-        raise NativeError(404, "no such native session")
+        raise NativeError(
+            404, said("no such native session", "errorsApiSessions.runtime.suchNativeSession")
+        )
     return prov, record
 
 
@@ -538,11 +560,23 @@ def _permission_change(record: dict) -> dict:
         or not change["actor"]
         or len(change["actor"]) > 128
     ):
-        raise NativeError(503, "the session permission change is unreadable")
+        raise NativeError(
+            503,
+            said(
+                "the session permission change is unreadable",
+                "errorsApiSessions.runtime.sessionPermissionChangeUnreadable",
+            ),
+        )
     try:
         native_state._uuid(change.get("operation_id"), "permission operation")
     except native_state.StateError:
-        raise NativeError(503, "the session permission change is unreadable") from None
+        raise NativeError(
+            503,
+            said(
+                "the session permission change is unreadable",
+                "errorsApiSessions.runtime.sessionPermissionChangeUnreadable",
+            ),
+        ) from None
     return change
 
 
@@ -559,11 +593,23 @@ def _selection(record: dict) -> dict:
         or not (sel.get("effort") is None or isinstance(sel.get("effort"), str))
         or not isinstance(sel.get("actor"), str)
     ):
-        raise NativeError(503, "the session's model switch is unreadable")
+        raise NativeError(
+            503,
+            said(
+                "the session's model switch is unreadable",
+                "errorsApiSessions.runtime.sessionModelSwitchUnreadable",
+            ),
+        )
     try:
         native_state._uuid(sel.get("operation_id"), "switch operation")
     except native_state.StateError:
-        raise NativeError(503, "the session's model switch is unreadable") from None
+        raise NativeError(
+            503,
+            said(
+                "the session's model switch is unreadable",
+                "errorsApiSessions.runtime.sessionModelSwitchUnreadable",
+            ),
+        ) from None
     return sel
 
 
@@ -605,7 +651,7 @@ def _entrypoint(source) -> tuple[str, dict]:
     try:
         ep = source.entrypoint_selection()
     except Exception as exc:  # noqa: BLE001 — EngineError/provenance refusal
-        raise NativeError(409, str(exc)) from None
+        raise NativeError(409, error_text.of(exc)) from None
     return ep.path, api_source.selection(ep, source.trust)
 
 
@@ -658,9 +704,15 @@ def _check_skills(skills: list[str], adapter: str, specialist) -> None:
     from . import session_skills
 
     if specialist is not None:
-        raise NativeError(422, session_skills.WITH_SPECIALIST)
+        raise NativeError(
+            422,
+            said(session_skills.WITH_SPECIALIST, "errorsApiSessions.runtime.skillsWithSpecialist"),
+        )
     if not kinds.API_MCP_KINDS.get(adapter):
-        raise NativeError(422, session_skills.CANNOT_CARRY)
+        raise NativeError(
+            422,
+            said(session_skills.CANNOT_CARRY, "errorsApiSessions.structured.agentCannotLoadSkills"),
+        )
     try:
         session_skills.check(skills)
     except session_skills.Refused as exc:
@@ -700,7 +752,12 @@ def _specialist_claim(record: dict, adapter: str):
         raise NativeError(409, exc.detail, capacity=exc.capacity) from None
     if claim.bundle is not None and not kinds.API_MCP_KINDS.get(adapter):
         specialist_launch.abandon(claim)
-        raise NativeError(422, "this agent cannot load skills")
+        raise NativeError(
+            422,
+            said(
+                "this agent cannot load skills", "errorsApiSessions.runtime.agentCannotLoadSkills"
+            ),
+        )
     return claim
 
 
@@ -845,12 +902,24 @@ def _launch_generation(
     from . import agent_tools, memory, resource_limits, shelf_broker
 
     if _permission_change(record).get("state") == "stopping":
-        raise NativeError(409, "finish enabling Skip permissions before sending another message")
+        raise NativeError(
+            409,
+            said(
+                "finish enabling Skip permissions before sending another message",
+                "errorsApiSessions.runtime.finishEnablingSkipPermissions",
+            ),
+        )
     if _start_state(record) not in (None, STARTING, STARTED):
         # Two-phase skip start (#1339; state machine, operator decision on #1341): a skip
         # creation's generation is born only from `starting` (the `/start` that set it, under this
         # same lock) or `started`. Fail closed here, where every generation is born.
-        raise NativeError(409, "this session has not been started; start or discard it")
+        raise NativeError(
+            409,
+            said(
+                "this session has not been started; start or discard it",
+                "errorsApiSessions.runtime.sessionNotStarted",
+            ),
+        )
     # The account (#2169), before the specialist slot, the grant set or anything is written.
     account = held["account"]
     if account is _UNRESOLVED:
@@ -933,7 +1002,7 @@ def _launch_generation(
         try:
             grant = grants.issue(claim, record["session_key"], record["request"]["cwd"])
         except grants.GrantRefused as exc:
-            raise NativeError(409, str(exc)) from None
+            raise NativeError(409, error_text.of(exc)) from None
         held["grant_set"] = grant["set_id"]
     elif (bundle := _skills_bundle(record)) is not None:
         # A plain session given Library skills (#2849): the same tool, over its own bundle.
@@ -1031,7 +1100,13 @@ def _launch_generation(
         # admission is keyed by this database, like compaction's (Hermes on #1336).
         database = binding.source.store_path("db")
         if database is None:
-            raise NativeError(409, "the agent's history store has no database")
+            raise NativeError(
+                409,
+                said(
+                    "the agent's history store has no database",
+                    "errorsApiSessions.runtime.agentHistoryStoreDatabase",
+                ),
+            )
         config["store_database"] = str(Path(database).resolve(strict=False))
     if adapter in _ADOPTED and mode == "create":
         config["creation"] = {
@@ -1079,14 +1154,24 @@ def _launch_generation(
     if observation is None or observation.load_state != "loaded" or not observation.invocation_id:
         native_state.update_lifecycle(worker.worker_id, phase="launch_unknown", launched=launched)
         raise NativeError(
-            503, "the native worker could not be started; stop the session", remedy="stop_resume"
+            503,
+            said(
+                "the native worker could not be started; stop the session",
+                "errorsApiSessions.runtime.nativeWorkerNotStarted",
+            ),
+            remedy="stop_resume",
         )
     try:
         identity = native_containment.capture(worker, observation)
     except native_containment.ContainmentError:
         native_state.update_lifecycle(worker.worker_id, phase="launch_unknown", launched=launched)
         raise NativeError(
-            503, "the native worker could not be started; stop the session", remedy="stop_resume"
+            503,
+            said(
+                "the native worker could not be started; stop the session",
+                "errorsApiSessions.runtime.nativeWorkerNotStarted",
+            ),
+            remedy="stop_resume",
         ) from None
     native_state.update_lifecycle(
         worker.worker_id,
@@ -1136,16 +1221,33 @@ async def _wait_ready(worker_id: str) -> dict:
             return life
         if life.get("phase") in {"exited", "refused", "launch_unknown"}:
             raise NativeError(
-                503, f"the native worker stopped: {life.get('reason') or life.get('phase')}"
+                503,
+                said(
+                    f"the native worker stopped: {life.get('reason') or life.get('phase')}",
+                    "errorsApiSessions.runtime.nativeWorkerStopped",
+                    reason=str(life.get("reason") or life.get("phase")),
+                ),
             )
         if time.monotonic() - checked >= 1:
             # A worker that died before reporting (e.g. refused its config) leaves no phase.
             checked = time.monotonic()
             observation = await asyncio.to_thread(HOST.show, worker)
             if observation is not None and observation.active_state in {"inactive", "failed"}:
-                raise NativeError(503, "the native worker exited before it became ready")
+                raise NativeError(
+                    503,
+                    said(
+                        "the native worker exited before it became ready",
+                        "errorsApiSessions.runtime.nativeWorkerExitedBefore",
+                    ),
+                )
         await asyncio.sleep(0.1)
-    raise NativeError(503, "the native worker did not become ready")
+    raise NativeError(
+        503,
+        said(
+            "the native worker did not become ready",
+            "errorsApiSessions.runtime.nativeWorkerNotReady",
+        ),
+    )
 
 
 # --- private IPC client -----------------------------------------------------------------------
@@ -1188,16 +1290,30 @@ async def _call(gen: Generation, action: str, params: dict, *, timeout: float = 
     except (OSError, ConnectionError) as exc:
         if request_started:
             lost = NativeError(
-                503, "the native worker connection was lost; the request may still be applied"
+                503,
+                said(
+                    "the native worker connection was lost; the request may still be applied",
+                    "errorsApiSessions.runtime.nativeWorkerConnectionLost",
+                ),
             )
             lost.transport = True
             raise lost from None
-        raise _Unreachable(str(exc)) from None
+        raise _Unreachable(error_text.of(exc)) from None
     except native_ipc.IPCError:
-        raise NativeError(503, "the native worker answered with an invalid frame") from None
+        raise NativeError(
+            503,
+            said(
+                "the native worker answered with an invalid frame",
+                "errorsApiSessions.runtime.nativeWorkerAnsweredInvalid",
+            ),
+        ) from None
     except TimeoutError:
         silent = NativeError(
-            503, "the native worker did not answer; the request may still be applied"
+            503,
+            said(
+                "the native worker did not answer; the request may still be applied",
+                "errorsApiSessions.runtime.nativeWorkerNoAnswer",
+            ),
         )
         silent.transport = True
         raise silent from None
@@ -1394,13 +1510,23 @@ def _generation(session_id: str) -> Generation | None:
 
 def _validate_create(cwd: object, model: object) -> tuple[str, str | None]:
     if not isinstance(cwd, str) or not os.path.isabs(cwd) or "\x00" in cwd:
-        raise NativeError(422, "cwd must be an absolute path")
+        raise NativeError(
+            422, said("cwd must be an absolute path", "errorsApiSessions.runtime.cwdAbsolutePath")
+        )
     if os.path.normpath(cwd) != cwd or "%" in cwd:
-        raise NativeError(422, "cwd must be a normalized path")
+        raise NativeError(
+            422,
+            said("cwd must be a normalized path", "errorsApiSessions.runtime.cwdNormalizedPath"),
+        )
     if model in (None, "default"):
         model = None
     elif not isinstance(model, str) or native_protocol._MODEL.fullmatch(model) is None:
-        raise NativeError(422, "model must be a model identifier")
+        raise NativeError(
+            422,
+            said(
+                "model must be a model identifier", "errorsApiSessions.runtime.modelModelIdentifier"
+            ),
+        )
     return cwd, model
 
 
@@ -1448,11 +1574,17 @@ def _create_admitted(
     try:
         binding = api_source.resolve(prov)
     except api_source.SourceError as exc:
-        raise NativeError(409, str(exc)) from None
+        raise NativeError(409, error_text.of(exc)) from None
     launchtiming.mark("resolve")
     adapter = prov.manifest.api.kind
     if bypass and adapter not in kinds.API_BYPASS_KINDS:
-        raise NativeError(422, "this client cannot skip permission prompts yet")
+        raise NativeError(
+            422,
+            said(
+                "this client cannot skip permission prompts yet",
+                "errorsApiSessions.runtime.clientCannotSkipPermission",
+            ),
+        )
     session_key = f"{engine_id}:{session_id}"
     # The model is checked against the client's own list NOW, at the write boundary (#1313): an id
     # the client does not list is refused before anything exists. Model and effort are checked
@@ -1494,14 +1626,32 @@ def _create_admitted(
         record = native_state.read_session(session_id)
         if record is not None:
             if record["request"] != request or record["session_key"] != session_key:
-                raise NativeError(409, "operation id already created a different session")
+                raise NativeError(
+                    409,
+                    said(
+                        "operation id already created a different session",
+                        "errorsApiSessions.runtime.operationIdAlreadyCreated",
+                    ),
+                )
             if record.get("closed") and not record.get("generations"):
                 # A creation stopped before it ever launched is terminal (Hermes on #1278): its
                 # replay must not reserve and launch after `stop` reported it gone.
-                raise NativeError(409, "this creation was stopped; use a new operation id")
+                raise NativeError(
+                    409,
+                    said(
+                        "this creation was stopped; use a new operation id",
+                        "errorsApiSessions.runtime.creationStoppedUseNew",
+                    ),
+                )
             if record.get("generations"):
                 if record.get("native_id") is None and _live_worker(session_id) is None:
-                    raise NativeError(409, "this creation did not complete; use a new operation id")
+                    raise NativeError(
+                        409,
+                        said(
+                            "this creation did not complete; use a new operation id",
+                            "errorsApiSessions.runtime.creationDidCompleteUse",
+                        ),
+                    )
                 return None  # exact replay: observe, never launch a second creation
         else:
             if refused is not None:
@@ -1524,9 +1674,17 @@ def _create_admitted(
             ready, reason = readiness(prov)
             launchtiming.mark("version")
             if not ready:
-                raise NativeError(409, reason or "native client is not ready")
+                raise NativeError(
+                    409,
+                    reason
+                    or said(
+                        "native client is not ready", "errorsApiSessions.runtime.clientNotReady"
+                    ),
+                )
             if not os.path.isdir(cwd):
-                raise NativeError(422, "cwd is not a directory")
+                raise NativeError(
+                    422, said("cwd is not a directory", "errorsApiSessions.runtime.cwdDirectory")
+                )
             # The account is fixed HERE, when the record is first written (#2169): a skip
             # creation's later `start`, a retry and a relaunch read it and never the pick. Before
             # the slot and the record, so a refusal leaves neither behind.
@@ -1542,7 +1700,13 @@ def _create_admitted(
                 except model_choice.ModelRefused as exc:
                     raise NativeError(422, exc.detail) from None
                 if again != (model, effort):  # the selectors return what they admit, unchanged
-                    raise NativeError(409, "the model check changed under this create; try again")
+                    raise NativeError(
+                        409,
+                        said(
+                            "the model check changed under this create; try again",
+                            "errorsApiSessions.runtime.modelCheckChangedUnder",
+                        ),
+                    )
             # The session limit, before anything is written, and held through the launch: a refused
             # create leaves no row behind, and no launch can take the slot in between (#1819).
             held_slot = hold.take_session() if hold is not None else None
@@ -1652,7 +1816,7 @@ def _admit_session(session_key: str) -> session_capacity.Reservation:
     except session_capacity.SessionLimitReached as exc:
         raise NativeError(
             429,
-            str(exc),
+            error_text.of(exc),
             reason=session_capacity.SESSION_LIMIT,
             capacity=session_capacity.SESSION_LIMIT,
         ) from None
@@ -1686,7 +1850,13 @@ def _reserve_and_launch_admitted(
     try:
         source = native_ownership.source_identity(binding.source)
         if source is None:
-            raise NativeError(409, "the native source has no recognised history store")
+            raise NativeError(
+                409,
+                said(
+                    "the native source has no recognised history store",
+                    "errorsApiSessions.runtime.nativeSourceRecognisedHistory",
+                ),
+            )
         # The account (#2169) before the ownership reservation: a refusal leaves no pending
         # creation that would refuse the source's console launches. Resolved once and handed to
         # the generation.
@@ -1703,7 +1873,13 @@ def _reserve_and_launch_admitted(
         with storage.locked("launch", wait=30):
             launchtiming.mark("launch_lock")
             if not registry.admits(binding.source) or not api_source.admits(binding):
-                raise NativeError(409, "the agent changed or was removed")
+                raise NativeError(
+                    409,
+                    said(
+                        "the agent changed or was removed",
+                        "errorsApiSessions.runtime.agentChangedRemoved",
+                    ),
+                )
             native_ownership.reserve(
                 session_key,
                 source,
@@ -1769,20 +1945,46 @@ async def create(
     only) returns as soon as the generation is recorded and launched; a background waiter then
     applies today's exact failure handling and settles the session's ``launch`` view."""
     if not isinstance(bypass, bool):
-        raise NativeError(422, "bypass must be a boolean")
+        raise NativeError(
+            422, said("bypass must be a boolean", "errorsApiSessions.runtime.bypassBoolean")
+        )
     if not isinstance(close_when_done, bool):
-        raise NativeError(422, "close_when_done must be a boolean")
+        raise NativeError(
+            422,
+            said(
+                "close_when_done must be a boolean",
+                "errorsApiSessions.runtime.closeWhenDoneBoolean",
+            ),
+        )
     if shelf_mission is not None and (not isinstance(shelf_mission, str) or not shelf_mission):
-        raise NativeError(422, "shelf_mission must be a mission id")
+        raise NativeError(
+            422,
+            said(
+                "shelf_mission must be a mission id",
+                "errorsApiSessions.runtime.shelfMissionMissionId",
+            ),
+        )
     if effort is not None and (
         not isinstance(effort, str) or native_protocol._EFFORT.fullmatch(effort) is None
     ):
-        raise NativeError(422, "effort must be a level identifier")
+        raise NativeError(
+            422,
+            said(
+                "effort must be a level identifier",
+                "errorsApiSessions.runtime.effortLevelIdentifier",
+            ),
+        )
     if execution_admission is not None:
         # A create starts a worker, not a turn: the caller's authority is checked now (#1897),
         # and the first guarded TURN is the fenced effect. Guarded work never skips permissions.
         if bypass:
-            raise NativeError(422, "guarded work can't skip permission prompts")
+            raise NativeError(
+                422,
+                said(
+                    "guarded work can't skip permission prompts",
+                    "errorsApiSessions.runtime.guardedWorkSkipPermission",
+                ),
+            )
         await _admit(execution_admission)
     cwd, model = _validate_create(cwd, model)
     timings = launchtiming.start(engine_id, "create")
@@ -1816,7 +2018,7 @@ async def create(
             native_ownership.OwnershipError,
             storage.StateError,
         ) as exc:
-            raise NativeError(503, str(exc)) from None
+            raise NativeError(503, error_text.of(exc)) from None
         except native_journal.JournalError as exc:
             raise NativeError(503, exc.detail) from None
         if not launched:
@@ -1958,7 +2160,12 @@ def _archive_admission(engine_id: str, session_id: str):
         held = freeze_lock.acquire(key, exclusive=False, timeout=freeze_lock.SHARED_TIMEOUT)
     except freeze_lock.FreezeBusy:
         raise NativeError(
-            409, "this session is being archived or unarchived — try again", remedy="retry"
+            409,
+            said(
+                "this session is being archived or unarchived — try again",
+                "errorsApiSessions.runtime.sessionBeingArchivedUnarchived",
+            ),
+            remedy="retry",
         ) from None
     try:
         prov = engines.get_any(engine_id)
@@ -2007,8 +2214,8 @@ def _start_sync_admitted(
         binding = api_source.resolve(prov)
     except api_source.SourceError as exc:
         if not record_launch:
-            raise NativeError(409, str(exc)) from None
-        unresolved, binding = str(exc), None
+            raise NativeError(409, error_text.of(exc)) from None
+        unresolved, binding = error_text.of(exc), None
     launchtiming.mark("resolve")
     with native_state.session_lock(session_id):
         launchtiming.mark("lock")
@@ -2017,16 +2224,34 @@ def _start_sync_admitted(
         if state is None:
             if record.get("generations"):
                 return None  # a guarded creation has nothing to start: observe
-            raise NativeError(409, "this session has nothing to start")
+            raise NativeError(
+                409,
+                said(
+                    "this session has nothing to start",
+                    "errorsApiSessions.runtime.sessionNothingStart",
+                ),
+            )
         if state == STARTED:
             return None  # a retried start only observes
         if state == DISCARDED:
-            raise NativeError(409, "this creation was discarded; use a new operation id")
+            raise NativeError(
+                409,
+                said(
+                    "this creation was discarded; use a new operation id",
+                    "errorsApiSessions.runtime.creationDiscardedUseNew",
+                ),
+            )
         if state == EXPIRED:
             if record["start"].get("state") != EXPIRED:
                 _set_start(record, EXPIRED)
                 native_state.write_session(session_id, record)
-            raise NativeError(410, "this start expired; start a new session")
+            raise NativeError(
+                410,
+                said(
+                    "this start expired; start a new session",
+                    "errorsApiSessions.runtime.startExpiredStartNew",
+                ),
+            )
         if state == STARTING:
             gen = record["start"].get("gen")
             if gen is not None and _live_worker(session_id) == gen:
@@ -2035,25 +2260,47 @@ def _start_sync_admitted(
                     _set_start(record, STARTED, gen)
                     native_state.write_session(session_id, record)
                     return None
-                raise NativeError(409, "this session is starting; wait for it")
+                raise NativeError(
+                    409,
+                    said(
+                        "this session is starting; wait for it",
+                        "errorsApiSessions.runtime.sessionStartingWait",
+                    ),
+                )
             # starting, but its worker is gone: treat as failed and start again below
         # pending, failed, or a dead starting: (re)launch. Checked on EVERY launch (Hermes 5913).
         try:
             if unresolved is not None:
                 raise NativeError(409, unresolved)
             if binding.source.engine_id != record["source_engine"]:
-                raise NativeError(409, "the session's original native source is not available")
+                raise NativeError(
+                    409,
+                    said(
+                        "the session's original native source is not available",
+                        "errorsApiSessions.runtime.sessionOriginalNativeSource",
+                    ),
+                )
             ready, reason = readiness(prov)
             launchtiming.mark("version")
             if not ready:
-                raise NativeError(409, reason or "native client is not ready")
+                raise NativeError(
+                    409,
+                    reason
+                    or said(
+                        "native client is not ready", "errorsApiSessions.runtime.clientNotReady"
+                    ),
+                )
             mode = "create"
             if record.get("generations"):
                 # A retry after a failed launch: every earlier generation must be PROVED gone.
                 if _settle_generations(session_id, record):
                     raise NativeError(
                         409,
-                        "the previous start's worker is not proved gone; discard and start anew",
+                        said(
+                            "the previous start's worker is not proved gone; discard and start "
+                            "anew",
+                            "errorsApiSessions.runtime.previousStartWorkerProved",
+                        ),
                     )
                 if record.get("native_id") is None:
                     intent = native_ownership.lookup(record["session_key"], wait=True)
@@ -2130,7 +2377,7 @@ async def start(engine_id: str, session_id: str, *, wait_ready: bool = True) -> 
             native_ownership.OwnershipError,
             storage.StateError,
         ) as exc:
-            raise NativeError(503, str(exc)) from None
+            raise NativeError(503, error_text.of(exc)) from None
         if worker_id is None:
             return session_id
         try:
@@ -2144,7 +2391,13 @@ async def start(engine_id: str, session_id: str, *, wait_ready: bool = True) -> 
             raise
         if not await asyncio.to_thread(_finish_start, session_id, worker_id, True):
             launchtiming.mark("failed")
-            raise NativeError(409, "this start was discarded or replaced before it completed")
+            raise NativeError(
+                409,
+                said(
+                    "this start was discarded or replaced before it completed",
+                    "errorsApiSessions.runtime.startDiscardedReplacedBefore",
+                ),
+            )
         launchtiming.mark("ready")
         return session_id
     finally:
@@ -2745,12 +2998,21 @@ def _launch_authority(session_id: str, authority: dict | None):
             entered = True
             yield
     except native_authority.AuthorityError as exc:
-        raise NativeError(409, f"not sent: {exc}", reason=native_ipc.AUTHORITY_WITHDRAWN) from None
+        raise NativeError(
+            409,
+            said_around(f"not sent: {exc}", "errorsApiSessions.runtime.notSent", "reason", exc),
+            reason=native_ipc.AUTHORITY_WITHDRAWN,
+        ) from None
     except (native_state.StateError, OSError) as exc:
         if entered:
             raise
         raise NativeError(
-            503, "the caller's authority could not be checked; nothing was sent", remedy="retry"
+            503,
+            said(
+                "the caller's authority could not be checked; nothing was sent",
+                "errorsApiSessions.runtime.callerAuthorityCouldChecked",
+            ),
+            remedy="retry",
         ) from exc
 
 
@@ -2766,26 +3028,47 @@ def _relaunch_sync_admitted(
     try:
         binding = api_source.resolve(prov)
     except api_source.SourceError as exc:
-        raise NativeError(409, str(exc)) from None
+        raise NativeError(409, error_text.of(exc)) from None
     with native_state.session_lock(session_id):
         _, record = _session(engine_id, session_id)
         if _permission_change(record).get("operation_id") != permission_operation:
             raise NativeError(
                 409,
-                "permissions changed while sending; review the session and send again",
+                said(
+                    "permissions changed while sending; review the session and send again",
+                    "errorsApiSessions.runtime.permissionsChangedWhileSending",
+                ),
                 remedy="retry",
             )
         if _start_state(record) not in (None, STARTED):
             # Refuse BEFORE touching the record: a turn must neither launch a skip creation that
             # `start` has not launched, nor close it as a side effect (#1339, Hermes 5908).
-            raise NativeError(409, "this session has not been started; start or discard it")
+            raise NativeError(
+                409,
+                said(
+                    "this session has not been started; start or discard it",
+                    "errorsApiSessions.runtime.sessionNotStarted",
+                ),
+            )
         view = launch_view(record)
         if view is not None and view["state"] == STARTING:
             # Its waiter still owns this launch (#1505): a successor now would race the waiter's
             # failure handling, whose stop would close it. Settles within one readiness wait.
-            raise NativeError(409, "this session is starting; wait for it")
+            raise NativeError(
+                409,
+                said(
+                    "this session is starting; wait for it",
+                    "errorsApiSessions.runtime.sessionStartingWait",
+                ),
+            )
         if binding.source.engine_id != record["source_engine"]:
-            raise NativeError(409, "the session's original native source is not available")
+            raise NativeError(
+                409,
+                said(
+                    "the session's original native source is not available",
+                    "errorsApiSessions.runtime.sessionOriginalNativeSource",
+                ),
+            )
         current = record.get("current_worker")
         if current and not record.get("closed") and classify(session_id, current) == "live":
             return None  # someone else relaunched it; use it
@@ -2796,8 +3079,11 @@ def _relaunch_sync_admitted(
             # an unreachable that reads as uncertain: nothing was sent.
             raise NativeError(
                 409,
-                "the session's worker is not running, and an automatic send never restarts it;"
-                " nothing was sent",
+                said(
+                    "the session's worker is not running, and an automatic send never restarts it;"
+                    " nothing was sent",
+                    "errorsApiSessions.runtime.sessionWorkerRunningAutomatic",
+                ),
             )
         # Close the gate, then require EVERY earlier generation proved gone (exact pinned
         # invocation, empty cgroup) before a successor may own the native history.
@@ -2806,7 +3092,10 @@ def _relaunch_sync_admitted(
         if _settle_generations(session_id, record):
             raise NativeError(
                 409,
-                "a previous native worker's state is unknown; stop the session first",
+                said(
+                    "a previous native worker's state is unknown; stop the session first",
+                    "errorsApiSessions.runtime.previousNativeWorkerState",
+                ),
                 remedy="stop_resume",
             )
         if record.get("native_id") is None:
@@ -2818,12 +3107,19 @@ def _relaunch_sync_admitted(
         if record.get("native_id") is None:
             raise NativeError(
                 409,
-                "this session's native history was never created; stop it",
+                said(
+                    "this session's native history was never created; stop it",
+                    "errorsApiSessions.runtime.sessionNativeHistoryNever",
+                ),
                 remedy="stop_resume",
             )
         ready, reason = readiness(prov)
         if not ready:
-            raise NativeError(409, reason or "native client is not ready")
+            raise NativeError(
+                409,
+                reason
+                or said("native client is not ready", "errorsApiSessions.runtime.clientNotReady"),
+            )
         mode = "resume"
         if record["adapter"] == "claude-stream-json" and not _claude_history_exists(
             binding.source, record["native_id"]
@@ -2847,11 +3143,20 @@ async def _live_generation(
 ) -> Generation:
     record = await asyncio.to_thread(native_state.read_session, session_id)
     if record and _permission_change(record).get("state") == "stopping":
-        raise NativeError(409, "finish enabling Skip permissions before sending another message")
+        raise NativeError(
+            409,
+            said(
+                "finish enabling Skip permissions before sending another message",
+                "errorsApiSessions.runtime.finishEnablingSkipPermissions",
+            ),
+        )
     if _permission_change(record or {}).get("operation_id") != permission_operation:
         raise NativeError(
             409,
-            "permissions changed while sending; review the session and send again",
+            said(
+                "permissions changed while sending; review the session and send again",
+                "errorsApiSessions.runtime.permissionsChangedWhileSending",
+            ),
             remedy="retry",
         )
     gen = await asyncio.to_thread(_generation, session_id)
@@ -2885,7 +3190,14 @@ async def _live_generation(
         await _wait_ready(worker_id)
     gen = await asyncio.to_thread(_generation, session_id)
     if gen is None:
-        raise NativeError(503, "the native worker is unavailable", remedy="retry")
+        raise NativeError(
+            503,
+            said(
+                "the native worker is unavailable",
+                "errorsApiSessions.runtime.nativeWorkerUnavailable",
+            ),
+            remedy="retry",
+        )
     return gen
 
 
@@ -2920,7 +3232,10 @@ async def _effect(
         if _permission_change(current or {}).get("operation_id") != permission_operation:
             raise NativeError(
                 409,
-                "permissions changed while sending; review the session and send again",
+                said(
+                    "permissions changed while sending; review the session and send again",
+                    "errorsApiSessions.runtime.permissionsChangedWhileSending",
+                ),
                 remedy="retry",
             )
         try:
@@ -2939,11 +3254,18 @@ async def _effect(
                 if life.get("authority") is not True:
                     worker = native_containment.WorkerIdentity(gen.worker_id)
                     if not await asyncio.to_thread(HOST.worker_running, worker, life.get("pid")):
-                        raise _Unreachable("the old worker exited")
+                        raise _Unreachable(
+                            said(
+                                "the old worker exited", "errorsApiSessions.runtime.oldWorkerExited"
+                            )
+                        )
                     raise NativeError(
                         409,
-                        "this session's worker predates mission authority checks: stop and"
-                        " resume it, then send again",
+                        said(
+                            "this session's worker predates mission authority checks: stop and"
+                            " resume it, then send again",
+                            "errorsApiSessions.runtime.sessionWorkerPredatesMission",
+                        ),
                         reason=native_ipc.AUTHORITY_UNSUPPORTED,
                         remedy="stop_resume",
                     )
@@ -2985,10 +3307,17 @@ async def _effect(
                 if life.get("files") is not True:
                     worker = native_containment.WorkerIdentity(gen.worker_id)
                     if not await asyncio.to_thread(HOST.worker_running, worker, life.get("pid")):
-                        raise _Unreachable("the old worker exited")
+                        raise _Unreachable(
+                            said(
+                                "the old worker exited", "errorsApiSessions.runtime.oldWorkerExited"
+                            )
+                        )
                     raise NativeError(
                         409,
-                        "to attach documents, stop and resume this session",
+                        said(
+                            "to attach documents, stop and resume this session",
+                            "errorsApiSessions.runtime.attachDocumentsStopResume",
+                        ),
                         remedy="resume_with_attachments",
                     )
             return await _call(gen, action, params)
@@ -3004,7 +3333,13 @@ async def _effect(
             await _wait_exited(gen)  # an idle exit raced this request; resume in a successor
         if attempt == 2:
             break
-    raise NativeError(503, "the native worker is unreachable", remedy="retry")
+    raise NativeError(
+        503,
+        said(
+            "the native worker is unreachable", "errorsApiSessions.runtime.nativeWorkerUnreachable"
+        ),
+        remedy="retry",
+    )
 
 
 async def _wait_exited(gen: Generation) -> None:
@@ -3392,7 +3727,10 @@ def project(
     else:
         at = next((i for i, entry in enumerate(timeline) if entry[2] == before), None)
         if at is None:
-            raise NativeError(409, "history cursor not found")
+            raise NativeError(
+                409,
+                said("history cursor not found", "errorsApiSessions.runtime.historyCursorFound"),
+            )
         shown = timeline[max(0, at - (max_turns or 0)) : at]
     # The oldest turn of the window, when anything older exists. Only the window counts: a live
     # turn pulled forward below is shown, but it is not where history continues.
@@ -4676,23 +5014,44 @@ async def _admit(guard) -> dict:
     non-send with a closed reason: nothing was claimed."""
     admit = getattr(guard, "admit", None)
     if admit is None:
-        raise NativeError(409, "this caller's authority can't be checked across processes")
+        raise NativeError(
+            409,
+            said(
+                "this caller's authority can't be checked across processes",
+                "errorsApiSessions.runtime.callerAuthorityCheckedAcross",
+            ),
+        )
     from . import session_input
 
     try:
         tokens = await asyncio.to_thread(admit)
     except session_input.AuthorityRefused as exc:
-        raise NativeError(409, f"not sent: {exc}", reason=native_ipc.AUTHORITY_WITHDRAWN) from None
+        raise NativeError(
+            409,
+            said_around(f"not sent: {exc}", "errorsApiSessions.runtime.notSent", "reason", exc),
+            reason=native_ipc.AUTHORITY_WITHDRAWN,
+        ) from None
     except (native_state.StateError, OSError, session_input.AuthorityFenceBusy) as exc:
         raise NativeError(
-            503, "the caller's authority could not be checked; nothing was sent", remedy="retry"
+            503,
+            said(
+                "the caller's authority could not be checked; nothing was sent",
+                "errorsApiSessions.runtime.callerAuthorityCouldChecked",
+            ),
+            remedy="retry",
         ) from exc
     if (
         not isinstance(tokens, dict)
         or set(tokens) != {"session", "policy"}
         or not all(isinstance(v, str) for v in tokens.values())
     ):
-        raise NativeError(503, "the caller's authority answer is malformed; nothing was sent")
+        raise NativeError(
+            503,
+            said(
+                "the caller's authority answer is malformed; nothing was sent",
+                "errorsApiSessions.runtime.callerAuthorityAnswerMalformed",
+            ),
+        )
     return tokens
 
 
@@ -4701,7 +5060,13 @@ def _replay(journal: native_journal.Journal, operation_id: str, request: dict) -
     if previous is None:
         return None
     if previous.request != request:
-        raise NativeError(409, "operation id already used for a different request")
+        raise NativeError(
+            409,
+            said(
+                "operation id already used for a different request",
+                "errorsApiSessions.runtime.operationIdAlreadyUsed",
+            ),
+        )
     return previous.receipt()
 
 
@@ -4729,19 +5094,31 @@ async def submit(
     launching a successor when no worker is live; it is never part of the request's identity,
     so a replay stays byte-identical."""
     if execution_admission is not None and getattr(execution_admission, "admit", None) is None:
-        raise NativeError(409, "this caller's authority can't be checked across processes")
+        raise NativeError(
+            409,
+            said(
+                "this caller's authority can't be checked across processes",
+                "errorsApiSessions.runtime.callerAuthorityCheckedAcross",
+            ),
+        )
     # An archived session takes no message, live worker or not (#2064).
     await asyncio.to_thread(archive_refusal, engine_id, session_id)
     try:
         native_protocol.validate_text(text, allow_empty=bool(attachments))
     except native_protocol.ProtocolError as exc:
-        raise NativeError(422, str(exc)) from None
+        raise NativeError(422, error_text.of(exc)) from None
     prov, record = await asyncio.to_thread(_session, engine_id, session_id)
     # Pin before the first journal read, and across revision retries too. A request already
     # waiting on history must not acquire a mode enabled while it was waiting (#1388).
     permission_operation = _permission_change(record).get("operation_id")
     if _permission_change(record).get("state") == "stopping":
-        raise NativeError(409, "finish enabling Skip permissions before sending another message")
+        raise NativeError(
+            409,
+            said(
+                "finish enabling Skip permissions before sending another message",
+                "errorsApiSessions.runtime.finishEnablingSkipPermissions",
+            ),
+        )
     if (
         execution_admission is not None
         and getattr(execution_admission, "attended", False) is not True
@@ -4755,7 +5132,13 @@ async def submit(
         # authority is still checked in the fence and again at the worker's claim. An automation
         # the operator approved WITH "skip permission prompts" (`consented_bypass`, #2405) is
         # admitted the same way; every other unattended caller is refused here.
-        raise NativeError(409, "guarded work can't run in a session that skips permission prompts")
+        raise NativeError(
+            409,
+            said(
+                "guarded work can't run in a session that skips permission prompts",
+                "errorsApiSessions.runtime.guardedWorkRunSession",
+            ),
+        )
     params = {"text": text, "context": context or {}}
     if attachments:
         params["attachments"] = attachments
@@ -4769,7 +5152,7 @@ async def submit(
     try:
         immutable = native_ipc.normalize_immutable_request({"action": "submit", "params": params})
     except native_ipc.IPCError as exc:
-        raise NativeError(422, str(exc)) from None
+        raise NativeError(422, error_text.of(exc)) from None
     try:
         native_protocol.validate_text(
             share_guardrails.deliver(
@@ -4781,12 +5164,14 @@ async def submit(
             allow_empty=bool(attachments),
         )
     except native_protocol.ProtocolError as exc:
-        raise NativeError(422, str(exc)) from None
+        raise NativeError(422, error_text.of(exc)) from None
     if any(
         a["mime"] != native_attachments.FILE_MIME
         for a in immutable["params"].get("attachments") or ()
     ) and not kinds.API_IMAGE_INPUT.get(prov.manifest.api.kind, False):
-        raise NativeError(422, "this client takes no images")
+        raise NativeError(
+            422, said("this client takes no images", "errorsApiSessions.runtime.clientTakesImages")
+        )
     # An explicit expectation still holds when the only records since are a SUCCESSOR's startup:
     # this send relaunched an idled-out worker, and a fresh generation journals before any claim.
     prior = await asyncio.to_thread(_live_worker, session_id)
@@ -4844,12 +5229,23 @@ async def submit(
             exc.reason, exc.remedy = native_ipc.REVISION_MOVED, "retry"
             raise
     else:
-        raise NativeError(409, "the conversation kept changing; retry", remedy="retry")
+        raise NativeError(
+            409,
+            said(
+                "the conversation kept changing; retry",
+                "errorsApiSessions.runtime.conversationKeptChangingRetry",
+            ),
+            remedy="retry",
+        )
     if receipt["handoff"] == "not_sent":
         raise NativeError(
             409,
-            "this turn was not sent: the agent is busy with another turn"
-            + (", or an attached file changed" if attachments else ""),
+            said(
+                "this turn was not sent: the agent is busy with another turn"
+                + (", or an attached file changed" if attachments else ""),
+                "errorsApiSessions.runtime.turnNotSentBusy",
+                files="yes" if attachments else "no",
+            ),
         )
     return receipt
 
@@ -4929,12 +5325,24 @@ async def _existing_generation_call(session_id: str, action: str, params: dict) 
     callback, interrupt, or steer the old turn, so nothing is relaunched for them."""
     gen = await asyncio.to_thread(_generation, session_id)
     if gen is None:
-        raise NativeError(409, "no native worker is running this session")
+        raise NativeError(
+            409,
+            said(
+                "no native worker is running this session",
+                "errorsApiSessions.runtime.nativeWorkerRunningSession",
+            ),
+        )
     try:
         return await _call(gen, action, params)
     except _Unreachable:
         await asyncio.to_thread(_mark_unreachable, gen)
-        raise NativeError(409, "the native worker is no longer running") from None
+        raise NativeError(
+            409,
+            said(
+                "the native worker is no longer running",
+                "errorsApiSessions.runtime.nativeWorkerLongerRunning",
+            ),
+        ) from None
 
 
 async def _revisioned(prov, session_id, operation_id, immutable, expected_revision, prepare):
@@ -4952,7 +5360,13 @@ async def _revisioned(prov, session_id, operation_id, immutable, expected_revisi
             if expected_revision is None and "revision changed" in exc.detail:
                 continue
             raise
-    raise NativeError(409, "the conversation kept changing; retry")
+    raise NativeError(
+        409,
+        said(
+            "the conversation kept changing; retry",
+            "errorsApiSessions.runtime.conversationKeptChangingRetry",
+        ),
+    )
 
 
 def _approval_turn(data: dict) -> str | None:
@@ -4983,25 +5397,65 @@ async def decide(
     the worker is the same one, and the worker compares it with the request it holds."""
     if execution_admission is not None:
         raise NativeError(
-            409, "native clients cannot enforce caller authority across processes yet"
+            409,
+            said(
+                "native clients cannot enforce caller authority across processes yet",
+                "errorsApiSessions.runtime.nativeClientsCannotEnforce",
+            ),
         )
     if expected_digest is not None and not (isinstance(expected_digest, str) and expected_digest):
-        raise NativeError(422, "expected_digest must be a payload digest")
+        raise NativeError(
+            422,
+            said(
+                "expected_digest must be a payload digest",
+                "errorsApiSessions.runtime.expectedDigestPayloadDigest",
+            ),
+        )
     if decision not in {"approve", "reject", "cancel", "always", "answer"}:
-        raise NativeError(422, "decision must be approve, always, answer, reject or cancel")
+        raise NativeError(
+            422,
+            said(
+                "decision must be approve, always, answer, reject or cancel",
+                "errorsApiSessions.runtime.decisionApproveAlwaysAnswer",
+            ),
+        )
     if (decision == "always") != (grant is not None):
-        raise NativeError(422, "a standing grant goes with an always decision, and only with one")
+        raise NativeError(
+            422,
+            said(
+                "a standing grant goes with an always decision, and only with one",
+                "errorsApiSessions.runtime.standingGrantGoesAlways",
+            ),
+        )
     if (decision == "answer") != (answers is not None):
-        raise NativeError(422, "answers go with an answer decision, and only with one")
+        raise NativeError(
+            422,
+            said(
+                "answers go with an answer decision, and only with one",
+                "errorsApiSessions.runtime.answersGoAnswerDecision",
+            ),
+        )
     if answers is not None:
         try:
             native_questions.answer_shape(answers)
         except native_questions.QuestionError as exc:
-            raise NativeError(422, str(exc)) from None
+            raise NativeError(422, error_text.of(exc)) from None
     if grant is not None and not native_grants.valid_grant_id(grant):
-        raise NativeError(422, "grant must be one of the offered grant ids")
+        raise NativeError(
+            422,
+            said(
+                "grant must be one of the offered grant ids",
+                "errorsApiSessions.runtime.grantOneOfferedGrant",
+            ),
+        )
     if not isinstance(user, str) or not user or len(user) > 128:
-        raise NativeError(422, "a decision needs its authenticated operator")
+        raise NativeError(
+            422,
+            said(
+                "a decision needs its authenticated operator",
+                "errorsApiSessions.runtime.decisionNeedsAuthenticatedOperator",
+            ),
+        )
     prov, _ = await asyncio.to_thread(_session, engine_id, session_id)
     first = await asyncio.to_thread(_journal, prov, session_id)
     previous = first.operations.get(decision_id)
@@ -5018,9 +5472,21 @@ async def decide(
             params.get("grant"),
             params.get("answers"),
         ) != (request_id, decision, turn_id, user, grant, answers):
-            raise NativeError(409, "decision id already used for a different decision")
+            raise NativeError(
+                409,
+                said(
+                    "decision id already used for a different decision",
+                    "errorsApiSessions.runtime.decisionIdAlreadyUsed",
+                ),
+            )
         if expected_digest is not None and params.get("payload_digest") != expected_digest:
-            raise NativeError(409, "decision id already used for a different decision")
+            raise NativeError(
+                409,
+                said(
+                    "decision id already used for a different decision",
+                    "errorsApiSessions.runtime.decisionIdAlreadyUsed",
+                ),
+            )
         return {
             "turn_id": turn_id,
             "request_id": request_id,
@@ -5039,18 +5505,42 @@ async def decide(
         None,
     )
     if approval is None:
-        raise NativeError(409, "that approval is no longer pending")
+        raise NativeError(
+            409,
+            said(
+                "that approval is no longer pending",
+                "errorsApiSessions.runtime.approvalLongerPending",
+            ),
+        )
     if expected_digest is not None and approval["payload_digest"] != expected_digest:
         # Same id, same turn, another request (#2059): the one the caller meant is gone.
-        raise NativeError(409, "that approval is no longer pending")
+        raise NativeError(
+            409,
+            said(
+                "that approval is no longer pending",
+                "errorsApiSessions.runtime.approvalLongerPending",
+            ),
+        )
     if approval.get("background_task") is not None and decision not in {"approve", "reject"}:
         # One-shot (#1725), refused HERE as well as by the worker, whatever a client sends: no
         # standing grant, no answer and no interrupt for a request of a background task.
-        raise NativeError(409, "a background task's request is approved once or declined")
+        raise NativeError(
+            409,
+            said(
+                "a background task's request is approved once or declined",
+                "errorsApiSessions.runtime.backgroundTaskRequestApproved",
+            ),
+        )
     if decision in {"approve", "always"} and approval["kind"] == native_questions.ASK_TOOL:
         # Independently of the offered choices: a worker launched before #1463 still offers
         # approve for a question, and would send Claude the input without answers.
-        raise NativeError(409, "an agent question is answered, skipped or stopped, not approved")
+        raise NativeError(
+            409,
+            said(
+                "an agent question is answered, skipped or stopped, not approved",
+                "errorsApiSessions.runtime.agentQuestionAnsweredSkipped",
+            ),
+        )
     if decision == "always":
         # Only a grant this snapshot itself offers (#1339): client-proposed, never invented or
         # altered. The worker re-derives it before writing anything. Never for a request that
@@ -5058,13 +5548,25 @@ async def decide(
         if "approve" not in approval["choices"] or grant not in {
             c["id"] for c in approval["always"]
         }:
-            raise NativeError(409, "that standing grant is not offered for this request")
+            raise NativeError(
+                409,
+                said(
+                    "that standing grant is not offered for this request",
+                    "errorsApiSessions.runtime.standingGrantOfferedRequest",
+                ),
+            )
     elif decision not in approval["choices"]:
         raise NativeError(
             409,
-            "this request could not be presented completely; it can only be declined"
+            said(
+                "this request could not be presented completely; it can only be declined",
+                "errorsApiSessions.runtime.requestCouldPresentedCompletely",
+            )
             if decision == "approve"
-            else "that decision is not offered for this request",
+            else said(
+                "that decision is not offered for this request",
+                "errorsApiSessions.runtime.decisionOfferedRequest",
+            ),
         )
     if decision == "answer":
         # The question as journaled and shown (#1463): only its own options, one unless it is
@@ -5075,7 +5577,7 @@ async def decide(
                 raise native_questions.QuestionError("this request takes no answer")
             native_questions.claude_answers(payload.get("input"), answers)
         except native_questions.QuestionError as exc:
-            raise NativeError(409, str(exc)) from None
+            raise NativeError(409, error_text.of(exc)) from None
     event = next(
         e["event"]["data"]
         for e in reversed(first.events)
@@ -5087,7 +5589,13 @@ async def decide(
     if expected_digest is not None and event["payload_digest"] != expected_digest:
         # What is sent below (and what the worker compares with the request it holds) is this
         # event's digest: it must be the one the caller named.
-        raise NativeError(409, "that approval is no longer pending")
+        raise NativeError(
+            409,
+            said(
+                "that approval is no longer pending",
+                "errorsApiSessions.runtime.approvalLongerPending",
+            ),
+        )
     params = {
         "turn_id": turn_id,
         "request_id": request_id,
@@ -5111,7 +5619,13 @@ async def decide(
 
     receipt = await _revisioned(prov, session_id, decision_id, immutable, expected_revision, send)
     if receipt["handoff"] == "not_sent":
-        raise NativeError(409, "that approval is no longer pending; the decision was not sent")
+        raise NativeError(
+            409,
+            said(
+                "that approval is no longer pending; the decision was not sent",
+                "errorsApiSessions.runtime.approvalLongerPendingDecision",
+            ),
+        )
     return {"turn_id": turn_id, "request_id": request_id, "decision": decision, **receipt}
 
 
@@ -5163,7 +5677,13 @@ async def interrupt(
     worker claims the stop only while those tokens are current (#1897) — so a withdrawal that
     commits after the caller's first check, during the reads below, stops nothing."""
     if execution_admission is not None and getattr(execution_admission, "admit", None) is None:
-        raise NativeError(409, "this caller's authority can't be checked across processes")
+        raise NativeError(
+            409,
+            said(
+                "this caller's authority can't be checked across processes",
+                "errorsApiSessions.runtime.callerAuthorityCheckedAcross",
+            ),
+        )
     prov, _ = await asyncio.to_thread(_session, engine_id, session_id)
     params = {"turn_id": turn_id}
     if execution_admission is not None:
@@ -5187,7 +5707,13 @@ async def interrupt(
 
     receipt = await _revisioned(prov, session_id, operation_id, immutable, None, send)
     if receipt["handoff"] == "not_sent":
-        raise NativeError(409, "that turn could not be interrupted yet; retry with a new id")
+        raise NativeError(
+            409,
+            said(
+                "that turn could not be interrupted yet; retry with a new id",
+                "errorsApiSessions.runtime.turnCouldInterruptedYet",
+            ),
+        )
     return receipt
 
 
@@ -5232,15 +5758,37 @@ async def send_now(
         if target is not None and target == turn_id:
             mode = life.get("send_now_background")
             if mode != "interrupt":
-                raise NativeError(409, "Send now is available in newly started sessions")
+                raise NativeError(
+                    409,
+                    said(
+                        "Send now is available in newly started sessions",
+                        "errorsApiSessions.runtime.sendNowAvailableNewly",
+                    ),
+                )
         if mode not in {"steer", "interrupt"}:
-            raise NativeError(409, "Send now is available in newly started sessions")
+            raise NativeError(
+                409,
+                said(
+                    "Send now is available in newly started sessions",
+                    "errorsApiSessions.runtime.sendNowAvailableNewly",
+                ),
+            )
         if stop_all is not None:
             # Only a worker whose Send now can be a Stop has background tasks to confirm.
             if mode != "interrupt":
-                raise NativeError(409, "Stop all and send is not available for this agent")
+                raise NativeError(
+                    409,
+                    said(
+                        "Stop all and send is not available for this agent",
+                        "errorsApiSessions.runtime.stopAllSendAvailable",
+                    ),
+                )
             if stop_all["worker"] != live:
-                raise NativeError(409, STOP_ALL_CHANGED, reason="inventory_changed")
+                raise NativeError(
+                    409,
+                    said(STOP_ALL_CHANGED, "errorsApiSessions.runtime.stopAllChanged"),
+                    reason="inventory_changed",
+                )
             mode = "stop_all"
     params = {"turn_id": turn_id, "queued_turn_id": queued_turn_id, "mode": mode}
     if mode == "stop_all":
@@ -5258,8 +5806,18 @@ async def send_now(
     if receipt["handoff"] == "not_sent":
         if mode == "stop_all":
             # Rechecked after the claim (#1644): what was confirmed no longer runs.
-            raise NativeError(409, STOP_ALL_CHANGED, reason="inventory_changed")
-        raise NativeError(409, "Send now was not applied; check the current message state")
+            raise NativeError(
+                409,
+                said(STOP_ALL_CHANGED, "errorsApiSessions.runtime.stopAllChanged"),
+                reason="inventory_changed",
+            )
+        raise NativeError(
+            409,
+            said(
+                "Send now was not applied; check the current message state",
+                "errorsApiSessions.runtime.sendNowAppliedCheck",
+            ),
+        )
     return receipt
 
 
@@ -5274,7 +5832,11 @@ async def withdraw(
         life = await asyncio.to_thread(native_state.read_lifecycle, live) if live else {}
         if life.get("withdraw") is not True:
             raise NativeError(
-                409, "Removing a queued message is available in newly started sessions"
+                409,
+                said(
+                    "Removing a queued message is available in newly started sessions",
+                    "errorsApiSessions.runtime.removingQueuedMessageAvailable",
+                ),
             )
     params = {"queued_turn_id": queued_turn_id}
     immutable = native_ipc.normalize_immutable_request({"action": "withdraw", "params": params})
@@ -5288,7 +5850,13 @@ async def withdraw(
 
     receipt = await _revisioned(prov, session_id, operation_id, immutable, None, send)
     if receipt["handoff"] == "not_sent":
-        raise NativeError(409, "The message was not removed; check the current message state")
+        raise NativeError(
+            409,
+            said(
+                "The message was not removed; check the current message state",
+                "errorsApiSessions.runtime.messageRemovedCheckCurrent",
+            ),
+        )
     return receipt
 
 
@@ -5317,7 +5885,9 @@ def _stop_sync(engine_id: str, session_id: str, discard: bool = True) -> str:
     with native_state.session_lock(session_id, wait=STOP_TIMEOUT):
         record = native_state.read_session(session_id)
         if record is None:
-            raise NativeError(404, "no such native session")
+            raise NativeError(
+                404, said("no such native session", "errorsApiSessions.runtime.suchNativeSession")
+            )
         return _stop_locked(engine_id, session_id, record, discard)
 
 
@@ -5375,11 +5945,21 @@ def _enable_bypass_sync(engine_id: str, session_id: str, operation_id: str, acto
     with native_state.session_lock(session_id, wait=STOP_TIMEOUT):
         prov, record = _session(engine_id, session_id)
         if prov.manifest.api.kind not in kinds.API_BYPASS_KINDS:
-            raise NativeError(422, "this client cannot skip permission prompts")
+            raise NativeError(
+                422,
+                said(
+                    "this client cannot skip permission prompts",
+                    "errorsApiSessions.runtime.clientCannotSkip",
+                ),
+            )
         change = _permission_change(record)
         if change and (change["operation_id"], change["actor"]) != (operation_id, actor):
             raise NativeError(
-                409, "a different operation already changed this session's permissions"
+                409,
+                said(
+                    "a different operation already changed this session's permissions",
+                    "errorsApiSessions.runtime.differentOperationAlreadyChanged",
+                ),
             )
         if change.get("state") == "enabled":
             return  # Exact replay observes; it must never stop a later generation.
@@ -5396,9 +5976,21 @@ def _enable_bypass_sync(engine_id: str, session_id: str, operation_id: str, acto
             or not record.get("generations")
             or not record.get("native_id")
         ):
-            raise NativeError(409, "start this session before changing its permissions")
+            raise NativeError(
+                409,
+                said(
+                    "start this session before changing its permissions",
+                    "errorsApiSessions.runtime.startSessionBeforeChanging",
+                ),
+            )
         if _effective_bypass(record):
-            raise NativeError(409, "this session already skips permission prompts")
+            raise NativeError(
+                409,
+                said(
+                    "this session already skips permission prompts",
+                    "errorsApiSessions.runtime.sessionAlreadySkipsPermission",
+                ),
+            )
         if not change:
             change = {
                 "operation_id": operation_id,
@@ -5413,7 +6005,11 @@ def _enable_bypass_sync(engine_id: str, session_id: str, operation_id: str, acto
         # A crash/unknown containment leaves the closed gate and durable retry identity intact.
         if _stop_locked(engine_id, session_id, record, False) != "gone":
             raise NativeError(
-                503, "session tools may still be running; retry enabling Skip permissions"
+                503,
+                said(
+                    "session tools may still be running; retry enabling Skip permissions",
+                    "errorsApiSessions.runtime.sessionToolsMayStill",
+                ),
             )
         _session(engine_id, session_id)  # a retired client cannot acquire this new permission
         change["state"] = "enabled"
@@ -5426,9 +6022,15 @@ async def enable_bypass(engine_id: str, session_id: str, *, operation_id: str, u
     try:
         native_state._uuid(operation_id, "permission operation")
     except native_state.StateError as exc:
-        raise NativeError(422, str(exc)) from None
+        raise NativeError(422, error_text.of(exc)) from None
     if not isinstance(user, str) or not user or len(user) > 128:
-        raise NativeError(422, "a permission change needs its authenticated operator")
+        raise NativeError(
+            422,
+            said(
+                "a permission change needs its authenticated operator",
+                "errorsApiSessions.runtime.permissionChangeNeedsAuthenticated",
+            ),
+        )
     await asyncio.to_thread(_enable_bypass_sync, engine_id, session_id, operation_id, user)
 
 
@@ -5529,7 +6131,11 @@ def _unreachable_inventory_sync(engine_id: str, session_id: str, gen: Generation
 def _unreachable_error(engine_id: str, session_id: str, gen: Generation) -> NativeError:
     return NativeError(
         503,
-        brand.named(STOP_UNREACHABLE),
+        said(
+            brand.named(STOP_UNREACHABLE),
+            "errorsApiSessions.runtime.stopUnreachable",
+            product=brand.current().name,
+        ),
         reason="worker_unreachable",
         inventory=_unreachable_inventory_sync(engine_id, session_id, gen),
     )
@@ -5587,7 +6193,9 @@ def _stop_confirmed_sync(engine_id: str, session_id: str, worker_id: str, discar
     with native_state.session_lock(session_id, wait=STOP_TIMEOUT):
         record = native_state.read_session(session_id)
         if record is None:
-            raise NativeError(404, "no such native session")
+            raise NativeError(
+                404, said("no such native session", "errorsApiSessions.runtime.suchNativeSession")
+            )
         if not record.get("closed") and record.get("current_worker") not in (None, worker_id):
             raise _Superseded
         if discard and "launch" in record:
@@ -5622,7 +6230,7 @@ async def _confirm_stop(engine_id: str, session_id: str, gen: Generation, confir
         # The operator confirmed another generation's work: what runs now was never shown.
         raise NativeError(
             409,
-            STOP_CHANGED,
+            said(STOP_CHANGED, "errorsApiSessions.runtime.stopChanged"),
             reason="inventory_changed",
             inventory=await asyncio.to_thread(_stop_inventory_sync, engine_id, session_id),
         )
@@ -5656,7 +6264,7 @@ async def _confirm_stop(engine_id: str, session_id: str, gen: Generation, confir
         if exc.reason == "inventory_changed":
             raise NativeError(
                 409,
-                STOP_CHANGED,
+                said(STOP_CHANGED, "errorsApiSessions.runtime.stopChanged"),
                 reason="inventory_changed",
                 inventory=await asyncio.to_thread(_stop_inventory_sync, engine_id, session_id),
             ) from None
@@ -5665,7 +6273,15 @@ async def _confirm_stop(engine_id: str, session_id: str, gen: Generation, confir
             # the pane offers Stop everything: never a dead end for a wedged worker (Hermes r3).
             raise await asyncio.to_thread(_unreachable_error, engine_id, session_id, gen) from None
         # The worker answered and refused: its own refusal, nothing stopped.
-        raise NativeError(exc.status, f"Stop not applied: {exc.detail}") from None
+        raise NativeError(
+            exc.status,
+            said_around(
+                f"Stop not applied: {exc.detail}",
+                "errorsApiSessions.runtime.stopApplied",
+                "detail",
+                exc,
+            ),
+        ) from None
     return True
 
 
@@ -5699,7 +6315,15 @@ async def _confirm_everything(engine_id: str, session_id: str, gen: Generation) 
             return False
         if await asyncio.to_thread(_stop_under_way, gen.worker_id):
             return True  # a Stop already accepted for it is ending it: join that one
-        raise NativeError(exc.status, f"Stop not applied: {exc.detail}") from None
+        raise NativeError(
+            exc.status,
+            said_around(
+                f"Stop not applied: {exc.detail}",
+                "errorsApiSessions.runtime.stopApplied",
+                "detail",
+                exc,
+            ),
+        ) from None
     return True
 
 
@@ -5720,7 +6344,7 @@ async def stop(
             # one — a successor — was never shown: refresh, nothing stopped (Hermes on #1757).
             raise NativeError(
                 409,
-                STOP_CHANGED,
+                said(STOP_CHANGED, "errorsApiSessions.runtime.stopChanged"),
                 reason="inventory_changed",
                 inventory=await asyncio.to_thread(_stop_inventory_sync, engine_id, session_id),
             )
@@ -5744,7 +6368,7 @@ async def stop(
                 # of the successor was confirmed, so nothing of it is stopped (Hermes, #1757).
                 raise NativeError(
                     409,
-                    STOP_CHANGED,
+                    said(STOP_CHANGED, "errorsApiSessions.runtime.stopChanged"),
                     reason="inventory_changed",
                     inventory=await asyncio.to_thread(_stop_inventory_sync, engine_id, session_id),
                 ) from None
@@ -5895,7 +6519,7 @@ def switch_view_sync(engine_id: str, session_id: str, account: str | None = None
     try:
         binding = api_source.resolve(prov)
     except api_source.SourceError as exc:
-        raise NativeError(409, str(exc)) from None
+        raise NativeError(409, error_text.of(exc)) from None
     caps = _switch_caps(prov, binding)
     key = record["session_key"]
     source = binding.source
@@ -5961,13 +6585,32 @@ def _switch_prepare(
     try:
         binding = api_source.resolve(prov)
     except api_source.SourceError as exc:
-        raise NativeError(409, str(exc)) from None
+        raise NativeError(409, error_text.of(exc)) from None
     if _start_state(record) not in (None, STARTED):
-        raise NativeError(409, "start this session before switching it")
+        raise NativeError(
+            409,
+            said(
+                "start this session before switching it",
+                "errorsApiSessions.runtime.startSessionBeforeSwitching",
+            ),
+        )
     if unsettled is not None and account is _KEEP:
-        raise NativeError(409, f"{unsettled}; switch this session to another account")
+        raise NativeError(
+            409,
+            said(
+                f"{unsettled}; switch this session to another account",
+                "errorsApiSessions.runtime.switchSessionAnotherAccount",
+                unsettled=unsettled,
+            ),
+        )
     if _permission_change(record).get("state") == "stopping":
-        raise NativeError(409, "finish enabling Skip permissions first")
+        raise NativeError(
+            409,
+            said(
+                "finish enabling Skip permissions first",
+                "errorsApiSessions.runtime.finishSkipFirst",
+            ),
+        )
     caps = _switch_caps(prov, binding)
     source = binding.source
     key = record["session_key"]
@@ -5982,19 +6625,35 @@ def _switch_prepare(
     moving = False
     if account is not _KEEP:
         if not caps["account"][0]:
-            raise NativeError(422, caps["account"][1] or "this client switches no account")
+            raise NativeError(
+                422,
+                caps["account"][1]
+                or said(
+                    "this client switches no account", "errorsApiSessions.runtime.switchesNoAccount"
+                ),
+            )
         try:
             target = agent_account_store.target(source, account, base_env={})
         except agent_account_store.StoreError as exc:
-            raise NativeError(409, str(exc)) from None
+            raise NativeError(409, error_text.of(exc)) from None
         moving = _account_id(current) != target.account_id
     if target is _UNRESOLVED:
-        raise NativeError(409, "this session's account cannot be used; switch it to another")
+        raise NativeError(
+            409,
+            said(
+                "this session's account cannot be used; switch it to another",
+                "errorsApiSessions.runtime.sessionAccountCannotUsed",
+            ),
+        )
     was = _effective_model(record)
     wanted = (model, effort)
     remodel = wanted != was
     if remodel and not caps["model"][0]:
-        raise NativeError(422, caps["model"][1] or "this client switches no model")
+        raise NativeError(
+            422,
+            caps["model"][1]
+            or said("this client switches no model", "errorsApiSessions.runtime.switchesNoModel"),
+        )
     if (remodel or moving) and caps["model"][0]:
         # The level belongs to the model, and both to the login that will run them: checked
         # against ONE snapshot of the target account's own list, as a create is (#1503, #2382).
@@ -6038,7 +6697,13 @@ def _switch_revision(record: dict) -> int:
     whose id this session no longer remembers can never revert a newer one."""
     rev = record.get("switch_revision", 0)
     if not isinstance(rev, int) or isinstance(rev, bool) or rev < 0:
-        raise NativeError(503, "the session's switch record is unreadable")
+        raise NativeError(
+            503,
+            said(
+                "the session's switch record is unreadable",
+                "errorsApiSessions.runtime.sessionSwitchRecordUnreadable",
+            ),
+        )
     return rev
 
 
@@ -6065,7 +6730,13 @@ def _switch_log(record: dict) -> list[dict]:
         and isinstance(e.get("pending"), bool)
         for e in log
     ):
-        raise NativeError(503, "the session's switch record is unreadable")
+        raise NativeError(
+            503,
+            said(
+                "the session's switch record is unreadable",
+                "errorsApiSessions.runtime.sessionSwitchRecordUnreadable",
+            ),
+        )
     return log
 
 
@@ -6074,7 +6745,9 @@ def _logged(record: dict, operation_id: str, digest: str) -> bool:
     for entry in _switch_log(record):
         if entry["operation_id"] == operation_id:
             if entry["digest"] != digest:
-                raise NativeError(409, SWITCH_REUSED)
+                raise NativeError(
+                    409, said(SWITCH_REUSED, "errorsApiSessions.runtime.switchReused")
+                )
             return True
     return False
 
@@ -6096,7 +6769,7 @@ def _settle_switch(session_id: str, record: dict, binding) -> None:
                 binding.source, [record["session_key"]], moves[-1]["account"], base_env={}
             )
         except agent_account_store.StoreError as exc:
-            raise NativeError(409, str(exc)) from None
+            raise NativeError(409, error_text.of(exc)) from None
     for entry in log:
         entry["pending"] = False
     native_state.write_session(session_id, record)
@@ -6121,7 +6794,7 @@ def _settle_before_switch(engine_id: str, session_id: str, *, wait: float) -> st
     try:
         binding = api_source.resolve(prov)
     except api_source.SourceError as exc:
-        return str(exc)
+        return error_text.of(exc)
     try:
         with native_state.session_lock(session_id, wait=wait):
             _prov, record = _session(engine_id, session_id)
@@ -6156,15 +6829,21 @@ def _switch_locked(
         if _logged(record, operation_id, digest):
             return
         if _switch_revision(record) != expected_revision or _effective_model(record) != plan["was"]:
-            raise NativeError(409, SWITCH_STALE)
+            raise NativeError(409, said(SWITCH_STALE, "errorsApiSessions.runtime.switchStale"))
         if _pending_move(record) and not plan["moving"]:
             # Decided on an account a pending move would replace: never commit it over that.
-            raise NativeError(409, SWITCH_STALE)
+            raise NativeError(409, said(SWITCH_STALE, "errorsApiSessions.runtime.switchStale"))
         live = _live_worker(session_id)
         if live is not None and not _stop_under_way(live):
-            raise NativeError(409, SWITCH_BUSY)
+            raise NativeError(409, said(SWITCH_BUSY, "errorsApiSessions.runtime.switchBusy"))
         if record.get("workers") and _stop_locked(engine_id, session_id, record, False) != "gone":
-            raise NativeError(503, "the session's worker has not ended yet; try again")
+            raise NativeError(
+                503,
+                said(
+                    "the session's worker has not ended yet; try again",
+                    "errorsApiSessions.runtime.sessionWorkerEndedYet",
+                ),
+            )
         before = native_state.read_session(session_id) or record
         record = json.loads(json.dumps(before))
         now = time.time()
@@ -6202,7 +6881,7 @@ def _switch_locked(
             )
         except (api_source.SourceError, agent_account_store.StoreError) as exc:
             native_state.write_session(session_id, before)  # nothing of it is left
-            raise NativeError(409, str(exc)) from None
+            raise NativeError(409, error_text.of(exc)) from None
         entry["pending"] = False
         native_state.write_session(session_id, record)
 
@@ -6225,32 +6904,56 @@ async def switch(
     try:
         native_state._uuid(operation_id, "switch operation")
     except native_state.StateError as exc:
-        raise NativeError(422, str(exc)) from None
+        raise NativeError(422, error_text.of(exc)) from None
     if not isinstance(actor, str) or not actor or len(actor) > 128:
-        raise NativeError(422, "a switch needs its authenticated operator")
+        raise NativeError(
+            422,
+            said(
+                "a switch needs its authenticated operator",
+                "errorsApiSessions.runtime.switchNeedsAuthenticatedOperator",
+            ),
+        )
     if not isinstance(expected_revision, int) or isinstance(expected_revision, bool):
-        raise NativeError(422, "a switch names the switch revision it was decided on")
+        raise NativeError(
+            422,
+            said(
+                "a switch names the switch revision it was decided on",
+                "errorsApiSessions.runtime.switchNamesSwitchRevision",
+            ),
+        )
     digest = _switch_digest(account, model, effort)
     _prov, record = await asyncio.to_thread(_session, engine_id, session_id)
     if _logged(record, operation_id, digest):
         return await switch_view(engine_id, session_id)  # a replay: never applied again
     if _switch_revision(record) != expected_revision:
-        raise NativeError(409, SWITCH_STALE)  # decided on an older view: nothing stops
+        raise NativeError(
+            409, said(SWITCH_STALE, "errorsApiSessions.runtime.switchStale")
+        )  # decided on an older view: nothing stops
     plan = await asyncio.to_thread(_switch_prepare, engine_id, session_id, account, model, effort)
     if not (plan["moving"] or plan["remodel"]):
         return await switch_view(engine_id, session_id)  # nothing to change
     if await asyncio.to_thread(_live_worker, session_id) is not None:
         prov = _api_provider(engine_id)
         revision = (await asyncio.to_thread(_journal, prov, session_id)).revision
-        said = await stop_idle(engine_id, session_id, expected_revision=revision)
-        if said == "refused":
-            raise NativeError(409, SWITCH_BUSY)
-        if said == "unsupported":
+        stopped = await stop_idle(engine_id, session_id, expected_revision=revision)
+        if stopped == "refused":
+            raise NativeError(409, said(SWITCH_BUSY, "errorsApiSessions.runtime.switchBusy"))
+        if stopped == "unsupported":
             raise NativeError(
-                409, "this session's worker is from an earlier release: Stop it, then switch"
+                409,
+                said(
+                    "this session's worker is from an earlier release: Stop it, then switch",
+                    "errorsApiSessions.runtime.sessionWorkerEarlierRelease",
+                ),
             )
-        if said == "unreachable":
-            raise NativeError(503, "the session's worker did not answer; nothing was switched")
+        if stopped == "unreachable":
+            raise NativeError(
+                503,
+                said(
+                    "the session's worker did not answer; nothing was switched",
+                    "errorsApiSessions.runtime.workerNoAnswerSwitch",
+                ),
+            )
     await asyncio.to_thread(
         _switch_locked,
         engine_id,

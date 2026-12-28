@@ -17,6 +17,7 @@ import time
 from dataclasses import dataclass
 
 from . import memory, projects, template_secrets
+from .error_text import said
 
 NOTEBOOKS_PAGE = 25
 MAX_HITS = 10
@@ -53,10 +54,14 @@ class Principal:
 def worker(scopes: list[str] | tuple[str, ...]) -> Principal:
     checked = tuple(dict.fromkeys(memory._scope_id(s) for s in scopes))
     if not checked or len(checked) > 2 or memory.HQ_SCOPE in checked:
-        raise memory.MemoryStoreError("not a worker's notebook", 403)
+        raise memory.MemoryStoreError(
+            said("not a worker's notebook", "errorsMemory.service.workerNotebook"), 403
+        )
     owners = {memory.project_of(s) for s in checked}
     if len(owners) != 1:
-        raise memory.MemoryStoreError("not a worker's notebook", 403)
+        raise memory.MemoryStoreError(
+            said("not a worker's notebook", "errorsMemory.service.workerNotebook"), 403
+        )
     return Principal(checked)
 
 
@@ -67,7 +72,9 @@ def operator() -> Principal:
 def authorize(principal: Principal, scope: str) -> str:
     scope = memory._scope_id(scope)
     if not principal.operator and scope not in principal.scopes:
-        raise memory.MemoryStoreError("not an offered notebook", 403)
+        raise memory.MemoryStoreError(
+            said("not an offered notebook", "errorsMemory.service.offeredNotebook"), 403
+        )
     memory._project(memory.project_of(scope))
     return scope
 
@@ -176,7 +183,9 @@ def _resolve_note(conn, scope, row, known, expected=None, *, notebook=None):
     note = dict(row)
     slug = note["slug"]
     if _note_problem(note, known):
-        raise memory.MemoryStoreError("note withheld", 404)
+        raise memory.MemoryStoreError(
+            said("note withheld", "errorsMemory.service.noteWithheld"), 404
+        )
     note.update(
         scope=scope,
         revision=note["revision"],
@@ -187,7 +196,9 @@ def _resolve_note(conn, scope, row, known, expected=None, *, notebook=None):
     if expected is not None and any(
         expected.get(k) != note[k] for k in ("revision", "generation", "content_digest")
     ):
-        raise memory.MemoryStoreError("note changed; search again", 409)
+        raise memory.MemoryStoreError(
+            said("note changed; search again", "errorsMemory.service.noteChangedSearchAgain"), 409
+        )
     note.pop("digest", None)
     note.pop("token", None)
     note.pop("source_text", None)
@@ -208,13 +219,17 @@ def _resolve_note(conn, scope, row, known, expected=None, *, notebook=None):
             source["kind"] + "\n" + _source_label(source["source"]) + "\n" + source["quote"],
             [],
         ):
-            raise memory.MemoryStoreError("note withheld", 404)
+            raise memory.MemoryStoreError(
+                said("note withheld", "errorsMemory.service.noteWithheld"), 404
+            )
         if scope == memory.HQ_SCOPE:
             from . import ask_store
 
             cid = source["source"].partition("/")[0]
             if ask_store.valid_cid(cid) and not ask_store.exists(cid):
-                raise memory.MemoryStoreError("note's source was deleted", 404)
+                raise memory.MemoryStoreError(
+                    said("note's source was deleted", "errorsMemory.service.noteSourceDeleted"), 404
+                )
         note["source"] = dict(source)
     return note
 
@@ -222,17 +237,19 @@ def _resolve_note(conn, scope, row, known, expected=None, *, notebook=None):
 def read(principal: Principal, scope: str, slug: str, *, expected: dict | None = None) -> dict:
     scope = authorize(principal, scope)
     if not isinstance(slug, str) or not memory._SLUG_RE.fullmatch(slug):
-        raise memory.MemoryStoreError("not a note", 404)
+        raise memory.MemoryStoreError(said("not a note", "errorsMemory.service.note"), 404)
     with memory._fenced(), memory._scope_lock(scope):
         if not memory._exists(scope):
-            raise memory.MemoryStoreError("not a note", 404)
+            raise memory.MemoryStoreError(said("not a note", "errorsMemory.service.note"), 404)
         known = template_secrets.redaction_values()
         with readonly(scope) as conn:
             if memory._meta(conn, "clearing", "0") == "1":
-                raise memory.MemoryStoreError("memory is being cleared", 409)
+                raise memory.MemoryStoreError(
+                    said("memory is being cleared", "errorsMemory.service.memoryBeingCleared"), 409
+                )
             rows = memory._note_rows(conn, slug)
             if not rows:
-                raise memory.MemoryStoreError("not a note", 404)
+                raise memory.MemoryStoreError(said("not a note", "errorsMemory.service.note"), 404)
             return _resolve_note(conn, scope, rows[0], known, expected)
 
 
@@ -242,7 +259,9 @@ def read_many(principal: Principal, scope: str, slugs: list[str]) -> list[dict]:
     if len(slugs) > 64 or any(
         not isinstance(s, str) or not memory._SLUG_RE.fullmatch(s) for s in slugs
     ):
-        raise memory.MemoryStoreError("invalid note batch", 422)
+        raise memory.MemoryStoreError(
+            said("invalid note batch", "errorsMemory.service.invalidNoteBatch"), 422
+        )
     with memory._fenced(), memory._scope_lock(scope):
         if not memory._exists(scope):
             return []
@@ -293,16 +312,20 @@ def submit(
         "import",
         "learned",
     }:
-        raise memory.MemoryStoreError("invalid provenance", 422)
+        raise memory.MemoryStoreError(
+            said("invalid provenance", "errorsMemory.service.invalidProvenance"), 422
+        )
     if (
         not isinstance(kind, str)
         # A standing rule (#2729) only in HQ's notebook; everywhere else the four types.
         or kind not in memory.types_for(scope)
         or not all(isinstance(v, str) for v in (title, body, source, quote))
     ):
-        raise memory.MemoryStoreError("invalid note", 422)
+        raise memory.MemoryStoreError(said("invalid note", "errorsMemory.service.invalidNote"), 422)
     if not isinstance(origin, str) or not 1 <= len(origin) <= 256:
-        raise memory.MemoryStoreError("invalid note source", 422)
+        raise memory.MemoryStoreError(
+            said("invalid note source", "errorsMemory.service.invalidNoteSource"), 422
+        )
     title = memory._one_line(title, 120)
     text = f"---\nname: {title}\ntype: {kind}\n---\n\n{body}"
     if (
@@ -311,18 +334,24 @@ def submit(
         or len(quote) > 2000
         or len(source) > 300
     ):
-        raise memory.MemoryStoreError("note or source too large", 422)
+        raise memory.MemoryStoreError(
+            said("note or source too large", "errorsMemory.service.noteSourceTooLarge"), 422
+        )
     text = memory._CONTROL.sub("", text.replace("\r\n", "\n").replace("\r", "\n"))
     note = memory.parse_note(text, "note.md", memory.types_for(scope))
     if note is None:
-        raise memory.MemoryStoreError("a note needs a body", 422)
+        raise memory.MemoryStoreError(
+            said("a note needs a body", "errorsMemory.service.noteNeedsBody"), 422
+        )
     owner = memory.project_of(scope)
     outer = contextlib.nullcontext() if owner == memory.HQ_SCOPE else projects.locked_index()
     with outer, memory._fenced(), memory._decision_locks(scope):
         authorize(principal, scope)
         if not memory._exists(scope):
             if scope != memory.HQ_SCOPE:
-                raise memory.MemoryStoreError("memory is off", 409)
+                raise memory.MemoryStoreError(
+                    said("memory is off", "errorsMemory.service.memoryOff"), 409
+                )
             memory._create_scope(scope)
         conn = memory._connect(scope)
         try:
@@ -332,12 +361,16 @@ def submit(
                 or memory._meta(conn, "clearing", "0") == "1"
                 or (expected_generation is not None and expected_generation != generation)
             ):
-                raise memory.MemoryStoreError("memory changed or is off", 409)
+                raise memory.MemoryStoreError(
+                    said("memory changed or is off", "errorsMemory.service.memoryChangedOff"), 409
+                )
             if capture_revision is not None and (
                 memory._meta(conn, "capture_enabled", "0") != "1"
                 or int(memory._meta(conn, "capture_revision", "0")) != capture_revision
             ):
-                raise memory.MemoryStoreError("capture changed", 409)
+                raise memory.MemoryStoreError(
+                    said("capture changed", "errorsMemory.service.captureChanged"), 409
+                )
             previous = conn.execute(
                 "SELECT * FROM memory_sources WHERE origin=?", (origin,)
             ).fetchone()
@@ -415,7 +448,9 @@ def capture_settings() -> dict:
 
 def set_capture(enabled: bool) -> dict:
     if not isinstance(enabled, bool):
-        raise memory.MemoryStoreError("enabled must be boolean", 422)
+        raise memory.MemoryStoreError(
+            said("enabled must be boolean", "errorsMemory.service.enabledBoolean"), 422
+        )
     with memory._scope_lock(memory.HQ_SCOPE):
         if not memory._exists(memory.HQ_SCOPE):
             memory._create_scope(memory.HQ_SCOPE)
@@ -434,9 +469,13 @@ def search(
     principal: Principal, query: str, *, scopes: list[str] | None = None, limit: int = 8
 ) -> dict:
     if not isinstance(query, str) or not query.strip() or len(query) > QUERY_MAX:
-        raise memory.MemoryStoreError("query must be 1–200 characters", 422)
+        raise memory.MemoryStoreError(
+            said("query must be 1–200 characters", "errorsMemory.service.queryCharacters"), 422
+        )
     if type(limit) is not int or not 1 <= limit <= MAX_HITS:
-        raise memory.MemoryStoreError("invalid result limit", 422)
+        raise memory.MemoryStoreError(
+            said("invalid result limit", "errorsMemory.service.invalidResultLimit"), 422
+        )
     from . import memory_index
 
     entities = projects.load()
@@ -460,14 +499,20 @@ def search(
     for raw in selected:
         scope = memory._scope_id(raw)
         if not principal.operator and scope not in principal.scopes:
-            raise memory.MemoryStoreError("not an offered notebook", 403)
+            raise memory.MemoryStoreError(
+                said("not an offered notebook", "errorsMemory.service.offeredNotebook"), 403
+            )
         owner = memory.project_of(scope)
         if owner != memory.HQ_SCOPE and owner not in entities:
-            raise memory.MemoryStoreError("unknown project", 404)
+            raise memory.MemoryStoreError(
+                said("unknown project", "errorsMemory.service.unknownProject"), 404
+            )
         checked.append(scope)
     selected = list(dict.fromkeys(checked))
     with memory._fenced():
         # A stored secret's value never goes to the index; words that merely look like a login do.
         if template_secrets.redact_text(query, template_secrets.redaction_values()) != query:
-            raise memory.MemoryStoreError("query withheld", 422)
+            raise memory.MemoryStoreError(
+                said("query withheld", "errorsMemory.service.queryWithheld"), 422
+            )
     return memory_index.search(principal, query, selected, limit)

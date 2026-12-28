@@ -78,6 +78,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import secretfence
+from .error_text import said
 
 log = logging.getLogger(__name__)
 
@@ -175,7 +176,9 @@ def _pid(raw: object) -> str:
     try:
         return template_vars.project_id(raw)
     except template_vars.VariableError:
-        raise MemoryStoreError("not a project id", 404) from None
+        raise MemoryStoreError(
+            said("not a project id", "errorsLibrary.variables.projectId"), 404
+        ) from None
 
 
 def valid_id(raw: object) -> bool:
@@ -190,7 +193,9 @@ def specialist_scope(pid: object, specialist_id: object) -> str:
     """The scope id of ``specialist_id``'s notebook in project ``pid``."""
     pid = _pid(pid)
     if not isinstance(specialist_id, str) or not _SPECIALIST_RE.fullmatch(specialist_id):
-        raise MemoryStoreError("not a specialist id", 404)
+        raise MemoryStoreError(
+            said("not a specialist id", "errorsLibrary.specialistStore.specialistId"), 404
+        )
     return f"{pid}{SPECIALIST_SEP}{specialist_id}"
 
 
@@ -253,7 +258,14 @@ def _ensure_root() -> None:
         path.mkdir(mode=0o700, parents=True, exist_ok=True)
         st = os.lstat(path)
         if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.geteuid():
-            raise MemoryStoreError(f"{path}: not a directory of this user", 500)
+            raise MemoryStoreError(
+                said(
+                    f"{path}: not a directory of this user",
+                    "errorsMemory.store.directoryUser",
+                    path=str(path),
+                ),
+                500,
+            )
         if stat.S_IMODE(st.st_mode) != 0o700:
             os.chmod(path, 0o700)
 
@@ -278,11 +290,25 @@ def _open_dir(name: str, parent_fd: int, *, create: bool) -> int:
         st = os.fstat(fd)
         if st.st_uid != os.geteuid():
             os.close(fd)
-            raise MemoryStoreError(f"{name}: not owned by this user", 500)
+            raise MemoryStoreError(
+                said(
+                    f"{name}: not owned by this user",
+                    "errorsMemory.store.ownedUser",
+                    name=str(name),
+                ),
+                500,
+            )
         if stat.S_IMODE(st.st_mode) != 0o700:
             os.fchmod(fd, 0o700)
         return fd
-    raise MemoryStoreError(f"{name}: could not be opened as a directory", 500)
+    raise MemoryStoreError(
+        said(
+            f"{name}: could not be opened as a directory",
+            "errorsMemory.store.couldOpenedDirectory",
+            name=str(name),
+        ),
+        500,
+    )
 
 
 @contextlib.contextmanager
@@ -381,7 +407,12 @@ def _check_source_format(conn: sqlite3.Connection) -> None:
             from . import brand  # here: `memory_mcp` imports this module and never loads the brand
 
             raise MemoryStoreError(
-                brand.named("this notebook requires a newer {product} release"), 503
+                said(
+                    brand.named("this notebook requires a newer {product} release"),
+                    "errorsMemory.store.newerRelease",
+                    product=brand.current().name,
+                ),
+                503,
             )
 
 
@@ -575,7 +606,14 @@ def _evict_view(pid: str) -> None:
         finally:
             os.close(nfd)
     if failed:
-        raise MemoryStoreError(f"could not scrub {', '.join(failed)}", 500)
+        raise MemoryStoreError(
+            said(
+                f"could not scrub {', '.join(failed)}",
+                "errorsMemory.store.couldScrub",
+                names=", ".join(failed),
+            ),
+            500,
+        )
 
 
 def _claim_name(token: str, original: str) -> str:
@@ -716,7 +754,10 @@ def _scope_absent(pid: str) -> bool:
         pass
     failed = _remove_trash(pid)
     if failed:
-        raise MemoryStoreError(f"could not remove {failed}", 500)
+        raise MemoryStoreError(
+            said(f"could not remove {failed}", "errorsMemory.store.couldRemove", names=str(failed)),
+            500,
+        )
     return True
 
 
@@ -838,7 +879,9 @@ def _list_scopes() -> list[str]:
     except FileNotFoundError:
         return []
     if not stat.S_ISDIR(st.st_mode):
-        raise MemoryStoreError(f"{base} is not a directory", 500)
+        raise MemoryStoreError(
+            said(f"{base} is not a directory", "errorsMemory.store.directory", base=str(base)), 500
+        )
     return sorted(e for e in _list_root(base) if not e.startswith(".") and _valid_scope(e))
 
 
@@ -875,9 +918,13 @@ def _recheck_scopes(scopes: list[str]) -> None:
         _FENCE.held = prev
     if unsafe:
         raise MemoryStoreError(
-            "the secret was saved, but the shared memory view of "
-            + ", ".join(unsafe)
-            + " could not be withdrawn; turn memory off for it and check its folder",
+            said(
+                "the secret was saved, but the shared memory view of "
+                + ", ".join(unsafe)
+                + " could not be withdrawn; turn memory off for it and check its folder",
+                "errorsMemory.store.viewNotWithdrawn",
+                names=", ".join(unsafe),
+            ),
             500,
         )
 
@@ -1017,7 +1064,9 @@ def set_enabled(pid: str, on: bool) -> None:
     pid = _pid(pid)
     with projects.locked_index() as index:
         if pid not in index:
-            raise MemoryStoreError("unknown project", 404)
+            raise MemoryStoreError(
+                said("unknown project", "errorsMemory.store.unknownProject"), 404
+            )
         with _scope_lock(pid):
             if not _exists(pid):
                 if not on:
@@ -1107,10 +1156,12 @@ def delete_note(pid: str, slug: str, *, expected_revision: int | None = None) ->
     `deleted` receipt — not only the current one — so no earlier file brings it back."""
     pid = _scope_id(pid)
     if not isinstance(slug, str) or not _SLUG_RE.fullmatch(slug):
-        raise MemoryStoreError("not a note", 404)
+        raise MemoryStoreError(said("not a note", "errorsMemory.store.note"), 404)
     with _scope_lock(pid):
         if not _exists(pid):
-            raise MemoryStoreError("no memory for this project", 404)
+            raise MemoryStoreError(
+                said("no memory for this project", "errorsMemory.store.memoryProject"), 404
+            )
         conn = _connect(pid)
         try:
             with _txn(conn):
@@ -1119,10 +1170,16 @@ def delete_note(pid: str, slug: str, *, expected_revision: int | None = None) ->
                         "SELECT revision FROM memory_revisions WHERE slug=?", (slug,)
                     ).fetchone()
                     if (r[0] if r is not None else 0) != expected_revision:
-                        raise MemoryStoreError("note changed; refresh before deleting", 409)
+                        raise MemoryStoreError(
+                            said(
+                                "note changed; refresh before deleting",
+                                "errorsMemory.store.noteChangedRefreshBefore",
+                            ),
+                            409,
+                        )
                 row = conn.execute("SELECT digest FROM notes WHERE slug=?", (slug,)).fetchone()
                 if row is None:
-                    raise MemoryStoreError("not a note", 404)
+                    raise MemoryStoreError(said("not a note", "errorsMemory.store.note"), 404)
                 now = time.time()
                 if pid == HQ_SCOPE:
                     # Forgetting one fact blocks future admissions from its old operator turn,
@@ -1171,7 +1228,10 @@ def delete_scope(pid: str) -> None:
                     os.rename(scope, root() / f".trash-{entry}-{secrets.token_hex(4)}")
         failed = _remove_trash(pid)
     if failed:
-        raise MemoryStoreError(f"could not remove {failed}", 500)
+        raise MemoryStoreError(
+            said(f"could not remove {failed}", "errorsMemory.store.couldRemove", names=str(failed)),
+            500,
+        )
 
 
 _TRASH_RE = re.compile(r"\.trash-(.+)-[0-9a-f]{8}")
@@ -1907,7 +1967,7 @@ def _project(pid: str):
         return SimpleNamespace(id=HQ_SCOPE, name="HQ", color="", archived=False, folders=[])
     entity = projects.load().get(pid)
     if entity is None:
-        raise MemoryStoreError("unknown project", 404)
+        raise MemoryStoreError(said("unknown project", "errorsMemory.store.unknownProject"), 404)
     return entity
 
 
@@ -2216,19 +2276,48 @@ def _checked(text: str) -> None:
         known = template_secrets.redaction_values()
     except template_secrets.RedactionUnavailable as exc:
         raise MemoryStoreError(
-            f"secret check unavailable — nothing was saved ({exc})", 503
+            said(
+                f"secret check unavailable — nothing was saved ({exc})",
+                "errorsMemory.store.secretCheckNotSaved",
+                error=str(exc),
+            ),
+            503,
         ) from None
     reason = _withheld(text, known)
     if reason:
-        raise MemoryStoreError(f"not saved: it {reason}", 422)
+        shown = (
+            said("contains a stored secret value", "errorsMemory.store.withheldSecret")
+            if reason == "contains a stored secret value"
+            else said("looks like a credential", "errorsMemory.store.withheldCredential")
+            if reason == "looks like a credential"
+            else reason
+        )
+        raise MemoryStoreError(
+            said(f"not saved: it {shown}", "errorsMemory.store.notSavedWithheld", reason=shown),
+            422,
+        )
     if len(text.encode()) > OPERATOR_MAX_BYTES:
-        raise MemoryStoreError(f"a note is at most {OPERATOR_MAX_BYTES // 1024} KiB", 422)
+        raise MemoryStoreError(
+            said(
+                f"a note is at most {OPERATOR_MAX_BYTES // 1024} KiB",
+                "errorsMemory.store.noteMostKib",
+                maxKib=str(OPERATOR_MAX_BYTES // 1024),
+            ),
+            422,
+        )
 
 
 def rule_admissible(body: str) -> None:
     """Refuse a standing rule longer than `RULE_CHARS_MAX` (#2729). Every writer of a rule asks."""
     if len(body.strip()) > RULE_CHARS_MAX:
-        raise MemoryStoreError(f"a standing rule is at most {RULE_CHARS_MAX} characters", 422)
+        raise MemoryStoreError(
+            said(
+                f"a standing rule is at most {RULE_CHARS_MAX} characters",
+                "errorsMemory.store.standingRuleMostCharacters",
+                ruleCharsMax=RULE_CHARS_MAX,
+            ),
+            422,
+        )
 
 
 def rule_room(conn: sqlite3.Connection, slug: str | None = None) -> None:
@@ -2239,35 +2328,56 @@ def rule_room(conn: sqlite3.Connection, slug: str | None = None) -> None:
         "SELECT COUNT(*) FROM notes WHERE type=? AND slug IS NOT ?", (RULE_TYPE, slug)
     ).fetchone()[0]
     if held >= MAX_RULES:
-        raise MemoryStoreError(f"HQ already has {MAX_RULES} standing rules; forget one first", 409)
+        raise MemoryStoreError(
+            said(
+                f"HQ already has {MAX_RULES} standing rules; forget one first",
+                "errorsMemory.store.hqAlreadyStandingRules",
+                maxRules=MAX_RULES,
+            ),
+            409,
+        )
 
 
 def update_note(pid: str, slug: str, fields: dict, *, expected_revision: int | None = None) -> None:
     """Edit a note's name, description, type or body. Its slug (file name) stays."""
     pid = _scope_id(pid)
     if not isinstance(slug, str) or not _SLUG_RE.fullmatch(slug):
-        raise MemoryStoreError("not a note", 404)
+        raise MemoryStoreError(said("not a note", "errorsMemory.store.note"), 404)
     if (
         not isinstance(fields, dict)
         or not fields
         or set(fields) - {"name", "description", "type", "body"}
     ):
-        raise MemoryStoreError("edit name, description, type or body", 422)
+        raise MemoryStoreError(
+            said(
+                "edit name, description, type or body", "errorsMemory.store.editNameDescriptionType"
+            ),
+            422,
+        )
     if any(not isinstance(v, str) for v in fields.values()):
-        raise MemoryStoreError("every field is text", 422)
+        raise MemoryStoreError(
+            said("every field is text", "errorsMemory.store.everyFieldText"), 422
+        )
     allowed = types_for(pid)
     if "type" in fields and fields["type"] not in allowed:
-        raise MemoryStoreError(f"type is one of {', '.join(allowed)}", 422)
+        raise MemoryStoreError(
+            said(
+                f"type is one of {', '.join(allowed)}",
+                "errorsMemory.store.typeOne",
+                types=", ".join(allowed),
+            ),
+            422,
+        )
     # Fence, then scope lock: the one order (see `_fenced`); the check, the commit and the
     # re-published view all see one secret inventory.
     with _fenced(), _scope_lock(pid):
         if not _exists(pid):
-            raise MemoryStoreError("not a note", 404)
+            raise MemoryStoreError(said("not a note", "errorsMemory.store.note"), 404)
         conn = _connect(pid)
         try:
             row = conn.execute("SELECT * FROM notes WHERE slug=?", (slug,)).fetchone()
             if row is None:
-                raise MemoryStoreError("not a note", 404)
+                raise MemoryStoreError(said("not a note", "errorsMemory.store.note"), 404)
             if expected_revision is not None:
                 current = conn.execute(
                     "SELECT revision FROM memory_revisions WHERE slug=?", (slug,)
@@ -2275,7 +2385,12 @@ def update_note(pid: str, slug: str, fields: dict, *, expected_revision: int | N
                 if type(expected_revision) is not int or expected_revision != (
                     current[0] if current else 0
                 ):
-                    raise MemoryStoreError("note changed; read it again", 409)
+                    raise MemoryStoreError(
+                        said(
+                            "note changed; read it again", "errorsMemory.store.noteChangedReadAgain"
+                        ),
+                        409,
+                    )
             if fields.get("type") == RULE_TYPE and row["type"] != RULE_TYPE:
                 rule_room(conn)
             new = dict(row)
@@ -2286,7 +2401,9 @@ def update_note(pid: str, slug: str, fields: dict, *, expected_revision: int | N
             new["description"] = _one_line(_CONTROL.sub("", new["description"]), 160)
             new["body"] = _CONTROL.sub("", new["body"].replace("\r\n", "\n")).strip()
             if not new["body"]:
-                raise MemoryStoreError("a note needs a body", 422)
+                raise MemoryStoreError(
+                    said("a note needs a body", "errorsMemory.store.noteNeedsBody"), 422
+                )
             with _txn(conn):
                 _checked(f"{new['name']}\n{new['description']}\n{new['body']}")
                 conn.execute(
@@ -2304,13 +2421,15 @@ def delete_quarantined(pid: str, qid: int) -> None:
     pid = _scope_id(pid)
     with _scope_lock(pid):
         if not _exists(pid):
-            raise MemoryStoreError("no such item", 404)
+            raise MemoryStoreError(said("no such item", "errorsFederation.route.noSuchItem"), 404)
         conn = _connect(pid)
         try:
             with _txn(conn):
                 row = conn.execute("SELECT digest FROM quarantine WHERE id=?", (qid,)).fetchone()
                 if row is None:
-                    raise MemoryStoreError("no such item", 404)
+                    raise MemoryStoreError(
+                        said("no such item", "errorsFederation.route.noSuchItem"), 404
+                    )
                 # A dropped item's source is a tombstone, never trimmed: it is not taken in again.
                 conn.execute(
                     "INSERT OR REPLACE INTO receipts(digest, outcome, at) VALUES(?, 'deleted', ?)",
@@ -2327,21 +2446,25 @@ def release_quarantined(pid: str, qid: int, text: str) -> str:
     it passes the same withhold check, original file name included."""
     pid = _scope_id(pid)
     if not isinstance(text, str):
-        raise MemoryStoreError("text is required", 422)
+        raise MemoryStoreError(said("text is required", "errorsMemory.store.textRequired"), 422)
     text = _CONTROL.sub("", text.replace("\r\n", "\n"))
     with _fenced(), _scope_lock(pid):
         if not _exists(pid):
-            raise MemoryStoreError("no such item", 404)
+            raise MemoryStoreError(said("no such item", "errorsFederation.route.noSuchItem"), 404)
         conn = _connect(pid)
         try:
             row = conn.execute("SELECT * FROM quarantine WHERE id=?", (qid,)).fetchone()
             if row is None:
-                raise MemoryStoreError("no such item", 404)
+                raise MemoryStoreError(
+                    said("no such item", "errorsFederation.route.noSuchItem"), 404
+                )
             # The original file name too: a note without a heading is named after it.
             _checked(f"{row['filename']}\n{text}")
             note = parse_note(text, row["filename"], types_for(pid))
             if note is None:
-                raise MemoryStoreError("a note needs a body", 422)
+                raise MemoryStoreError(
+                    said("a note needs a body", "errorsMemory.store.noteNeedsBody"), 422
+                )
             if note["type"] == RULE_TYPE:
                 rule_admissible(note["body"])
                 rule_room(conn, note["slug"])
@@ -2350,7 +2473,14 @@ def release_quarantined(pid: str, qid: int, text: str) -> str:
             ).fetchone()
             full = conn.execute("SELECT COUNT(*) FROM notes").fetchone()[0]
             if exists is None and full >= SCOPE_MAX_NOTES:
-                raise MemoryStoreError(f"memory is full ({SCOPE_MAX_NOTES} notes)", 409)
+                raise MemoryStoreError(
+                    said(
+                        f"memory is full ({SCOPE_MAX_NOTES} notes)",
+                        "errorsMemory.store.memoryFullNotes",
+                        scopeMaxNotes=SCOPE_MAX_NOTES,
+                    ),
+                    409,
+                )
             now = time.time()
             digest = hashlib.sha256(text.encode()).hexdigest()
             with _txn(conn):
@@ -2399,7 +2529,13 @@ def export_zip(pid: str) -> bytes:
         if _exists(pid):
             known = _inventory_snapshot()
             if known is None:
-                raise MemoryStoreError("secret check unavailable — nothing exported", 503)
+                raise MemoryStoreError(
+                    said(
+                        "secret check unavailable — nothing exported",
+                        "errorsMemory.store.secretCheckNotExported",
+                    ),
+                    503,
+                )
             conn = _connect(pid)
             try:
                 # `_view_files` leaves out every note holding a stored secret in any field it shows.
@@ -2519,13 +2655,21 @@ def import_notes(pid: str, source_ids: object) -> dict:
         or len(source_ids) > 16
         or not all(isinstance(x, str) for x in source_ids)
     ):
-        raise MemoryStoreError("choose one or more sources", 422)
+        raise MemoryStoreError(
+            said("choose one or more sources", "errorsMemory.store.chooseOneMoreSources"), 422
+        )
     _project(pid)
     found = {
         s.id: s for s in memory_sources.discover(pid, projects.load(), agent_max=ENTRY_MAX_BYTES)
     }
     if any(x not in found for x in source_ids):
-        raise MemoryStoreError("a source is no longer there — open the list again", 409)
+        raise MemoryStoreError(
+            said(
+                "a source is no longer there — open the list again",
+                "errorsMemory.store.sourceLongerThereOpen",
+            ),
+            409,
+        )
     chosen = [found[x] for x in dict.fromkeys(source_ids)]
     # The scope is created only under the project index's lock, for a project still in it (the
     # order `projects.delete` uses: index, then scope). A deletion that removes the scope later is
@@ -2534,7 +2678,9 @@ def import_notes(pid: str, source_ids: object) -> dict:
     # fence: a clear that lands while the files are read voids this import, as it voids an ingest.
     with projects.locked_index() as index:
         if pid not in index:
-            raise MemoryStoreError("unknown project", 404)
+            raise MemoryStoreError(
+                said("unknown project", "errorsMemory.store.unknownProject"), 404
+            )
         with _scope_lock(pid):
             if not _exists(pid):
                 _create_scope(pid)
@@ -2566,7 +2712,11 @@ def import_notes(pid: str, source_ids: object) -> dict:
     with projects.locked_index() as index, _fenced(), _scope_lock(pid):
         if index.get(pid) is None or not _exists(pid):
             raise MemoryStoreError(
-                "the project was deleted while importing — nothing taken in", 409
+                said(
+                    "the project was deleted while importing — nothing taken in",
+                    "errorsMemory.store.projectDeletedWhileImporting",
+                ),
+                409,
             )
         for i, (src, items, _why) in enumerate(reads):
             if items is not None:
@@ -2577,7 +2727,11 @@ def import_notes(pid: str, source_ids: object) -> dict:
         try:
             if _generation(conn) != generation or _meta(conn, "clearing", "0") == "1":
                 raise MemoryStoreError(
-                    "memory was cleared while importing — nothing taken in; import again", 409
+                    said(
+                        "memory was cleared while importing — nothing taken in; import again",
+                        "errorsMemory.store.memoryClearedWhileImporting",
+                    ),
+                    409,
                 )
             known = template_secrets.redaction_values()
             now = time.time()
@@ -2848,7 +3002,13 @@ def share_judge(notes: list[dict]) -> list[str]:
     check can't run: nothing could be taken in."""
     known = _inventory_snapshot()
     if known is None:
-        raise MemoryStoreError("the secret check can't run here, so no note can be imported", 503)
+        raise MemoryStoreError(
+            said(
+                "the secret check can't run here, so no note can be imported",
+                "errorsMemory.store.secretCheckRunHere",
+            ),
+            503,
+        )
     return [_withheld(_share_text(n), known) for n in notes]
 
 
@@ -2905,7 +3065,7 @@ def share_import_note(scope: str, note: dict, *, writer: str, intent) -> dict:
     if problem:
         return {"outcome": "refused", "slug": "", "reason": problem}
     if not isinstance(writer, str) or not _TOKEN_RE.fullmatch(writer):
-        raise MemoryStoreError("not a writer token", 500)
+        raise MemoryStoreError(said("not a writer token", "errorsMemory.store.writerToken"), 500)
     digest = share_digest(note)
     # Fence, then the decision locks (project, then specialist): the one order. The check, the
     # slug and the commit all see one secret inventory and one switch.

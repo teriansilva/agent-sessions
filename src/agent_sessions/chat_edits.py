@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import chat_config, chat_store, chat_tools, fileedit, files
+from .error_text import said
 from .fsbrowse import FsError
 
 MAX_BYTES = chat_tools.READ_MAX_BYTES
@@ -72,7 +73,9 @@ def turn_fence(root: Path, sid: str) -> TurnFence | None:
             or st.st_mode & 0o077
             or st.st_nlink != 1
         ):
-            raise FsError("turn lock is not private", status=503)
+            raise FsError(
+                said("turn lock is not private", "errorsChat.edits.turnLockPrivate"), status=503
+            )
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
@@ -102,7 +105,13 @@ def _initial_boundary(root: Path) -> dict | None:
             path = path.parent
             continue
         if not stat.S_ISDIR(st.st_mode):
-            raise FsError("proposal ancestry is not a directory", status=503)
+            raise FsError(
+                said(
+                    "proposal ancestry is not a directory",
+                    "errorsChat.edits.proposalAncestryDirectory",
+                ),
+                status=503,
+            )
         if st.st_uid != os.getuid():
             break
         try:
@@ -110,7 +119,13 @@ def _initial_boundary(root: Path) -> dict | None:
         except PermissionError:
             if child_existed and not st.st_mode & stat.S_IWUSR:
                 return {"path": str(path), "device": st.st_dev, "inode": st.st_ino}
-            raise FsError("proposal ancestry cannot be synced", status=503) from None
+            raise FsError(
+                said(
+                    "proposal ancestry cannot be synced",
+                    "errorsChat.edits.proposalAncestryCannotSynced",
+                ),
+                status=503,
+            ) from None
         else:
             os.close(fd)
         child_existed = True
@@ -165,13 +180,21 @@ def _ancestry_boundary(directory: Path, initial: dict | None, *, created: bool) 
             or boundary["inode"] <= 0
         )
     ):
-        raise FsError("proposal ancestry record is invalid", status=503)
+        raise FsError(
+            said(
+                "proposal ancestry record is invalid",
+                "errorsChat.edits.proposalAncestryRecordInvalid",
+            ),
+            status=503,
+        )
     return boundary
 
 
 def _directory(root: Path, sid: str) -> Path:
     if not chat_store.valid_turn_id(sid):
-        raise FsError("invalid conversation id", status=422)
+        raise FsError(
+            said("invalid conversation id", "errorsChat.edits.invalidConversationId"), status=422
+        )
     directory = root / "proposals" / sid
     initial = _initial_boundary(root)
     created = False
@@ -184,7 +207,10 @@ def _directory(root: Path, sid: str) -> Path:
     for path in (directory.parent, directory):
         st = path.lstat()
         if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077:
-            raise FsError("proposal storage is not private", status=503)
+            raise FsError(
+                said("proposal storage is not private", "errorsChat.edits.proposalStoragePrivate"),
+                status=503,
+            )
     boundary = _ancestry_boundary(directory.parent, initial, created=created)
     # A first-use checkpoint is durable only if its newly created ancestry is reachable after
     # power loss too. Repeat on every use: an earlier failed sync can leave directories present
@@ -195,7 +221,13 @@ def _directory(root: Path, sid: str) -> Path:
         while path != path.parent:
             st = path.lstat()
             if not stat.S_ISDIR(st.st_mode):
-                raise FsError("proposal ancestry is not a directory", status=503)
+                raise FsError(
+                    said(
+                        "proposal ancestry is not a directory",
+                        "errorsChat.edits.proposalAncestryDirectory",
+                    ),
+                    status=503,
+                )
             if st.st_uid != os.getuid():
                 break
             try:
@@ -209,7 +241,13 @@ def _directory(root: Path, sid: str) -> Path:
                     "device": st.st_dev,
                     "inode": st.st_ino,
                 }:
-                    raise FsError("proposal ancestry cannot be synced", status=503) from None
+                    raise FsError(
+                        said(
+                            "proposal ancestry cannot be synced",
+                            "errorsChat.edits.proposalAncestryCannotSynced",
+                        ),
+                        status=503,
+                    ) from None
                 break
             parents.append(fd)
             path = path.parent
@@ -223,14 +261,17 @@ def _directory(root: Path, sid: str) -> Path:
 
 def _path(root: Path, sid: str, pid: str) -> Path:
     if not chat_store.valid_turn_id(pid):
-        raise FsError("invalid proposal id", status=422)
+        raise FsError(said("invalid proposal id", "errorsChat.edits.invalidProposalId"), status=422)
     return _directory(root, sid) / f"{pid}.json"
 
 
 def _write(path: Path, record: dict) -> None:
     data = json.dumps(record, ensure_ascii=True).encode()
     if len(data) > MAX_RECORD_BYTES:
-        raise FsError("proposal checkpoint is too large", status=422)
+        raise FsError(
+            said("proposal checkpoint is too large", "errorsChat.edits.proposalCheckpointTooLarge"),
+            status=422,
+        )
     tmp = path.with_name(f".{path.name}-{uuid.uuid4().hex}")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     try:
@@ -255,7 +296,12 @@ def _read(path: Path) -> dict:
         with os.fdopen(fd, "rb") as fh:
             st = os.fstat(fh.fileno())
             if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077:
-                raise FsError("proposal storage is not private", status=503)
+                raise FsError(
+                    said(
+                        "proposal storage is not private", "errorsChat.edits.proposalStoragePrivate"
+                    ),
+                    status=503,
+                )
             data = fh.read(MAX_RECORD_BYTES + 1)
         if len(data) > MAX_RECORD_BYTES:
             raise ValueError
@@ -264,9 +310,13 @@ def _read(path: Path) -> dict:
             raise ValueError
         return rec
     except FileNotFoundError:
-        raise FsError("no such proposal", status=404) from None
+        raise FsError(
+            said("no such proposal", "errorsChat.edits.suchProposal"), status=404
+        ) from None
     except (ValueError, OSError):
-        raise FsError("proposal cannot be read", status=503) from None
+        raise FsError(
+            said("proposal cannot be read", "errorsChat.edits.proposalCannotRead"), status=503
+        ) from None
 
 
 def admission(cwd: str, expected_root: str, target: str) -> None:
@@ -274,7 +324,13 @@ def admission(cwd: str, expected_root: str, target: str) -> None:
     root = chat_tools.admit(cwd)
     rel = chat_tools._verified_rel(expected_root, target)
     if root != expected_root or rel is None or not chat_tools._in_boundary(target):
-        raise FsError("the file is outside the conversation's current boundary", status=403)
+        raise FsError(
+            said(
+                "the file is outside the conversation's current boundary",
+                "errorsChat.edits.fileOutsideConversationCurrent",
+            ),
+            status=403,
+        )
     why = chat_tools.refused_name(chat_tools._parts(rel))
     if why:
         raise FsError(why, status=403)
@@ -283,7 +339,13 @@ def admission(cwd: str, expected_root: str, target: str) -> None:
 def _file(cwd: str, raw_path: object) -> tuple[str, str, bytes]:
     root = chat_tools.admit(cwd)
     if root is None:
-        raise FsError("the conversation's folder is not readable now", status=403)
+        raise FsError(
+            said(
+                "the conversation's folder is not readable now",
+                "errorsChat.edits.conversationFolderReadableNow",
+            ),
+            status=403,
+        )
     resolved = chat_tools._resolve(root, raw_path)
     if isinstance(resolved, str):
         raise FsError(resolved, status=403)
@@ -294,10 +356,18 @@ def _file(cwd: str, raw_path: object) -> tuple[str, str, bytes]:
     verified, data, _size, cut = files.read_file_bytes(candidate, limit=MAX_BYTES, root=root)
     admission(cwd, root, verified)
     if cut:
-        raise FsError("only complete files up to 64 KiB can be proposed", status=422)
+        raise FsError(
+            said(
+                "only complete files up to 64 KiB can be proposed",
+                "errorsChat.edits.completeFilesUpKib",
+            ),
+            status=422,
+        )
     reason, _eol, _bom = fileedit._text_shape(data)
     if reason:
-        raise FsError(f"this file {reason}", status=422)
+        raise FsError(
+            said(f"this file {reason}", "errorsChat.edits.textShape", reason=reason), status=422
+        )
     return root, verified, data
 
 
@@ -316,24 +386,59 @@ def stage(
 ) -> dict:
     """Validate and persist a proposal; never write the target file."""
     if not chat_config.edits_enabled(engine_id):
-        raise FsError("the operator has not enabled proposed edits", status=403)
+        raise FsError(
+            said(
+                "the operator has not enabled proposed edits",
+                "errorsChat.edits.operatorEnabledProposedEdits",
+            ),
+            status=403,
+        )
     if not isinstance(args, dict) or set(args) != {"path", "content", "base_sha256"}:
-        raise FsError("expected path, content and base_sha256", status=422)
+        raise FsError(
+            said(
+                "expected path, content and base_sha256", "errorsChat.edits.expectedPathContentBase"
+            ),
+            status=422,
+        )
     expected = args["base_sha256"]
     folder, verified, data = _file(cwd, args["path"])
     current = hashlib.sha256(data).hexdigest()
     if not isinstance(expected, str) or reads.get(verified) != expected:
-        raise FsError("read this file completely in this turn before proposing an edit", status=409)
+        raise FsError(
+            said(
+                "read this file completely in this turn before proposing an edit",
+                "errorsChat.edits.readFileCompletelyTurn",
+            ),
+            status=409,
+        )
     if expected != current:
-        raise FsError("the file changed since it was read; read it again", status=409)
+        raise FsError(
+            said(
+                "the file changed since it was read; read it again",
+                "errorsChat.edits.fileChangedSinceRead",
+            ),
+            status=409,
+        )
     _reason, eol, bom = fileedit._text_shape(data)
     new = fileedit._encode(args["content"], eol, bom)
     if len(new) > MAX_BYTES:
-        raise FsError("the proposed file exceeds 64 KiB", status=422)
+        raise FsError(
+            said("the proposed file exceeds 64 KiB", "errorsChat.edits.proposedFileExceedsKib"),
+            status=422,
+        )
     if new == data:
-        raise FsError("the proposed content is unchanged", status=422)
+        raise FsError(
+            said("the proposed content is unchanged", "errorsChat.edits.proposedContentUnchanged"),
+            status=422,
+        )
     if binding(engine_id) != endpoint_binding:
-        raise FsError("the endpoint configuration changed during this turn", status=409)
+        raise FsError(
+            said(
+                "the endpoint configuration changed during this turn",
+                "errorsChat.edits.endpointConfigurationChangedDuring",
+            ),
+            status=409,
+        )
     pid = str(uuid.uuid4())
     rec = {
         "id": pid,
@@ -392,11 +497,29 @@ def views(root: Path, sid: str, tid: str) -> list[dict]:
                     or target != rec["target"]
                     or hashlib.sha256(data).hexdigest() != rec["base_sha256"]
                 ):
-                    raise FsError("the file changed after the agent read it", status=409)
+                    raise FsError(
+                        said(
+                            "the file changed after the agent read it",
+                            "errorsChat.edits.fileChangedAfterAgent",
+                        ),
+                        status=409,
+                    )
                 if not chat_config.edits_enabled(rec["engine_id"]):
-                    raise FsError("proposed edits are turned off", status=409)
+                    raise FsError(
+                        said(
+                            "proposed edits are turned off",
+                            "errorsChat.edits.proposedEditsTurnedOff",
+                        ),
+                        status=409,
+                    )
                 if binding(rec["engine_id"]) != rec["binding"]:
-                    raise FsError("the endpoint configuration changed", status=409)
+                    raise FsError(
+                        said(
+                            "the endpoint configuration changed",
+                            "errorsChat.edits.endpointConfigurationChanged",
+                        ),
+                        status=409,
+                    )
                 view["can_approve"] = True
             except FsError as e:
                 view["can_approve"], view["reason"] = False, str(e)
@@ -454,7 +577,10 @@ def decide(
         fcntl.flock(fd, fcntl.LOCK_EX)
         rec = _read(path)
         if rec.get("turn_id") != tid or rec.get("engine_id") != engine_id:
-            raise FsError("no such proposal in this turn", status=404)
+            raise FsError(
+                said("no such proposal in this turn", "errorsChat.edits.suchProposalTurn"),
+                status=404,
+            )
         if rec["status"] == "deciding":
             rec.update(
                 status="interrupted",
@@ -469,7 +595,12 @@ def decide(
         if rec["status"] != "awaiting_approval":
             return rec, None
         if decision not in ("approve", "reject"):
-            raise FsError("decision must be approve or reject", status=422)
+            raise FsError(
+                said(
+                    "decision must be approve or reject", "errorsChat.edits.decisionApproveReject"
+                ),
+                status=422,
+            )
         checkpoint = rec["checkpoint"]
         rec.update(status="deciding", decided_at=time.time(), decided_by=user)
         _write(path, rec)  # admission to the mutation is durable, even across process failure
@@ -482,16 +613,37 @@ def decide(
 
                 def admit_provider() -> None:
                     if provider.engine_id != engine_id or not registry.admits(provider):
-                        raise FsError("the agent changed or was removed", status=409)
+                        raise FsError(
+                            said(
+                                "the agent changed or was removed",
+                                "errorsChat.edits.agentChangedRemoved",
+                            ),
+                            status=409,
+                        )
 
                 admit_provider()
                 if not chat_config.edits_enabled(engine_id) or binding(engine_id) != rec["binding"]:
-                    raise FsError("the endpoint or its tool policy changed", status=409)
+                    raise FsError(
+                        said(
+                            "the endpoint or its tool policy changed",
+                            "errorsChat.edits.endpointToolPolicyChanged",
+                        ),
+                        status=409,
+                    )
                 folder, verified, data = _file(rec["cwd"], rec["path"])
                 if folder != rec["root"] or verified != rec["target"]:
-                    raise FsError("the file's location changed", status=409)
+                    raise FsError(
+                        said("the file's location changed", "errorsChat.edits.fileLocationChanged"),
+                        status=409,
+                    )
                 if hashlib.sha256(data).hexdigest() != rec["base_sha256"]:
-                    raise FsError("the file changed after the agent read it", status=409)
+                    raise FsError(
+                        said(
+                            "the file changed after the agent read it",
+                            "errorsChat.edits.fileChangedAfterAgent",
+                        ),
+                        status=409,
+                    )
 
                 def admit(target: str) -> None:
                     admit_provider()
@@ -500,7 +652,13 @@ def decide(
                         not chat_config.edits_enabled(engine_id)
                         or binding(engine_id) != rec["binding"]
                     ):
-                        raise FsError("the endpoint or its tool policy changed", status=409)
+                        raise FsError(
+                            said(
+                                "the endpoint or its tool policy changed",
+                                "errorsChat.edits.endpointToolPolicyChanged",
+                            ),
+                            status=409,
+                        )
 
                 # Order the actual mutation/settlement with managed disable/replacement.
                 # Live checks alone would still leave a final check-to-settlement window.

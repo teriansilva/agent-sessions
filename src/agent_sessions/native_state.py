@@ -31,6 +31,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from . import dirnames
+from .error_text import said
 from .plugins import storage
 
 MAX_RECORD_BYTES = 256 * 1024
@@ -82,7 +83,13 @@ def ensure_dir(path: Path) -> None:
         with storage.directory(path):
             pass
     except (OSError, ValueError, storage.StateError) as exc:
-        raise StateError(f"native state directory is unavailable: {exc}") from None
+        raise StateError(
+            said(
+                f"native state directory is unavailable: {exc}",
+                "errorsApiSessions.state.nativeStateDirectoryUnavailable",
+                error=str(exc),
+            )
+        ) from None
 
 
 @contextlib.contextmanager
@@ -108,7 +115,12 @@ def session_lock(session_id: str, *, wait: float = _LOCK_WAIT) -> Iterator[None]
             or st.st_nlink != 1
             or st.st_mode & 0o077
         ):
-            raise StateError("native session lock is not private")
+            raise StateError(
+                said(
+                    "native session lock is not private",
+                    "errorsApiSessions.state.nativeSessionLockPrivate",
+                )
+            )
         deadline = time.monotonic() + wait
         while True:
             try:
@@ -116,7 +128,12 @@ def session_lock(session_id: str, *, wait: float = _LOCK_WAIT) -> Iterator[None]
                 break
             except BlockingIOError:
                 if time.monotonic() >= deadline:
-                    raise LockBusy("another native lifecycle operation is busy") from None
+                    raise LockBusy(
+                        said(
+                            "another native lifecycle operation is busy",
+                            "errorsApiSessions.state.anotherNativeLifecycleOperation",
+                        )
+                    ) from None
                 time.sleep(0.02)
         yield
     finally:
@@ -180,7 +197,13 @@ def read(path: Path) -> dict | None:
     try:
         doc = storage.read(path, max_bytes=MAX_RECORD_BYTES)
     except (OSError, storage.StateError) as exc:
-        raise StateError(f"native state is unreadable: {exc}") from None
+        raise StateError(
+            said(
+                f"native state is unreadable: {exc}",
+                "errorsApiSessions.state.nativeStateUnreadable",
+                error=str(exc),
+            )
+        ) from None
     after = _identity(path)
     settled = after is not None and time.time_ns() - after[4] > _READ_CACHE_SETTLE_S * 1e9
     payload = None
@@ -209,7 +232,13 @@ def write(path: Path, doc: dict) -> None:
     try:
         storage.write(path, doc, max_bytes=MAX_RECORD_BYTES)
     except (OSError, ValueError, storage.StateError) as exc:
-        raise StateError(f"native state could not be written: {exc}") from None
+        raise StateError(
+            said(
+                f"native state could not be written: {exc}",
+                "errorsApiSessions.state.nativeStateCouldWritten",
+                error=str(exc),
+            )
+        ) from None
 
 
 def read_session(session_id: str) -> dict | None:
@@ -282,7 +311,12 @@ def lease(release: Path | None, worker_id: str, *, remove: bool = False) -> None
                 (leases / worker_id).unlink()
             return
         if not release.is_dir():
-            raise StateError("the installed release is no longer present")
+            raise StateError(
+                said(
+                    "the installed release is no longer present",
+                    "errorsApiSessions.state.installedReleaseLongerPresent",
+                )
+            )
         leases.mkdir(mode=0o700, exist_ok=True)
         entry = os.open(leases / worker_id, os.O_CREAT | os.O_WRONLY | os.O_CLOEXEC, 0o600)
         os.fsync(entry)

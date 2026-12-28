@@ -42,6 +42,7 @@ from pathlib import Path
 
 from . import projects
 from .atomicjson import atomic_write_json, json_write_lock
+from .error_text import said
 
 TITLE_MAX = 60
 SUMMARY_MAX = 200
@@ -122,12 +123,18 @@ def operator_title(value: object) -> str:
     """An operator-typed title, or a 422. Over-long input is refused rather than cut: the
     operator should see exactly the title they saved."""
     if not isinstance(value, str):
-        raise ClustersError("title must be text")
+        raise ClustersError(said("title must be text", "errorsChat.clusters.titleText"))
     title = clean_text(value, TITLE_MAX * 4)
     if not title:
-        raise ClustersError("title must not be empty")
+        raise ClustersError(said("title must not be empty", "errorsChat.clusters.titleEmpty"))
     if len(title) > TITLE_MAX:
-        raise ClustersError(f"title must be at most {TITLE_MAX} characters")
+        raise ClustersError(
+            said(
+                f"title must be at most {TITLE_MAX} characters",
+                "errorsChat.clusters.titleMostCharacters",
+                titleMax=TITLE_MAX,
+            )
+        )
     return title
 
 
@@ -214,7 +221,10 @@ def _mutate(fn: Callable[[dict], object], path: Path | None = None):
         if isinstance(result, _Skip):
             return result.result
         if len(json.dumps(doc, sort_keys=True).encode("utf-8")) > MAX_BYTES:
-            raise ClustersError("the cluster store is full", status=507)
+            raise ClustersError(
+                said("the cluster store is full", "errorsChat.clusters.clusterStoreFull"),
+                status=507,
+            )
         atomic_write_json(path, doc)
         return result
 
@@ -222,7 +232,9 @@ def _mutate(fn: Callable[[dict], object], path: Path | None = None):
 def _cluster(doc: dict, cid: str) -> dict:
     c = doc["clusters"].get(cid) if valid_id(cid) else None
     if c is None:
-        raise ClustersError("that cluster isn't here", status=404)
+        raise ClustersError(
+            said("that cluster isn't here", "errorsChat.clusters.clusterNotHere"), status=404
+        )
     return c
 
 
@@ -331,13 +343,18 @@ def create(project_id: str, title: object, *, now: float | None = None) -> dict:
     """An operator cluster: kept title, survives empty."""
     name = operator_title(title)
     if not isinstance(project_id, str) or not project_id.strip():
-        raise ClustersError("project_id is required")
+        raise ClustersError(said("project_id is required", "errorsChat.clusters.projectIdRequired"))
     now = time.time() if now is None else now
 
     def fn(doc: dict) -> dict:
         if len(_project_clusters(doc, project_id)) >= MAX_CLUSTERS_PER_PROJECT:
             raise ClustersError(
-                f"a project has at most {MAX_CLUSTERS_PER_PROJECT} clusters", status=409
+                said(
+                    f"a project has at most {MAX_CLUSTERS_PER_PROJECT} clusters",
+                    "errorsChat.clusters.projectMostClusters",
+                    maxClustersPerProject=MAX_CLUSTERS_PER_PROJECT,
+                ),
+                status=409,
             )
         cid = new_id()
         doc["clusters"][cid] = {
@@ -390,9 +407,20 @@ def merge(cid: str, into: str, *, now: float | None = None) -> dict:
         src = _cluster(doc, cid)
         dst = _cluster(doc, into)
         if cid == into:
-            raise ClustersError("a cluster cannot be merged into itself")
+            raise ClustersError(
+                said(
+                    "a cluster cannot be merged into itself",
+                    "errorsChat.clusters.clusterCannotMergedInto",
+                )
+            )
         if src["project_id"] != dst["project_id"]:
-            raise ClustersError("clusters of different projects cannot be merged", status=409)
+            raise ClustersError(
+                said(
+                    "clusters of different projects cannot be merged",
+                    "errorsChat.clusters.clustersDifferentProjectsCannot",
+                ),
+                status=409,
+            )
         for m in doc["membership"].values():
             if m["cluster"] == cid:
                 m["cluster"] = into
@@ -426,7 +454,13 @@ def place(session_key: str, cid: str, session_project_id: str) -> dict:
     def fn(doc: dict) -> dict:
         c = _cluster(doc, cid)
         if c["project_id"] != session_project_id:
-            raise ClustersError("that cluster belongs to another project", status=409)
+            raise ClustersError(
+                said(
+                    "that cluster belongs to another project",
+                    "errorsChat.clusters.clusterBelongsAnotherProject",
+                ),
+                status=409,
+            )
         doc["membership"][session_key] = {"cluster": cid, "placed": True}
         return cluster_ref(doc, cid)
 

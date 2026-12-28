@@ -23,7 +23,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from .. import chat_config, chat_runtime, engines, prefs, review
-from ..api_errors import api_error
+from ..api_errors import api_error, from_exception, from_said
 from ..engines.base import EngineError
 
 
@@ -55,7 +55,7 @@ def _chat_engine(engine_id: str) -> str:
 
 
 def _refused(e: chat_runtime.ChatError) -> HTTPException:
-    return HTTPException(status_code=e.status, detail=e.detail)
+    return from_said(e.status, e.detail)
 
 
 def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
@@ -159,7 +159,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         try:
             return JSONResponse(chat_config.set_config(engine_id, body))
         except (chat_config.ChatConfigError, prefs.KeyOriginError) as e:
-            raise HTTPException(status_code=422, detail=str(e)) from None
+            raise from_exception(422, e) from None
 
     @app.post("/api/agents/{engine_id}/endpoint/test")
     async def agent_endpoint_test(
@@ -182,7 +182,7 @@ async def test_endpoint_draft(engine_id: str, body: dict) -> JSONResponse:
         # endpoint a send would use, never an unsaved form draft.
         draft, why = chat_config.saved_test_draft(engine_id)
         if why is not None:
-            raise HTTPException(status_code=422, detail=why)
+            raise from_said(422, why)
         return await _list_models(draft)
     base_url = body.get("base_url")
     if not isinstance(base_url, str) or not prefs.is_valid_ai_base_url(base_url):
@@ -194,7 +194,7 @@ async def test_endpoint_draft(engine_id: str, body: dict) -> JSONResponse:
         raise api_error(422, "errors.chat.apiKeyTooLong")
     draft, why = chat_config.draft_for_test(engine_id, base_url, api_key)
     if why is not None:
-        raise HTTPException(status_code=422, detail=why)
+        raise from_said(422, why)
     return await _list_models(draft)
 
 
@@ -204,5 +204,5 @@ async def _list_models(draft: dict) -> JSONResponse:
     except review.ModelsUnsupportedError:
         return JSONResponse({"models": [], "listing": "unsupported"})
     except review.ReviewError as e:
-        raise HTTPException(status_code=502, detail=str(e)) from None
+        raise from_exception(502, e) from None
     return JSONResponse({"models": models, "listing": "ok"})

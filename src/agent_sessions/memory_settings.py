@@ -14,6 +14,7 @@ import uuid
 from urllib.parse import urlsplit
 
 from . import memory, prefs, template_secrets
+from .error_text import said
 
 BLOCK = "memory_search"
 KEY_NAME = "battlelab-memory-embeddings"
@@ -25,7 +26,13 @@ def stored() -> dict:
     if raw is None:
         return dict(DEFAULTS)
     if not isinstance(raw, dict) or set(raw) - set(DEFAULTS):
-        raise memory.MemoryStoreError("memory connection is unreadable", 503)
+        raise memory.MemoryStoreError(
+            said(
+                "memory connection is unreadable",
+                "errorsMemory.settings.memoryConnectionUnreadable",
+            ),
+            503,
+        )
     block = {**DEFAULTS, **raw}
     if (
         any(not isinstance(block[k], str) for k in ("base_url", "model", "revision"))
@@ -33,7 +40,13 @@ def stored() -> dict:
         or not 0 <= block["dimensions"] <= 4096
         or (block["revision"] and not re.fullmatch(r"[0-9a-f]{32}", block["revision"]))
     ):
-        raise memory.MemoryStoreError("memory connection is unreadable", 503)
+        raise memory.MemoryStoreError(
+            said(
+                "memory connection is unreadable",
+                "errorsMemory.settings.memoryConnectionUnreadable",
+            ),
+            503,
+        )
     return block
 
 
@@ -42,10 +55,14 @@ def _key(block: dict) -> str:
     if envelope is None:
         return ""
     if not template_secrets.valid_envelope(envelope):
-        raise memory.MemoryStoreError("memory key needs re-entry", 503)
+        raise memory.MemoryStoreError(
+            said("memory key needs re-entry", "errorsMemory.settings.memoryKeyNeedsRe"), 503
+        )
     value = template_secrets.decrypt_checked(KEY_NAME, envelope)
     if value is None:
-        raise memory.MemoryStoreError("memory key needs re-entry", 503)
+        raise memory.MemoryStoreError(
+            said("memory key needs re-entry", "errorsMemory.settings.memoryKeyNeedsRe"), 503
+        )
     return value
 
 
@@ -86,7 +103,13 @@ def secret_values_checked() -> list[str]:
 
 def _patch(block: dict, patch: object) -> dict:
     if not isinstance(patch, dict) or set(patch) - {"base_url", "model", "api_key"}:
-        raise memory.MemoryStoreError("send base_url, model and optional api_key", 422)
+        raise memory.MemoryStoreError(
+            said(
+                "send base_url, model and optional api_key",
+                "errorsMemory.settings.sendBaseUrlModel",
+            ),
+            422,
+        )
     plain = {**block, "api_key": "stored" if block.get("key") is not None else ""}
     reason = prefs.key_origin_violation(plain, patch)
     if reason:
@@ -96,7 +119,9 @@ def _patch(block: dict, patch: object) -> dict:
         if name in patch:
             v = patch[name]
             if not isinstance(v, str) or len(v) > cap or any(ord(c) < 32 for c in v):
-                raise memory.MemoryStoreError(f"invalid {name}", 422)
+                raise memory.MemoryStoreError(
+                    said(f"invalid {name}", "errorsMemory.settings.invalid", name=str(name)), 422
+                )
             out[name] = v.strip().rstrip("/") if name == "base_url" else v.strip()
     if out["base_url"]:
         try:
@@ -104,7 +129,12 @@ def _patch(block: dict, patch: object) -> dict:
             if u.port is not None and not 1 <= u.port <= 65535:
                 raise ValueError
         except ValueError:
-            raise memory.MemoryStoreError("invalid embeddings endpoint", 422) from None
+            raise memory.MemoryStoreError(
+                said(
+                    "invalid embeddings endpoint", "errorsMemory.settings.invalidEmbeddingsEndpoint"
+                ),
+                422,
+            ) from None
         if (
             u.scheme not in {"http", "https"}
             or not u.hostname
@@ -113,12 +143,24 @@ def _patch(block: dict, patch: object) -> dict:
             or u.query
             or u.fragment
         ):
-            raise memory.MemoryStoreError("invalid embeddings endpoint", 422)
+            raise memory.MemoryStoreError(
+                said(
+                    "invalid embeddings endpoint", "errorsMemory.settings.invalidEmbeddingsEndpoint"
+                ),
+                422,
+            )
     key = patch.get("api_key", "")
     if key is not None and (not isinstance(key, str) or len(key) > prefs.AI_REVIEW_KEY_MAX):
-        raise memory.MemoryStoreError("invalid api_key", 422)
+        raise memory.MemoryStoreError(
+            said("invalid api_key", "errorsMemory.settings.invalidApiKey"), 422
+        )
     if isinstance(key, str) and any(not 32 <= ord(c) <= 126 for c in key):
-        raise memory.MemoryStoreError("the API key must use printable ASCII", 422)
+        raise memory.MemoryStoreError(
+            said(
+                "the API key must use printable ASCII", "errorsMemory.settings.apiKeyUsePrintable"
+            ),
+            422,
+        )
     if key is None:
         out["key"] = None
     elif prefs.is_new_api_key(key):
@@ -138,7 +180,13 @@ def draft(patch: dict) -> dict:
 def save(patch: dict) -> dict:
     def merge(raw):
         if raw is not None and not isinstance(raw, dict) and not changes_key:
-            raise memory.MemoryStoreError("memory connection needs an explicit key repair", 503)
+            raise memory.MemoryStoreError(
+                said(
+                    "memory connection needs an explicit key repair",
+                    "errorsMemory.settings.memoryConnectionNeedsExplicit",
+                ),
+                503,
+            )
         current = {**DEFAULTS, **raw} if isinstance(raw, dict) else dict(DEFAULTS)
         return _patch(current, patch)
 
@@ -164,7 +212,12 @@ def save(patch: dict) -> dict:
 def observe_dimensions(revision: str, dimensions: int) -> bool:
     """Pin the first validated response to its saved generation, never to an unsaved draft."""
     if type(dimensions) is not int or not 1 <= dimensions <= 4096:
-        raise memory.MemoryStoreError("invalid embedding dimensions", 503)
+        raise memory.MemoryStoreError(
+            said(
+                "invalid embedding dimensions", "errorsMemory.settings.invalidEmbeddingDimensions"
+            ),
+            503,
+        )
     accepted = False
 
     def merge(raw):
@@ -174,7 +227,11 @@ def observe_dimensions(revision: str, dimensions: int) -> bool:
             return block
         if block["dimensions"] not in {0, dimensions}:
             raise memory.MemoryStoreError(
-                "embedding dimensions changed; save the connection again", 503
+                said(
+                    "embedding dimensions changed; save the connection again",
+                    "errorsMemory.settings.embeddingDimensionsChangedSave",
+                ),
+                503,
             )
         block["dimensions"] = dimensions
         accepted = True

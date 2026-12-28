@@ -65,6 +65,9 @@ NAMESPACES = (
     "errorsPlaybookDeploy",
     "errorsPlaybookFormat",
     "errorsGallery",
+    "errorsApiSessions",
+    "errorsChat",
+    "errorsMemory",
 )
 BASELINE = Path(__file__).with_name("error_text_sites.baseline.json")
 
@@ -261,6 +264,21 @@ CONVERTED = (
     "playbooks.verify",
     "routes.gallery",
     "routes.playbooks",
+    "native_runtime",
+    "structured_runtime",
+    "native_ownership",
+    "native_state",
+    "session_driver",
+    "chat_runtime",
+    "chat_edits",
+    "session_clusters",
+    "profile_avatar",
+    "memory",
+    "memory_service",
+    "memory_settings",
+    "routes.structured",
+    "routes.clusters",
+    "routes.memory",
 )
 
 
@@ -488,6 +506,14 @@ _MODULE_POOLS = {
             "routes.mission_steps",
         )
     },
+    # #2614 L2 F (API sessions, chat, memory): a local import is the module itself; a worker's
+    # lifecycle file is read by key; a drive refusal nests one of ours.
+    "native_runtime": {
+        "session_skills": [importlib.import_module("agent_sessions.session_skills")],
+        "life": [_V("exited"), _V("")],
+    },
+    "memory": {"brand": [importlib.import_module("agent_sessions.brand")]},
+    "routes.structured": {"detail": _OURS},
     "specialists": {"e": [_V(p) for p in [*_LIBRARY_OURS, "plain"]]},
     "routes.templates": {
         "e": [ValueError(p) for p in [*_LIBRARY_OURS, "plain", "a'b {x}"]]
@@ -1346,6 +1372,9 @@ def test_exception_text_passed_on_as_english_only_goes_down():
         "playbooks",
         "gallery",
     ):
+        assert now.get(f"routes/{f}.py", 0) == 0, f
+    # API sessions, chat, memory, clusters and the profile's (#2614 L2 F).
+    for f in ("structured", "chat", "memory", "clusters", "profile"):
         assert now.get(f"routes/{f}.py", 0) == 0, f
 
 
@@ -2289,3 +2318,122 @@ def test_a_signed_in_clone_keeps_its_message_only_when_nothing_was_cleaned():
     withheld = repo_git._redacted(git, token)
     assert withheld.detail == "the repository refused the sign-in"
     assert isinstance(withheld.detail, Msg) and withheld.extra["kind"] == "auth"
+
+
+# ---- API sessions, chat, memory, clusters and the profile (#2614 L2 F) ----------------------
+
+
+@pytest.mark.parametrize("lang", ["en", "de"])
+def test_api_session_chat_memory_and_cluster_routes_answer_in_the_operators_language(
+    auth_cfg, tmp_home, monkeypatch, lang
+):
+    monkeypatch.setattr(i18n, "effective_language", lambda: lang)
+    c = _client(auth_cfg)
+    h = _login(c, auth_cfg)
+    r = c.get("/api/structured/sessions/not-a-key")
+    assert r.status_code == 404, r.text
+    assert r.json() == {
+        "detail": _render("errorsApiSessions.structured.suchStructuredSession", lang)
+    }
+    r = c.post("/api/memory-search", json={}, headers=h)
+    assert r.status_code == 422, r.text
+    assert r.json() == {"detail": _render("errorsMemory.service.queryCharacters", lang)}
+    r = c.patch("/api/clusters/nope", json={"title": "x"}, headers=h)
+    assert r.status_code == 404, r.text
+    assert r.json() == {"detail": _render("errorsChat.clusters.clusterNotHere", lang)}
+    r = c.post("/api/profile/avatar", files={"file": ("a.png", b"", "image/png")}, headers=h)
+    assert r.status_code == 422, r.text
+    assert r.json() == {"detail": _render("errorsChat.profile.emptyImage", lang)}
+    english = {
+        "no such structured session",
+        "query must be 1–200 characters",
+        "that cluster isn't here",
+        "empty image",
+    }
+    shown = {
+        _render(m, lang)
+        for m in (
+            "errorsApiSessions.structured.suchStructuredSession",
+            "errorsMemory.service.queryCharacters",
+            "errorsChat.clusters.clusterNotHere",
+            "errorsChat.profile.emptyImage",
+        )
+    }
+    assert (shown == english) if lang == "en" else not (shown & english)
+
+
+def test_hq_s_drive_requests_read_english(auth_cfg, tmp_home, monkeypatch):
+    """HQ reaches an API session only in-process (#2397): every refusal it gets back, the route's
+    own and a nested one, is English whatever the operator's language, and its words are stored
+    on HQ's card as they are."""
+    from agent_sessions.routes import structured as routes_structured
+
+    monkeypatch.setattr(i18n, "effective_language", lambda: "de")
+    c = _client(auth_cfg)
+    h = _login(c, auth_cfg)
+    inner = c.app
+
+    async def marked(scope, receive, send):
+        if scope["type"] == "http":
+            scope = {**scope, asgi_call.IN_PROCESS: True}
+        await inner(scope, receive, send)
+
+    hq = TestClient(marked, base_url="https://testserver", cookies=c.cookies)
+    body = {"operation_id": "00000000-0000-4000-8000-000000000000", "text": "hi"}
+    r = hq.post("/api/structured/sessions/claude-api:x/turns", json=body, headers=h)
+    assert r.status_code == 403, r.text
+    assert r.json() == {"detail": "HQ reaches an API session only through a drive request"}
+    # A drive refusal nests the runtime's sentence; in-process, both are English.
+    from starlette.requests import Request
+
+    request = Request({"type": "http", "path": "/x", "headers": [], asgi_call.IN_PROCESS: True})
+    why = said("HQ already drives this session", "errorsApiSessions.driver.hqAlreadyDrives")
+    out = json.loads(routes_structured._refused(request, why, grant=False).body)
+    assert out == {"detail": "not sent: HQ already drives this session", "reason": "driver"}
+    # The Commander's own request reads the same refusal in their language.
+    mine = Request({"type": "http", "path": "/x", "headers": []})
+    out = json.loads(routes_structured._refused(mine, why, grant=False).body)
+    assert out["detail"] == _render("errorsApiSessions.route.notSent", "de", reason=why)
+    assert out["detail"] != "not sent: HQ already drives this session"
+    assert out["reason"] == "driver"
+
+
+def test_agent_facing_memory_and_edit_refusals_stay_english():
+    """The memory tool, HQ and the chat agent's tool results read a refusal as `str(exc)`:
+    plain English whatever the request's language; only a route renders it."""
+    from agent_sessions import chat_edits, memory, memory_settings
+
+    token = view_text.LANG.set("de")
+    try:
+        with pytest.raises(memory.MemoryStoreError) as got:
+            memory_settings._patch({}, "not a patch")
+        with pytest.raises(chat_edits.FsError) as edit:
+            chat_edits._path(Path("/nonexistent"), "s", "../x")
+    finally:
+        view_text.LANG.reset(token)
+    for exc, english in (
+        (got.value, "send base_url, model and optional api_key"),
+        (edit.value, "invalid proposal id"),
+    ):
+        assert str(exc) == english and type(str(exc)) is str
+        assert isinstance(error_text.of(exc), Msg)
+        assert view_text.render(error_text.of(exc), "de") != english
+
+
+def test_a_journal_unwritable_refusal_keeps_its_english():
+    """The pane reads the error class of a record that could not be written from the server's
+    own words (`Outbox.tsx` `unwritableCause`, "(disk full)"): that sentence is never a message."""
+    src = (SRC / "native_runtime.py").read_text("utf-8")
+    assert "couldn't write this session's record ({cause}); nothing " in src
+    assert "writeSessionRecordNothing" not in src
+    chat = (SRC / "chat_runtime.py").read_text("utf-8")
+    # ChatPane matches these (`BUSY_DETAIL`, `detail === "in_flight"`): kept English, so no
+    # message is built from them.
+    for kept in (
+        '"in_flight"',
+        '"in_flight — another worker owns this conversation"',
+        '"another message is still waiting for its reply"',
+        '"a file change is awaiting your decision"',
+    ):
+        assert kept in chat
+        assert not re.search(r"said\(\s*" + re.escape(kept), chat), kept

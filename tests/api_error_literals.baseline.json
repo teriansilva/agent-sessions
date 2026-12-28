@@ -5,7 +5,6 @@
   "routes/hooks.py": 5,
   "routes/sessions.py": 1,
   "routes/shares.py": 5,
-  "routes/structured.py": 13,
   "routes/templates.py": 3,
   "routes/upload.py": 1,
   "routes/voice.py": 1

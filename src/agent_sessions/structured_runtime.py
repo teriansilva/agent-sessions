@@ -24,11 +24,13 @@ from . import (
     chat_runtime,
     chat_store,
     engines,
+    error_text,
     native_attachments,
     native_protocol,
     native_runtime,
 )
 from .engine_errors import EngineError
+from .error_text import said, said_around
 from .plugins import api_source, kinds
 from .structured_types import ExecutionGuard, normalize_context
 
@@ -119,13 +121,37 @@ class _ChatAdapter:
     ):
         # A chat conversation launches no worker, so it has no readiness to wait for (#1505).
         if specialist is not None:
-            raise StructuredError(422, "this agent can't be started from a specialist")
+            raise StructuredError(
+                422,
+                said(
+                    "this agent can't be started from a specialist",
+                    "errorsApiSessions.structured.agentStartedSpecialist",
+                ),
+            )
         if skills:
-            raise StructuredError(422, "this agent cannot load skills")
+            raise StructuredError(
+                422,
+                said(
+                    "this agent cannot load skills",
+                    "errorsApiSessions.structured.agentCannotLoadSkills",
+                ),
+            )
         if bypass:
-            raise StructuredError(422, "this agent has no permission prompts to skip")
+            raise StructuredError(
+                422,
+                said(
+                    "this agent has no permission prompts to skip",
+                    "errorsApiSessions.structured.agentPermissionPromptsSkip",
+                ),
+            )
         if effort is not None:
-            raise StructuredError(422, "this agent takes no reasoning effort")
+            raise StructuredError(
+                422,
+                said(
+                    "this agent takes no reasoning effort",
+                    "errorsApiSessions.structured.agentTakesReasoningEffort",
+                ),
+            )
         return await _call(chat_runtime.new_session, *args, **kwargs)
 
     async def snapshot(self, *args, **kwargs):
@@ -271,7 +297,12 @@ async def _native(fn, *args, **kwargs):
         ) from None
     except native_journal.JournalError as exc:
         raise StructuredError(
-            503, f"the conversation journal is unavailable: {exc.detail}"
+            503,
+            said(
+                f"the conversation journal is unavailable: {exc.detail}",
+                "errorsApiSessions.structured.conversationJournalUnavailable",
+                detail=str(exc.detail),
+            ),
         ) from None
     except (
         native_state.StateError,
@@ -282,7 +313,15 @@ async def _native(fn, *args, **kwargs):
     ) as exc:
         # Lifecycle locks, private state, the ownership ledger or systemd were unavailable:
         # a retryable refusal, never a 500 (and never a guess about what happened).
-        raise StructuredError(503, f"the native runtime is unavailable: {exc}") from None
+        raise StructuredError(
+            503,
+            said_around(
+                f"the native runtime is unavailable: {exc}",
+                "errorsApiSessions.structured.nativeRuntimeUnavailable",
+                "exc",
+                exc,
+            ),
+        ) from None
 
 
 # A manifest selects reviewed behavior; it cannot register code or invent a supported operation.
@@ -382,7 +421,15 @@ def require(engine_id: str, operation: str) -> ClientDescriptor:
     descriptor = describe(engine_id, check_ready=False)
     if operation not in descriptor.operations:
         reason = None if descriptor.reason == "readiness not checked" else descriptor.reason
-        raise StructuredError(409, reason or f"{operation} is not supported")
+        raise StructuredError(
+            409,
+            reason
+            or said(
+                f"{operation} is not supported",
+                "errorsApiSessions.structured.operationNotSupported",
+                operation=operation,
+            ),
+        )
     return descriptor
 
 
@@ -412,14 +459,21 @@ def _key(session_key: str) -> tuple[str, str]:
     try:
         prov, native = engines.parse_key(session_key)
     except EngineError:
-        raise StructuredError(404, "no such structured session") from None
+        raise StructuredError(
+            404,
+            said(
+                "no such structured session", "errorsApiSessions.structured.suchStructuredSession"
+            ),
+        ) from None
     require(prov.engine_id, "snapshot")
     return prov.engine_id, native
 
 
 def _operation_id(value: object) -> str:
     if not chat_store.valid_turn_id(value):
-        raise StructuredError(422, "operation_id must be a UUID")
+        raise StructuredError(
+            422, said("operation_id must be a UUID", "errorsShares.rooms.operationIdUuid")
+        )
     return value
 
 
@@ -908,12 +962,22 @@ async def submit_turn(
 
     if handoff_store.api_blocks(f"{engine}:{native}", tid):
         raise StructuredError(
-            409, "this session's handoff brief is being delivered first; send again in a moment"
+            409,
+            said(
+                "this session's handoff brief is being delivered first; send again in a moment",
+                "errorsApiSessions.structured.sessionHandoffBriefBeing",
+            ),
         )
     uploaded = {}
     if attachments:
         if not isinstance(adapter, _NativeAdapter):
-            raise StructuredError(422, "this client takes no attachments")
+            raise StructuredError(
+                422,
+                said(
+                    "this client takes no attachments",
+                    "errorsApiSessions.structured.clientTakesAttachments",
+                ),
+            )
         try:
             uploaded["attachments"] = await asyncio.to_thread(
                 native_attachments.admit,
@@ -922,18 +986,37 @@ async def submit_turn(
                 expected=attachment_digests,
             )
         except native_attachments.AttachmentError as exc:
-            raise StructuredError(422, str(exc)) from None
+            raise StructuredError(422, error_text.of(exc)) from None
     if reply_to is not None:
         if not isinstance(adapter, _NativeAdapter):
-            raise StructuredError(422, "this client asks no questions to answer")
+            raise StructuredError(
+                422,
+                said(
+                    "this client asks no questions to answer",
+                    "errorsApiSessions.structured.clientAsksQuestionsAnswer",
+                ),
+            )
         if not isinstance(reply_to, str):
-            raise StructuredError(422, "reply_to must be a question id")
+            raise StructuredError(
+                422,
+                said(
+                    "reply_to must be a question id", "errorsApiSessions.structured.replyQuestionId"
+                ),
+            )
         uploaded["reply_to"] = reply_to
     if preamble:
         if not isinstance(adapter, _NativeAdapter):
-            raise StructuredError(422, "this session can't take messages from a shared user")
+            raise StructuredError(
+                422,
+                said(
+                    "this session can't take messages from a shared user",
+                    "errorsApiSessions.structured.sessionTakeMessagesShared",
+                ),
+            )
         if not isinstance(preamble, str):
-            raise StructuredError(422, "preamble must be text")
+            raise StructuredError(
+                422, said("preamble must be text", "errorsApiSessions.structured.preambleText")
+            )
         uploaded["preamble"] = preamble
     receipt = await adapter.submit(
         engine,
@@ -1025,7 +1108,11 @@ async def _admit_gate(session_key: str) -> None:
         run = await asyncio.to_thread(missions.step_run_of_session, session_key)
     except Exception:  # noqa: BLE001 — an unreadable membership is not permission
         raise StructuredError(
-            503, "could not read whether this session runs a mission step; try again"
+            503,
+            said(
+                "could not read whether this session runs a mission step; try again",
+                "errorsApiSessions.structured.couldReadWhetherSession",
+            ),
         ) from None
     if run is None or run.get("authority") not in ("approval", "consent"):
         return
@@ -1056,7 +1143,11 @@ async def _admit_gate(session_key: str) -> None:
         verdict, state = await asyncio.to_thread(check)
     except Exception:  # noqa: BLE001 — a re-check that can't run is not permission
         raise StructuredError(
-            503, "could not re-check the plan approval this step runs under; try again"
+            503,
+            said(
+                "could not re-check the plan approval this step runs under; try again",
+                "errorsApiSessions.structured.couldReCheckPlan",
+            ),
         ) from None
     if not verdict.get("ok"):
         reasons = verdict.get("reasons") or []
@@ -1064,16 +1155,35 @@ async def _admit_gate(session_key: str) -> None:
         if reasons and all(r.get("cause") in mission_approval.SWITCH_CAUSES for r in reasons):
             # DECIDED on #2023 (reversible, the conservative option): the gate keeps refusing
             # while the pick's client can't run it, and says that: no new approval fixes it.
-            remedy = "wait until its client can run it again, or stop the step"
+            remedy = said(
+                "wait until its client can run it again, or stop the step",
+                "errorsApiSessions.structured.remedyWait",
+            )
         elif state in ("draft", "planned"):
-            remedy = "approve the plan again or stop the step"
+            remedy = said(
+                "approve the plan again or stop the step",
+                "errorsApiSessions.structured.remedyApprove",
+            )
         else:
-            remedy = "stop the step; a running mission's plan can't be approved again"
-        under = "your standing consent" if consented else "your plan approval"
+            remedy = said(
+                "stop the step; a running mission's plan can't be approved again",
+                "errorsApiSessions.structured.remedyStop",
+            )
+        under = (
+            said("your standing consent", "errorsApiSessions.structured.underConsent")
+            if consented
+            else said("your plan approval", "errorsApiSessions.structured.underApproval")
+        )
         raise StructuredError(
             409,
-            f"This step was started under {under}, and {what}: {remedy}. Declining is always "
-            "possible.",
+            said(
+                f"This step was started under {under}, and {what}: {remedy}. Declining is always "
+                "possible.",
+                "errorsApiSessions.structured.stepApprovalRefused",
+                under=under,
+                what=what,
+                remedy=remedy,
+            ),
             reason="approval_refused",
         )
 
@@ -1101,9 +1211,21 @@ async def decide(
     adapter = _adapter(engine, "decide")
     await _refuse_archived(engine, native)
     if answers is not None and not isinstance(adapter, _NativeAdapter):
-        raise StructuredError(422, "this client's requests take no answer")
+        raise StructuredError(
+            422,
+            said(
+                "this client's requests take no answer",
+                "errorsApiSessions.structured.clientRequestsTakeAnswer",
+            ),
+        )
     if expected_digest is not None and not isinstance(adapter, _NativeAdapter):
-        raise StructuredError(422, "this client's requests carry no payload digest")
+        raise StructuredError(
+            422,
+            said(
+                "this client's requests carry no payload digest",
+                "errorsApiSessions.structured.clientRequestsCarryPayload",
+            ),
+        )
     if decision not in _DECLINES:
         await _admit_gate(f"{engine}:{native}")
     result = await adapter.decide(
@@ -1132,14 +1254,26 @@ async def decision_record(session_key: str, *, turn_id: str, request_id: str) ->
     engine, native = _key(session_key)
     adapter = _adapter(engine, "decide")
     if not isinstance(adapter, _NativeAdapter):
-        raise StructuredError(422, "this client keeps no decision record")
+        raise StructuredError(
+            422,
+            said(
+                "this client keeps no decision record",
+                "errorsApiSessions.structured.clientKeepsDecisionRecord",
+            ),
+        )
     return await _native(native_runtime.decision_record, engine, native, turn_id, request_id)
 
 
 async def events(session_key: str, *, after: int, limit: int = 100) -> dict:
     """Durable journal observations after a cursor; the cursor counts records, not time."""
     if type(after) is not int or after < 0 or type(limit) is not int or not 1 <= limit <= 100:
-        raise StructuredError(422, "after must be a cursor and limit 1-100")
+        raise StructuredError(
+            422,
+            said(
+                "after must be a cursor and limit 1-100",
+                "errorsApiSessions.structured.afterCursorLimit",
+            ),
+        )
     engine, native, adapter, _ = _observation_target(session_key, "events")
     page = await adapter.events(engine, native, after, limit)
     return {"session_key": f"{engine}:{native}", **page}
@@ -1186,7 +1320,10 @@ async def wait_events(
     page; the same validation, cursor and reset (``409``) answers as ``events``. A read over the
     waiter caps, or one whose client went away, answers with the page it holds."""
     if type(wait) not in (int, float) or not math.isfinite(wait) or wait < 0:
-        raise StructuredError(422, "wait must be a number of seconds")
+        raise StructuredError(
+            422,
+            said("wait must be a number of seconds", "errorsFederation.route.waitNumberSeconds"),
+        )
     wait = min(float(wait), EVENTS_WAIT_MAX)
     if wait <= 0:
         return await events(session_key, after=after, limit=limit)
@@ -1261,13 +1398,28 @@ async def history(
     streaming when it stopped (`native_runtime.project`), so they are still there once that turn
     scrolls into history. Only the operator's history route asks for it."""
     if not chat_store.valid_turn_id(before):
-        raise StructuredError(422, "before must be a turn id")
+        raise StructuredError(
+            422, said("before must be a turn id", "errorsFederation.route.beforeTurnId")
+        )
     if type(limit) is not int or not 1 <= limit <= SNAPSHOT_TURNS:
-        raise StructuredError(422, f"limit must be 1-{SNAPSHOT_TURNS}")
+        raise StructuredError(
+            422,
+            said(
+                f"limit must be 1-{SNAPSHOT_TURNS}",
+                "errorsApiSessions.structured.limit",
+                snapshotTurns=SNAPSHOT_TURNS,
+            ),
+        )
     engine, native, adapter, _ = _observation_target(session_key, "history")
     key = f"{engine}:{native}"
     if key in _HISTORY_IN_FLIGHT:
-        raise StructuredError(429, "a history page for this session is already being read")
+        raise StructuredError(
+            429,
+            said(
+                "a history page for this session is already being read",
+                "errorsApiSessions.structured.historyPageSessionAlready",
+            ),
+        )
     _HISTORY_IN_FLIGHT.add(key)
     try:
         raw = (
@@ -1359,7 +1511,13 @@ def _stop_all(value) -> dict | None:
         or len(value["task_ids"]) > native_protocol.MAX_PENDING
         or not all(isinstance(t, str) and 0 < len(t) <= 256 for t in value["task_ids"])
     ):
-        raise StructuredError(422, "invalid Stop all and send confirmation")
+        raise StructuredError(
+            422,
+            said(
+                "invalid Stop all and send confirmation",
+                "errorsApiSessions.structured.invalidStopAllSend",
+            ),
+        )
     return {"worker": _operation_id(value["worker"]), "task_ids": list(value["task_ids"])}
 
 

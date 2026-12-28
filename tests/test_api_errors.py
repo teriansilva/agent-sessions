@@ -170,3 +170,5 @@ def test_english_error_literals_in_routes_only_go_down():
         f"fewer literals than the baseline (baseline, now): {stale}; lower it with "
         "API_ERROR_BASELINE_WRITE=1"
     )
+    # API sessions' (#2614 L2 F): HQ's drive refusals too, rendered English in-process.
+    assert now.get("routes/structured.py", 0) == 0

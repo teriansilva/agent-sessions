@@ -32,6 +32,8 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
+from .error_text import said
+
 ROOT_ENV = "AGENT_SESSIONS_PROFILE_DIR"
 FILE_NAME = "avatar"
 DIR_MODE = 0o700
@@ -90,11 +92,23 @@ def _open_dir(create: bool) -> int | None:
     except FileNotFoundError:
         return None
     except OSError as e:
-        raise AvatarError("the profile folder is not a plain directory", 500) from e
+        raise AvatarError(
+            said(
+                "the profile folder is not a plain directory",
+                "errorsChat.profile.profileFolderPlainDirectory",
+            ),
+            500,
+        ) from e
     try:
         st = os.fstat(fd)
         if st.st_uid != os.geteuid():
-            raise AvatarError("the profile folder belongs to another user", 500)
+            raise AvatarError(
+                said(
+                    "the profile folder belongs to another user",
+                    "errorsChat.profile.profileFolderBelongsAnother",
+                ),
+                500,
+            )
         if stat.S_IMODE(st.st_mode) != DIR_MODE:
             # Ours, but loose (an umask, a hand-made folder): tighten it before anything lands.
             os.fchmod(fd, DIR_MODE)
@@ -163,11 +177,20 @@ def version() -> str | None:
 def write(data: bytes) -> str:
     """Store ``data`` as the avatar, replacing any; return its version."""
     if not data:
-        raise AvatarError("empty image", 422)
+        raise AvatarError(said("empty image", "errorsChat.profile.emptyImage"), 422)
     if len(data) > MAX_BYTES:
-        raise AvatarError(f"image too large (max {MAX_BYTES // 1024} KiB)", 413)
+        raise AvatarError(
+            said(
+                f"image too large (max {MAX_BYTES // 1024} KiB)",
+                "errorsChat.profile.imageTooLarge",
+                maxKib=str(MAX_BYTES // 1024),
+            ),
+            413,
+        )
     if sniff(data) is None:
-        raise AvatarError("only PNG, JPEG or WebP images", 415)
+        raise AvatarError(
+            said("only PNG, JPEG or WebP images", "errorsChat.profile.pngJpegWebpImages"), 415
+        )
     with _write_lock:
         dir_fd = _open_dir(create=True)
         assert dir_fd is not None

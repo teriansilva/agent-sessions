@@ -17,13 +17,13 @@ from __future__ import annotations
 
 import asyncio
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 from python_multipart.exceptions import FormParserError
 from starlette.formparsers import MultiPartException
 
 from .. import profile_avatar
-from ..api_errors import api_error
+from ..api_errors import api_error, from_exception
 
 
 def avatar_response(avatar: profile_avatar.Avatar | None) -> Response:
@@ -85,7 +85,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         try:
             version = await asyncio.to_thread(profile_avatar.write, data)
         except profile_avatar.AvatarError as e:
-            raise HTTPException(status_code=e.status, detail=str(e)) from None
+            raise from_exception(e.status, e) from None
         return JSONResponse({"version": version}, headers={"Cache-Control": "no-store"})
 
     @app.delete("/api/profile/avatar")
@@ -96,5 +96,5 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         try:
             await asyncio.to_thread(profile_avatar.remove)
         except profile_avatar.AvatarError as e:
-            raise HTTPException(status_code=e.status, detail=str(e)) from None
+            raise from_exception(e.status, e) from None
         return JSONResponse({"version": None}, headers={"Cache-Control": "no-store"})

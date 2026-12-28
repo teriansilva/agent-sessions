@@ -140,6 +140,15 @@ How BattleLab itself looks: the frame, menus, buttons and panels.
   git's words from a signed-in clone stay withheld. What HQ reads stays English, and so do a fleet update's
   per-project reasons, the gallery's checks of a publication's own format, and a gallery reason
   that quotes what a freshness check or the gallery's server reported.
+  So are the refusals of API sessions, the chat agent, shared memory, session groups and your
+  profile picture: why a message, a decision, Stop, Send now, a switch, skipping permission
+  prompts or handing a session back to HQ was refused, why a chat message or a proposed edit
+  wasn't taken, why a note, an import, a memory search or its connection was refused, and why a
+  group couldn't be renamed or merged. What the agent itself reported, a note's own text and a
+  group's name read as they were written. What HQ and the agents read stays English, and so do
+  the reasons the session's composer reads to know what to do: that a session's record couldn't
+  be written (with its cause), and a chat agent's "still working" answers. A visitor's link
+  answers as it always did.
   The installed app downloads a language other than English screen by screen, the first time each
   screen is used, and keeps it, so it works offline from then on. A screen opened for the first
   time may read English for a moment while its words arrive. If they can't be downloaded yet
