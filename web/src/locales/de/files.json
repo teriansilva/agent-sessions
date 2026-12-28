@@ -237,5 +237,9 @@
   "markdown.copied": "Kopiert",
   "markdown.copy": "Kopieren",
   "markdown.frontMatter": "Front Matter",
+  "markdown.remoteImage": "Externes Bild",
+  "markdown.remoteFrom": "von {host}, hier nicht geladen.",
+  "markdown.remoteFromAlt": "{alt} — von {host}, hier nicht geladen.",
+  "markdown.openLink": "Link öffnen ↗",
   "editor.plainText": "Nur Text"
 }

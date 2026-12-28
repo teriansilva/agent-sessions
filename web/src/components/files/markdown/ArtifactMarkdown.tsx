@@ -5,6 +5,7 @@ import remarkGfm from "remark-gfm";
 import { classifyImage, classifyLink, fenceLanguage, splitFrontMatter } from "./markdownView";
 import { findAnchor, rehypeHeadingIds, rehypeRawAsText, textOf } from "./markdownPipeline";
 import { RemoteImage } from "./RemoteImage";
+import { ENGLISH_WORDS, fillWords, type MarkdownWords } from "./markdownWords";
 import styles from "./markdownDocument.module.css";
 
 /** A hosted Markdown artifact, rendered (#2210): what `/artifacts/…/<file>.md` shows when it is
@@ -46,7 +47,7 @@ function copyText(text: string): Promise<void> {
   return Promise.resolve().then(legacy);
 }
 
-function CodeBlock({ code, label }: { code: string; label: string }) {
+function CodeBlock({ code, label, words }: { code: string; label: string; words: MarkdownWords }) {
   const [copied, setCopied] = useState(false);
   const copy = () => {
     copyText(code).then(
@@ -61,8 +62,8 @@ function CodeBlock({ code, label }: { code: string; label: string }) {
     <figure className={styles.block} data-md-code={label}>
       <figcaption className={styles.blockHead}>
         <span>{label}</span>
-        <button type="button" className={styles.copy} onClick={copy} aria-label="Copy code">
-          {copied ? "Copied" : "Copy"}
+        <button type="button" className={styles.copy} onClick={copy} aria-label={words.copyCode}>
+          {copied ? words.copied : words.copy}
         </button>
       </figcaption>
       <pre className={styles.blockCode}>
@@ -72,7 +73,15 @@ function CodeBlock({ code, label }: { code: string; label: string }) {
   );
 }
 
-export function ArtifactMarkdown({ path, text }: { path: string; text: string }) {
+export function ArtifactMarkdown({
+  path,
+  text,
+  words = ENGLISH_WORDS,
+}: {
+  path: string;
+  text: string;
+  words?: MarkdownWords;
+}) {
   const rootRef = useRef<HTMLDivElement>(null);
   const { frontMatter, body } = useMemo(() => splitFrontMatter(text), [text]);
 
@@ -119,11 +128,13 @@ export function ArtifactMarkdown({ path, text }: { path: string; text: string })
       img: ({ src, alt, title, width, height }) => {
         const raw = typeof src === "string" ? src : undefined;
         const source = classifyImage(path, raw);
-        if (source.kind === "remote") return <RemoteImage href={source.href} host={source.host} alt={alt} />;
+        if (source.kind === "remote") return <RemoteImage href={source.href} host={source.host} alt={alt} words={words} />;
         const rel = source.kind === "repo" ? relativeAsWritten(raw) : null;
         if (!rel) {
           const label = alt?.trim();
-          return <span className={styles.imageAlt}>[image{label ? `: ${label}` : ""}]</span>;
+          return (
+            <span className={styles.imageAlt}>{label ? fillWords(words.imageAlt, { alt: label }) : words.image}</span>
+          );
         }
         return <img src={rel} alt={alt ?? ""} title={title} width={width} height={height} loading="lazy" />;
       },
@@ -133,7 +144,7 @@ export function ArtifactMarkdown({ path, text }: { path: string; text: string })
           | undefined;
         const lang = fenceLanguage(child?.props.className);
         const code = textOf(child ? child.props.children : children).replace(/\n$/, "");
-        return <CodeBlock code={code} label={lang ?? "text"} />;
+        return <CodeBlock code={code} label={lang ?? words.text} words={words} />;
       },
       // `<picture><source srcset>` would be the one way to name a remote URL the `img` component
       // never sees. Raw HTML never reaches here, but the rule costs nothing.
@@ -151,11 +162,11 @@ export function ArtifactMarkdown({ path, text }: { path: string; text: string })
       rehypePlugins: [rehypeRawAsText, [rehypeSanitize, defaultSchema], rehypeHeadingIds],
       components,
     };
-  }, [path]);
+  }, [path, words]);
 
   return (
     <div ref={rootRef} className={styles.doc} data-md-rendered="">
-      {frontMatter !== null && <CodeBlock code={frontMatter} label="Front matter" />}
+      {frontMatter !== null && <CodeBlock code={frontMatter} label={words.frontMatter} words={words} />}
       <ReactMarkdown {...options}>{body}</ReactMarkdown>
     </div>
   );

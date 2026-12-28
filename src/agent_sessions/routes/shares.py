@@ -27,7 +27,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
@@ -47,7 +47,7 @@ from .. import (
     template_secrets,
     view_text,
 )
-from ..api_errors import api_error, from_exception, request_language
+from ..api_errors import WireError, api_error, from_exception, request_language
 from ..auth import AuthConfig, enforce_origin
 
 SHARE_COOKIE = "agent_sessions_share"
@@ -107,9 +107,9 @@ def placeholder_page() -> str:
 
 
 # The runtimes a link can name. A session of any other runtime is refused at create.
-#: Refusals the share viewer branches on by their TEXT, so their bytes are fixed in every language
-#: (#2614 L2): `bad csrf` makes it re-read the link, `enter your name first` brings the name form
-#: back. They are never shown as they are.
+#: Refusals the share viewer branches on, by their code since #2969 (`bad_csrf` makes it re-read
+#: the link, `name_required` brings the name form back) and, for a viewer cached from before the
+#: codes, by this TEXT: the bytes stay fixed for one release, then the detail is translated.
 _BAD_CSRF = "bad csrf"
 _NAME_FIRST = "enter your name first"
 
@@ -234,8 +234,8 @@ def _check_csrf(cfg: AuthConfig, request: Request, data: dict) -> None:
     enforce_origin(cfg, request)
     sent = request.headers.get("x-csrf-token", "")
     if not sent or not secrets.compare_digest(sent, str(data.get("csrf", ""))):
-        # Fixed bytes: the share viewer re-reads the link on exactly this text.
-        raise HTTPException(status_code=403, detail=_BAD_CSRF)
+        # Fixed bytes for one release: an older share viewer re-reads the link on this text.
+        raise WireError(403, _BAD_CSRF, code="bad_csrf")
 
 
 def require_share(cfg: AuthConfig, store: shares.ShareStore, *, send: bool = False):
@@ -268,8 +268,8 @@ def require_share(cfg: AuthConfig, store: shares.ShareStore, *, send: bool = Fal
                 raise api_error(403, "errors.shares.viewOnly")
             _check_csrf(cfg, request, data)
             if not name:
-                # Fixed bytes: the composer brings the name form back on this text.
-                raise HTTPException(status_code=403, detail=_NAME_FIRST)
+                # Fixed bytes for one release: an older composer brings the name form back on it.
+                raise WireError(403, _NAME_FIRST, code="name_required")
         viewer = presence.visitor_id(share.share_id, str(data.get("csrf", "")))
         return Visitor(share=share, name=name, viewer=viewer)
 

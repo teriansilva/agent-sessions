@@ -192,6 +192,18 @@ export class PublicError extends Error {
   }
 }
 
+/** The share refusal "the link's token changed" (another tab unlocked again): by its `code` since
+ *  #2969, else by the English a server from before the codes sent. The text fallback goes with the
+ *  release that translates the detail. */
+export function isBadCsrf(e: unknown): boolean {
+  return e instanceof PublicError && e.status === 403 && (e.body.code === "bad_csrf" || e.message === "bad csrf");
+}
+
+/** The share refusal "give your name first", by its `code` (#2969), else by its old English. */
+export function isNameRequired(e: unknown): boolean {
+  return e instanceof PublicError && e.status === 403 && (e.body.code === "name_required" || /name/.test(e.message));
+}
+
 async function call<T>(
   path: string,
   init: { method?: string; csrf?: string; json?: unknown; body?: Blob; type?: string } = {},

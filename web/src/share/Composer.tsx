@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { appendSent, confirmOperation, readSent, sentKey, type SentMessage } from "../lib/sentHistory";
 import { GuestBar, NameDialog } from "./NameDialog";
 import { useNameStep } from "./useNameStep";
-import { PublicError, publicApi, type PublicSnapshot, type VisitorShare } from "./publicApi";
+import { isBadCsrf, isNameRequired, PublicError, publicApi, type PublicSnapshot, type VisitorShare } from "./publicApi";
 import styles from "./ShareViewer.module.css";
 import { useViewerT } from "../lib/i18n/useViewerT";
 import { protect, rich } from "../lib/i18n/rich";
@@ -112,10 +112,10 @@ export function Composer({
 
   const fail = (e: unknown, fallback: Said) => {
     if (refused(e)) return;
-    if (e instanceof PublicError && e.status === 403 && /name/.test(e.message)) {
+    if (isNameRequired(e)) {
       onShare({ ...share, name: null, name_required: true });
     }
-    if (e instanceof PublicError && e.status === 403 && e.message === "bad csrf") {
+    if (isBadCsrf(e)) {
       // The link was opened again in another tab, which replaced this tab's token: take the
       // current one, and let the visitor send again.
       void onRecheck();

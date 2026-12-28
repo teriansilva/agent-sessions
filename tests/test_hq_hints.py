@@ -2,13 +2,14 @@
 
 `web/src/components/ask/hqHints.ts` is a static catalog of example questions shown in HQ's empty
 thread. Each names the HQ tool that answers it; a manual hint also names the manual page its
-answer comes from. This test reads the catalog the way `test_ask_stop` reads `askStep.ts` and
-fails when a hint's tool is gone, or when the installed manual's search no longer finds a manual
-hint's page in its top three — a docs change that would leave a hint unanswered.
+answer comes from. This test reads the catalog's table (`hqHints.json`) and its English words
+(`hqSteps`) and fails when a hint's tool is gone, or when the installed manual's search no longer
+finds a manual hint's page in its top three — a docs change that would leave a hint unanswered.
 """
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -17,31 +18,25 @@ import pytest
 from agent_sessions import ask_orchestrator, docs_index
 
 ROOT = Path(__file__).resolve().parents[1]
-CATALOG = ROOT / "web" / "src" / "components" / "ask" / "hqHints.ts"
-LINE = re.compile(r'^  \{ id: "([a-z0-9-]+)", kind: "([a-z]+)", tool: "([a-z_]+)",(.*)\},$')
+#: The table (id, kind, tool, page) and each question's English (`hqSteps.hint.<camelCase id>`):
+#: the same two files `hqHints.ts` reads, so the test depends on neither file's layout.
+TABLE = ROOT / "web" / "src" / "components" / "ask" / "hqHints.json"
+ENGLISH = ROOT / "web" / "src" / "locales" / "en" / "hqSteps.json"
+
+
+def _camel(hint_id: str) -> str:
+    return re.sub(r"-([a-z0-9])", lambda m: m.group(1).upper(), hint_id)
 
 
 def _hints() -> list[dict]:
-    source = CATALOG.read_text(encoding="utf-8")
-    block = source[source.index("export const HINTS") :]
-    block = block[: block.index("\n];")]
+    rows = json.loads(TABLE.read_text(encoding="utf-8"))
+    words = json.loads(ENGLISH.read_text(encoding="utf-8"))
     out = []
-    for line in block.splitlines()[1:]:
-        m = LINE.match(line)
-        assert m, f"hqHints.ts: a HINTS line this test cannot read: {line!r}"
-        rest = m.group(4)
-        page = re.search(r'page: "([a-z0-9/-]+)"', rest)
-        text = re.search(r'text: "([^"]+)"', rest)
-        assert text, f"{m.group(1)}: no text"
-        out.append(
-            {
-                "id": m.group(1),
-                "kind": m.group(2),
-                "tool": m.group(3),
-                "page": page.group(1) if page else None,
-                "text": text.group(1),
-            }
-        )
+    for row in rows:
+        assert set(row) <= {"id", "kind", "tool", "page"}, row
+        text = words.get(f"hint.{_camel(row['id'])}")
+        assert text, f"{row['id']}: no question in hqSteps"
+        out.append({**row, "page": row.get("page"), "text": text})
     return out
 
 

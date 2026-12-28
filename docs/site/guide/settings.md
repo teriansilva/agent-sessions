@@ -126,6 +126,9 @@ How BattleLab itself looks: the frame, menus, buttons and panels.
   reads exactly as written, and the codes instances send each other stay English. A few stay
   English: that a visitor must enter a name first, that an attachment expired, and a stale
   form's "bad csrf" (the page uses them to know what to do).
+  A Markdown file opened from an artifact link reads in the reader's browser language: its bar
+  (Rendered, Source, Download), its notes, its code blocks' Copy buttons, its image placeholders
+  and the note on a remote image. The file's own text reads as it was written.
   So are a mission's refusals: why a mission, its plan, a procedure, a step, the team, an
   approval or a standing consent was refused, why a step didn't start or stop, and why the
   debrief couldn't be written. Titles, step names, objective text and what the judge quoted read

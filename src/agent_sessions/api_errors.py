@@ -93,6 +93,25 @@ def wire(
     )
 
 
+class WireError(HTTPException):
+    """:func:`wire` as an error to raise (a FastAPI dependency cannot return a response): the
+    detail is fixed bytes and ``fields`` ride beside it (a ``code`` a client branches on). The
+    calls are pinned with :func:`wire`'s in ``tests/test_api_errors.py``."""
+
+    def __init__(
+        self,
+        status_code: int,
+        detail: str,
+        *,
+        headers: Mapping[str, str] | None = None,
+        **fields: Any,
+    ) -> None:
+        self.fields = fields
+        super().__init__(
+            status_code=status_code, detail=detail, headers=dict(headers) if headers else None
+        )
+
+
 def from_said(
     status_code: int,
     said: object,
@@ -163,6 +182,12 @@ async def _handle(request: Request, exc: Exception) -> JSONResponse:
     return respond(request, exc)
 
 
+async def _handle_wire(_request: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, WireError)
+    return wire(exc.status_code, str(exc.detail), headers=exc.headers, **exc.fields)
+
+
 def register(app: FastAPI) -> None:
     """Render :class:`ApiError` for every route of ``app``."""
     app.add_exception_handler(ApiError, _handle)
+    app.add_exception_handler(WireError, _handle_wire)

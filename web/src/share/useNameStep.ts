@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { PublicError, publicApi, type VisitorShare } from "./publicApi";
+import { isBadCsrf, PublicError, publicApi, type VisitorShare } from "./publicApi";
 import { keep, type Said } from "../lib/i18n/said";
 
 /** The name step's state (#2759), shared by the session composer and the room's. The dialog and the
@@ -74,7 +74,7 @@ export function useNameStep({
     } catch (e) {
       if (mine !== gen.current) return;
       if (refused(e)) return;
-      if (e instanceof PublicError && e.status === 403 && e.message === "bad csrf") {
+      if (isBadCsrf(e)) {
         void onRecheck();
         setError(keep("shareViewer.name.reopened"));
         return;

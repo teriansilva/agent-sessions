@@ -1,0 +1,13 @@
+{
+  "copyCode": "Copy code",
+  "copy": "Copy",
+  "copied": "Copied",
+  "image": "[image]",
+  "imageAlt": "[image: {alt}]",
+  "text": "text",
+  "frontMatter": "Front matter",
+  "remoteImage": "Remote image",
+  "remoteFrom": "from {host}, not loaded here.",
+  "remoteFromAlt": "{alt} — from {host}, not loaded here.",
+  "openLink": "Open link ↗"
+}

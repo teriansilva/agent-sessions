@@ -2390,3 +2390,49 @@ def test_the_own_view_is_its_own_page_and_the_public_link_never_is(
     # An older build without the page still opens the viewer.
     (main._WEB_DIST / "artifact-own.html").unlink()
     assert "<title>viewer</title>" in viewer_client.get(own).text
+
+
+def test_a_markdown_page_carries_the_renderers_words_in_the_visitors_language(
+    md_client, auth_cfg, origin, proj
+):
+    """#2970: the renderer can't load a catalog in the sandbox, so the page carries its words, in
+    the browser's language, with `{alt}` / `{host}` left for the script; English adds nothing."""
+    import html as _html
+
+    from agent_sessions.routes.artifacts import MARKDOWN_WORDS
+
+    (proj / "r.md").write_text("# R\n")
+    a = artifact_store.publish(origin, {"path": "r.md", "title": "R", "why": "w"})
+    loc = _view_loc(md_client, auth_cfg, a["id"])
+    plain = md_client.get(loc, headers={"Sec-Fetch-Dest": "document"})
+    english = md_client.get(
+        loc, headers={"Sec-Fetch-Dest": "document", "Accept-Language": "en-GB,en;q=0.9"}
+    )
+    assert "data-words" not in plain.text and english.text == plain.text
+
+    page = md_client.get(
+        loc, headers={"Sec-Fetch-Dest": "document", "Accept-Language": "de-DE,de;q=0.9"}
+    )
+    assert page.status_code == 200 and page.headers["vary"] == "Sec-Fetch-Dest"
+    m = re.search(r'<pre id="md-source" data-path="r\.md" data-words="([^"]*)">', page.text)
+    assert m, page.text[:2000]
+    words = json.loads(_html.unescape(m.group(1)))
+    assert set(words) == set(MARKDOWN_WORDS)
+    assert words["copyCode"] == "Code kopieren"
+    assert words["imageAlt"] == "[Bild: {alt}]"
+    assert words["remoteFromAlt"] == "{alt} — von {host}, hier nicht geladen."
+    # The page's own bar and notes are German too; the file's text and the layout are not words.
+    assert '<html lang="de">' in page.text
+    assert 'aria-label="Ansicht"' in page.text and ">Vorschau</button>" in page.text
+    assert ">Quelltext</button>" in page.text and "</span> Herunterladen</a>" in page.text
+    assert "Diese Datei ist 4 B groß" in page.text and "Die Darstellung wurde nicht" in page.text
+    for english in (">Rendered<", ">Source<", "> Download<", "This file is", "didn’t load"):
+        assert english in plain.text and english not in page.text
+
+
+def test_the_markdown_words_are_escaped_as_an_attribute(monkeypatch):
+    from agent_sessions.routes import artifacts as mod
+
+    monkeypatch.setattr(mod, "markdown_words", lambda lang: {"copy": 'a"<b>&'})
+    page = mod.markdown_page("r.md", "r.md", b"x", None, lang="de")
+    assert 'data-words="{&quot;copy&quot;: &quot;a\\&quot;&lt;b&gt;&amp;&quot;}"' in page

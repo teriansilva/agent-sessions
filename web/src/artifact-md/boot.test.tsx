@@ -48,3 +48,12 @@ test("a page the server marked big (or already failed) is left as text", async (
     expect(document.getElementById("md-switch")!.hidden).toBe(true);
   }
 });
+
+test("the renderer's words come from the <pre>'s data-words (#2970)", async () => {
+  serverPage("```\nx\n```");
+  document.getElementById("md-source")!.dataset.words = JSON.stringify({ copy: "Kopieren", copyCode: "Code kopieren" });
+  await act(async () => boot(document));
+  const button = document.querySelector<HTMLButtonElement>("#md-doc button")!;
+  expect(button.textContent).toBe("Kopieren");
+  expect(button.getAttribute("aria-label")).toBe("Code kopieren");
+});

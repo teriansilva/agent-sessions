@@ -2,6 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { Avatar, type AvatarSpec } from "../components/chat/Avatar";
 import {
   PublicError,
+  isBadCsrf,
+  isNameRequired,
   publicApi,
   type PublicRoom,
   type PublicRoomMember,
@@ -382,10 +384,10 @@ function RoomComposer({
 
   const fail = (e: unknown, fallback: Said) => {
     if (refused(e)) return;
-    if (e instanceof PublicError && e.status === 403 && /name/.test(e.message)) {
+    if (isNameRequired(e)) {
       onShare({ ...share, name: null, name_required: true });
     }
-    if (e instanceof PublicError && e.status === 403 && e.message === "bad csrf") {
+    if (isBadCsrf(e)) {
       void onRecheck();
       setError(keep("shareViewer.reopened"));
       return;

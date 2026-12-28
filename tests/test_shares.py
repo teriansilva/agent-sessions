@@ -1224,3 +1224,25 @@ def test_a_new_store_path_is_not_blocked_by_an_old_stores_marker(tmp_path, monke
     monkeypatch.setenv("AGENT_SESSIONS_SHARES_DB", str(tmp_path / "new" / "shares.db"))
     shares.reset_for_tests()
     assert shares.store().list_active() == []  # a fresh store, not "missing"
+
+
+def test_the_send_refusals_carry_codes_beside_their_fixed_english(app, auth_cfg):
+    """#2969 release N: `bad_csrf` and `name_required` beside the detail a cached share viewer
+    still matches; the detail is the same bytes for a German visitor."""
+    send_dep = app.state.require_share(send=True)
+
+    @app.post("/api/public/_probe_codes")
+    async def _probe(request: Request, visitor=Depends(send_dep)):  # noqa: B008
+        return {"ok": True}
+
+    op = _operator(app, auth_cfg)
+    send = _visitor(app, auth_cfg)
+    made = _create(op, session=API, mode="send")
+    csrf = send.post("/api/public/unlock", json={"token": _token(made["url"])}).json()["csrf"]
+    de = {"Accept-Language": "de-DE"}
+    bad = send.post("/api/public/_probe_codes", headers={**de, "X-CSRF-Token": "wrong"})
+    assert bad.status_code == 403
+    assert bad.json() == {"detail": "bad csrf", "code": "bad_csrf"}
+    nameless = send.post("/api/public/_probe_codes", headers={**de, "X-CSRF-Token": csrf})
+    assert nameless.status_code == 403
+    assert nameless.json() == {"detail": "enter your name first", "code": "name_required"}

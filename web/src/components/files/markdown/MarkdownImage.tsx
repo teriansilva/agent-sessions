@@ -34,7 +34,15 @@ export function MarkdownImage({
   const source = classifyImage(fromFile, src);
   const label = alt?.trim() || "";
   if (source.kind === "remote") {
-    return <RemoteImage href={source.href} host={source.host} alt={label} />;
+    // Templates, as the hosted renderer gets them: RemoteImage fills `{alt}` and `{host}`.
+    const slots = { alt: "{alt}", host: "{host}" };
+    const words = {
+      remoteImage: t("files.markdown.remoteImage"),
+      remoteFrom: t("files.markdown.remoteFrom", slots),
+      remoteFromAlt: t("files.markdown.remoteFromAlt", slots),
+      openLink: t("files.markdown.openLink"),
+    };
+    return <RemoteImage href={source.href} host={source.host} alt={label} words={words} />;
   }
   if (source.kind === "none") {
     return (

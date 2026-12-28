@@ -16,6 +16,8 @@ const ALLOWED_OUTSIDE = new Set([
   "components/files/markdown/markdownPipeline.ts",
   "components/files/markdown/RemoteImage.tsx",
   "components/files/markdown/markdownView.ts",
+  "components/files/markdown/markdownWords.ts",
+  "components/files/markdown/markdownWords.json",
   "components/files/markdown/markdownDocument.module.css",
 ]);
 const ALLOWED_PACKAGES = new Set(["react", "react-dom/client", "react-markdown", "rehype-sanitize", "remark-gfm"]);

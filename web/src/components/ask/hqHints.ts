@@ -15,10 +15,11 @@
  *
  *  Nothing here sends anything: a hint only ever fills the composer.
  *
- *  **Words from the catalog (#2614).** Each line keeps its question in English, as the test reads
- *  it and searches the manual with; `text` and the kind labels read from `hqSteps` in the active
- *  language, at use time (`hqSteps.hint.<id in camelCase>`, the same English). */
+ *  **Words from the catalog (#2614).** The table is `hqHints.json` (no words); each question and
+ *  the kind labels read from `hqSteps` in the active language, at use time
+ *  (`hqSteps.hint.<id in camelCase>`). `tests/test_hq_hints.py` reads the same two files. */
 import { t } from "../../lib/i18n/runtime";
+import TABLE from "./hqHints.json";
 
 export type HintKind =
   | "manual"
@@ -76,36 +77,14 @@ export const KIND_LABELS: Readonly<Record<HintKind, string>> = {
   },
 };
 
-// One hint per line: `tests/test_hq_hints.py` reads this array line by line.
-// prettier-ignore
-export const HINTS: readonly Hint[] = [
-  { id: "manual-home-free", kind: "manual", tool: "docs_search", page: "guide/home-free", text: "How do I pair Home Free with my phone?" },
-  { id: "manual-playbook-flow", kind: "manual", tool: "docs_search", page: "guide/playbooks", text: "What is a playbook flow, and when would I use one?" },
-  { id: "manual-session-limit", kind: "manual", tool: "docs_search", page: "guide/settings", text: "How do I set the session limit?" },
-  { id: "manual-mcp-server", kind: "manual", tool: "docs_search", page: "guide/mcp-servers", text: "How do I connect an MCP server to a project?" },
-  { id: "manual-handoff", kind: "manual", tool: "docs_search", page: "guide/handoff", text: "How do I hand a session over to another agent?" },
-  { id: "manual-automations", kind: "manual", tool: "docs_search", page: "guide/automations", text: "How do automations decide when to run?" },
-  { id: "manual-secrets", kind: "manual", tool: "docs_search", page: "guide/secrets", text: "How do I give agents a secret without pasting it into the chat?" },
-  { id: "manual-calls", kind: "manual", tool: "docs_search", page: "guide/calls", text: "How do I call HQ by voice?" },
-  { id: "sessions-needs-me", kind: "sessions", tool: "needs_you", text: "Which sessions need me right now?" },
-  { id: "sessions-yesterday", kind: "sessions", tool: "list_sessions", text: "What did I work on yesterday?" },
-  { id: "sessions-busy", kind: "sessions", tool: "fleet_status", text: "What are my agents busy with right now?" },
-  { id: "missions-progress", kind: "missions", tool: "list_missions", text: "How far along are my missions, and what are they waiting on?" },
-  { id: "start-session", kind: "start", tool: "propose_session", text: "Start a Claude session in my main project to update the dependencies" },
-  { id: "start-steps", kind: "start", tool: "propose_project_change", text: "Set up a new project for the docs site, then start a session in it" },
-  { id: "screen-map", kind: "screen", tool: "show", text: "Show me the sessions map" },
-  { id: "memory-remember", kind: "memory", tool: "remember_hq_memory", text: "Remember that we only deploy on Fridays before 14:00" },
-  { id: "memory-recall", kind: "memory", tool: "search_memory", text: "What have we decided about deploys?" },
-  { id: "library-playbooks", kind: "library", tool: "list_playbooks", text: "Which playbooks do I have for code review?" },
-  { id: "library-specialists", kind: "library", tool: "list_specialists", text: "Which specialists could review a pull request?" },
-  { id: "artifacts-report", kind: "artifacts", tool: "artifacts_find", text: "Give me the link to the report an agent published yesterday" },
-  { id: "usage-plan", kind: "usage", tool: "agent_usage", text: "How much of my Claude plan have I used this week?" },
-  { id: "automations-today", kind: "automations", tool: "list_automations", text: "Which automations ran today?" },
-];
-for (const hint of HINTS) {
-  const id = `hqSteps.hint.${hint.id.replace(/-([a-z0-9])/g, (_, c: string) => c.toUpperCase())}`;
+// The table (`hqHints.json`: id, kind, tool, page) is data `tests/test_hq_hints.py` reads too; each
+// question's words are the catalog's `hqSteps.hint.<id in camelCase>`, read at use.
+export const HINTS: readonly Hint[] = (TABLE as Omit<Hint, "text">[]).map((row) => {
+  const id = `hqSteps.hint.${row.id.replace(/-([a-z0-9])/g, (_, c: string) => c.toUpperCase())}`;
+  const hint = { ...row } as Hint;
   Object.defineProperty(hint, "text", { get: () => t(id), enumerable: true });
-}
+  return hint;
+});
 
 export const SET_SIZE = 3;
 export const STORAGE_KEY = "battlelab.hqHints.v1";

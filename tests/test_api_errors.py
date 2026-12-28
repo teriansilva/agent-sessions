@@ -234,10 +234,12 @@ def test_a_middleware_answers_in_the_readers_language(monkeypatch):
     assert c.get("/api/templates/busy").json()["detail"] == german
 
 
-#: Every answer whose detail is fixed bytes (`api_errors.wire`, or a named constant a client
-#: matches): a new one is a change to this list, made on purpose.
+#: Every answer whose detail is fixed bytes (`api_errors.wire` / `WireError`): a new one is a
+#: change to this list, made on purpose.
 WIRE = {
     "routes/artifacts.py": ["public_off"],
+    # #2969 release N: coded, still English for a share viewer cached from before the codes.
+    "routes/shares.py": ["bad csrf", "enter your name first"],
     "routes/hooks.py": [
         "slow down",
         "try again later",
@@ -251,15 +253,28 @@ WIRE = {
 def _wire_calls() -> dict[str, list[str]]:
     out: dict[str, list[str]] = {}
     for f in sorted(SRC.rglob("*.py")):
+        if f.name == "api_errors.py":  # where they are defined: `WireError`'s handler re-wires it
+            continue
         tree = ast.parse(f.read_text("utf-8"))
+        # A module-level text constant names its bytes (`shares._BAD_CSRF`).
+        consts = {
+            t.id: n.value.value
+            for n in tree.body
+            if isinstance(n, ast.Assign) and isinstance(n.value, ast.Constant)
+            for t in n.targets
+            if isinstance(t, ast.Name) and isinstance(n.value.value, str)
+        }
         for node in ast.walk(tree):
             if (
                 isinstance(node, ast.Call)
-                and getattr(node.func, "id", None) == "wire"
+                and getattr(node.func, "id", None) in ("wire", "WireError")
                 and len(node.args) > 1
             ):
                 arg = node.args[1]
-                text = arg.value if isinstance(arg, ast.Constant) else ast.dump(arg)
+                if isinstance(arg, ast.Name) and arg.id in consts:
+                    text = consts[arg.id]
+                else:
+                    text = arg.value if isinstance(arg, ast.Constant) else ast.dump(arg)
                 out.setdefault(f.relative_to(SRC).as_posix(), []).append(text)
     return out
 
@@ -272,9 +287,24 @@ def test_the_fixed_byte_answers_are_the_listed_ones():
 def test_the_share_viewer_matches_its_refusals_by_their_fixed_text():
     from agent_sessions.routes import shares
 
-    # web/src/share: `e.message === "bad csrf"`, and `/name/` on the send refusal.
+    # web/src/share before #2969: `e.message === "bad csrf"`, and `/name/` on the send refusal.
     assert shares._BAD_CSRF == "bad csrf"
     assert shares._NAME_FIRST == "enter your name first"
+
+
+def test_a_wire_error_answers_its_fixed_bytes_and_code_in_every_language():
+    """#2969 release N: the two share refusals carry a code, and their detail stays the fixed
+    English, so a viewer cached from before the codes still matches it."""
+    app = FastAPI()
+    api_errors.register(app)
+
+    @app.get("/api/public/x")
+    async def _x():
+        raise api_errors.WireError(403, "bad csrf", code="bad_csrf", headers={"X-T": "1"})
+
+    r = TestClient(app).get("/api/public/x", headers={"Accept-Language": "de-DE"})
+    assert r.status_code == 403 and r.headers["x-t"] == "1"
+    assert r.json() == {"detail": "bad csrf", "code": "bad_csrf"}
 
 
 def test_every_conflict_kind_keeps_its_english():

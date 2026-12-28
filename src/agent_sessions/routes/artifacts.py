@@ -41,6 +41,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import html
+import json
 import re
 from pathlib import Path
 from urllib.parse import quote
@@ -58,6 +59,7 @@ from .. import (
     brand,
     brand_html,
     error_text,
+    i18n,
     repo_store,
     shares,
     view_text,
@@ -286,6 +288,39 @@ def _decode_text(data: bytes) -> str:
     return data.decode("utf-8-sig", errors="replace")
 
 
+#: The renderer's own words (#2970): its code blocks, image placeholders and the remote-image
+#: notice. The script can't load a catalog in the sandbox, so the page carries them, in the
+#: page's language, with each ``{alt}`` / ``{host}`` left for the script to fill.
+MARKDOWN_WORDS = (
+    "copyCode",
+    "copy",
+    "copied",
+    "image",
+    "imageAlt",
+    "text",
+    "frontMatter",
+    "remoteImage",
+    "remoteFrom",
+    "remoteFromAlt",
+    "openLink",
+)
+
+
+def markdown_language(accept_language: str | None) -> str:
+    """The language of a Markdown page (#2970): the browser's, never the operator's choice, since
+    a hosted page may be a public link's."""
+    return i18n.visitor_language(accept_language)
+
+
+def markdown_words(lang: str) -> dict[str, str] | None:
+    """The renderer's words in ``lang``, or ``None`` for English: the renderer holds the English
+    itself, so an English page is unchanged."""
+    if lang == i18n.SOURCE:
+        return None
+    slots = {"alt": "{alt}", "host": "{host}"}
+    return {w: i18n.t(lang, f"server.markdown.{w}", slots) for w in MARKDOWN_WORDS}
+
+
 def markdown_page(
     name: str,
     rel: str,
@@ -293,6 +328,7 @@ def markdown_page(
     renderer: tuple[str, str] | None,
     *,
     download: str = "?download=1",
+    lang: str = i18n.SOURCE,
 ) -> str:
     """A Markdown file opened AS A PAGE (#2210): the file's text in a ``<pre>``, HTML-escaped, under
     a header with Download, plus the renderer that turns it into a document in place.
@@ -306,6 +342,10 @@ def markdown_page(
     ``Access-Control-Allow-Origin``, ever). Download is ``?download=1`` on the same path, which
     holds under the stable link, a revision pin, a view token and a public ``~/`` alike.
 
+    ``lang`` (`markdown_language`) is the page's language: its bar and notes, and the renderer's
+    words (`markdown_words`), which ride on the ``<pre>`` as ``data-words``, JSON, HTML-escaped
+    like every attribute. English leaves the attribute out, and its page is the one it always was.
+
     ``renderer`` is the (script, stylesheet) URL pair, or ``None`` without a web build. A pure
     function: ``web/e2e/fixtures/artifact-md/`` is its output, pinned against drift by
     ``tests/test_artifacts.py``."""
@@ -314,7 +354,7 @@ def markdown_page(
     js, css = (None, None) if big or renderer is None else renderer
     title = html.escape(name)
     head = [
-        '<!doctype html><html lang="en"><head><meta charset="utf-8">',
+        f'<!doctype html><html lang="{html.escape(lang)}"><head><meta charset="utf-8">',
         '<meta name="viewport" content="width=device-width,initial-scale=1">',
         f"<title>{title}</title>",
         '<link rel="stylesheet" href="/static/nightjar/tokens.css">',
@@ -323,24 +363,33 @@ def markdown_page(
     if js and css:
         head.append(f'<link rel="stylesheet" href="{html.escape(css)}">')
     state = "big" if big else "text"
+    words = markdown_words(lang)
+    size = _size_label(len(data))
+
+    def say(key: str, **values: str) -> str:
+        return i18n.t_html(lang, f"server.markdown.{key}", values or None)
+
+    words_attr = (
+        f' data-words="{html.escape(json.dumps(words, ensure_ascii=False))}"' if words else ""
+    )
     body = [
         f'</head><body data-md="{state}">',
         '<header class="md-head">',
-        f'<span class="md-name">{title}<small>MARKDOWN · {_size_label(len(data))}</small></span>',
-        '<span id="md-switch" class="md-seg" role="group" aria-label="View" hidden>'
-        '<button type="button" data-view="rendered" aria-pressed="true">Rendered</button>'
-        '<button type="button" data-view="source" aria-pressed="false">Source</button></span>',
+        f'<span class="md-name">{title}<small>MARKDOWN · {size}</small></span>',
+        f'<span id="md-switch" class="md-seg" role="group" aria-label="{say("view")}" hidden>'
+        f'<button type="button" data-view="rendered" aria-pressed="true">{say("rendered")}</button>'
+        f'<button type="button" data-view="source" aria-pressed="false">{say("source")}</button>'
+        "</span>",
         f'<a class="md-dl" href="{html.escape(download)}" download data-md-download="">'
-        '<span aria-hidden="true">↓</span> Download</a>',
+        f'<span aria-hidden="true">↓</span> {say("download")}</a>',
         "</header>",
-        f'<p class="md-note" id="md-note-big">This file is {_size_label(len(data))}: shown as'
-        " text. Download it to read it in an editor.</p>",
-        '<p class="md-note" id="md-note-failed">The renderer didn’t load, so the file is shown'
-        " as text.</p>",
+        f'<p class="md-note" id="md-note-big">{say("big", size=size)}</p>',
+        f'<p class="md-note" id="md-note-failed">{say("failed")}</p>',
         '<main id="md-doc"></main>',
         # The newline after <pre> is one the HTML parser drops, so the text's own first line
         # survives even when it is blank.
-        f'<pre id="md-source" data-path="{html.escape(rel)}">\n{html.escape(text)}</pre>',
+        f'<pre id="md-source" data-path="{html.escape(rel)}"{words_attr}>',
+        f"\n{html.escape(text)}</pre>",
     ]
     if js and css:
         body.append(
@@ -418,7 +467,8 @@ async def _serve(
             data = await asyncio.to_thread(served.blob.read_bytes)
             js, css = (_renderer_url(f) for f in _RENDERER_FILES)
             renderer = (js, css) if js and css else None
-            page = markdown_page(served.name, rel or served.name, data, renderer)
+            lang = markdown_language(request.headers.get("accept-language"))
+            page = markdown_page(served.name, rel or served.name, data, renderer, lang=lang)
             return HTMLResponse(page, headers=headers)
     if served.type is None or served.type in artifact_store.DOWNLOAD_TYPES:
         # An unknown type, and every archive (#2956): always a download, never inline.
