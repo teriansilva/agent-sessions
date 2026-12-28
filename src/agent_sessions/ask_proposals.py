@@ -51,6 +51,7 @@ import re
 import time
 
 from . import ask_store, card_text, prompts, session_capacity
+from .error_text import said
 
 log = logging.getLogger(__name__)
 
@@ -737,10 +738,16 @@ async def decide(
     from . import ask_operations
 
     if decision not in ("start", "dismiss", "confirm", "send", "stop"):
-        raise ProposalError(422, "decision must be start, confirm, send, stop or dismiss")
+        raise ProposalError(
+            422,
+            said(
+                "decision must be start, confirm, send, stop or dismiss",
+                "errorsHqCards.decide.decisionInvalid",
+            ),
+        )
     cid = await asyncio.to_thread(locate, pid)
     if cid is None:
-        raise ProposalError(404, "no such proposal")
+        raise ProposalError(404, said("no such proposal", "errorsChat.edits.suchProposal"))
     if decision == "stop":
         # A running command's own Stop (#2404): it never takes the decide lock (the run holds
         # it); the run's unit is stopped and the card settles `stopped`.
@@ -748,9 +755,15 @@ async def decide(
 
         row = await asyncio.to_thread(_row, cid, pid)
         if row is None:
-            raise ProposalError(404, "no such proposal")
+            raise ProposalError(404, said("no such proposal", "errorsChat.edits.suchProposal"))
         if row.get("kind") != "command" or not bare:
-            raise ProposalError(422, 'only a running command takes {"decision": "stop"}')
+            raise ProposalError(
+                422,
+                said(
+                    'only a running command takes {"decision": "stop"}',
+                    "errorsHqCards.decide.stopOnlyCommand",
+                ),
+            )
         hq_shell.stop_card(pid)
         t = hq_shell._TASKS.get(pid)
         if t is not None:
@@ -762,23 +775,33 @@ async def decide(
     if fd is None:
         row = await asyncio.to_thread(_row, cid, pid)
         if row is None:
-            raise ProposalError(404, "no such proposal")
+            raise ProposalError(404, said("no such proposal", "errorsChat.edits.suchProposal"))
         if row.get("state") != PENDING and not _resumes(row, decision):
             # The same tap again, while it runs or after.
             return 200, _any_view(row)
         raise ProposalError(
-            409, "another session from this conversation is still starting — try again shortly"
+            409,
+            said(
+                "another session from this conversation is still starting — try again shortly",
+                "errorsHqCards.decide.sessionStarting",
+            ),
         )
     handed = False
     try:
         row = await asyncio.to_thread(_row, cid, pid)
         if row is None:
-            raise ProposalError(404, "no such proposal")
+            raise ProposalError(404, said("no such proposal", "errorsChat.edits.suchProposal"))
         if row.get("kind") == "message":
             # A message (#1833) is decided by exactly `{"decision": "send" | "dismiss"}`: the
             # stored entry is what is sent, so nothing else a request carries is read.
             if not bare or decision not in ("send", "dismiss"):
-                raise ProposalError(422, 'a message takes exactly {"decision": "send" | "dismiss"}')
+                raise ProposalError(
+                    422,
+                    said(
+                        'a message takes exactly {"decision": "send" | "dismiss"}',
+                        "errorsHqCards.decide.messageDecisions",
+                    ),
+                )
             from . import ask_messages
 
             handed = True  # `decide_locked` owns the lock from here, whatever happens
@@ -788,7 +811,11 @@ async def decide(
             # the stored entry is what runs.
             if not bare or decision not in ("confirm", "dismiss"):
                 raise ProposalError(
-                    422, 'a command takes exactly {"decision": "confirm" | "dismiss"}'
+                    422,
+                    said(
+                        'a command takes exactly {"decision": "confirm" | "dismiss"}',
+                        "errorsHqCards.decide.commandDecisions",
+                    ),
                 )
             if decision == "confirm" and in_process:
                 # Never by HQ's own in-process calls (a call's voice included): a command is
@@ -801,12 +828,19 @@ async def decide(
             handed = True  # `decide_locked` owns the lock from here, whatever happens
             return await hq_shell.decide_locked(cid, row, fd, decision)
         if decision == "send":
-            raise ProposalError(422, "only a message is sent")
+            raise ProposalError(
+                422, said("only a message is sent", "errorsHqCards.decide.sendOnlyMessage")
+            )
         if row.get("kind") == "operation":
             if row.get("state") != PENDING and not _resumes(row, decision):
                 return 200, ask_operations.view(row)
             if operator is None or app is None:
-                raise ProposalError(503, "operations can't run in this process")
+                raise ProposalError(
+                    503,
+                    said(
+                        "operations can't run in this process", "errorsHqCards.decide.noOperations"
+                    ),
+                )
             handed = True  # `decide_locked` owns the lock from here, whatever happens
             return await ask_operations.decide_locked(
                 cid, row, fd, decision, operator=operator, app=app, inputs=inputs
@@ -814,13 +848,19 @@ async def decide(
         if row.get("state") != PENDING:
             return 200, view(row)
         if decision == "confirm":
-            raise ProposalError(422, "a session proposal is started or dismissed")
+            raise ProposalError(
+                422,
+                said(
+                    "a session proposal is started or dismissed",
+                    "errorsHqCards.decide.sessionDecisions",
+                ),
+            )
         if (
             bypass
             and decision == "start"
             and not await asyncio.to_thread(can_bypass, row["engine"])
         ):
-            raise ProposalError(422, API_NO_BYPASS)
+            raise ProposalError(422, said(API_NO_BYPASS, "errorsHqCards.decide.apiNoBypass"))
         if decision == "dismiss":
             row = await asyncio.to_thread(
                 _update, cid, pid, state=DISMISSED, notice="", settled_at=time.time()
@@ -861,7 +901,9 @@ async def _start_locked(
         row = await asyncio.to_thread(
             _update, cid, pid, bypass_default=current, notice="default_changed"
         )
-        raise ProposalError(409, DEFAULT_CHANGED, view(row or {}))
+        raise ProposalError(
+            409, said(DEFAULT_CHANGED, "errorsHqCards.decide.defaultChanged"), view(row or {})
+        )
     # WHAT THE OPERATOR APPROVED is what launches: the brief and folder as read before the
     # `deciding` write, never a copy that write re-admitted (and may have scrubbed).
     approved = {
@@ -908,7 +950,7 @@ async def _start_locked(
     if claimed is None:
         if act is not None:
             raise hq_acts.Waits("the card is no longer tracked")
-        raise ProposalError(404, "no such proposal")
+        raise ProposalError(404, said("no such proposal", "errorsChat.edits.suchProposal"))
     if act is not None and not await asyncio.to_thread(
         act.claimed, claimed, cid, op=ACT_OP, label=ACT_LABEL, title=row.get("project") or ""
     ):

@@ -55,6 +55,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from . import ask_store, template_secrets
+from .error_text import said
 
 log = logging.getLogger(__name__)
 
@@ -199,7 +200,7 @@ def attachments_fence(cid: str) -> Iterator[None]:
 
 def _blob_path(cid: str, aid: str) -> Path:
     if not (ask_store.valid_cid(cid) and valid_aid(aid)):
-        raise AttachmentRefused("malformed attachment id")
+        raise AttachmentRefused(said("malformed attachment id", "errorsHq.attachments.malformedId"))
     return attachments_dir(cid) / aid
 
 
@@ -270,12 +271,18 @@ def publish(
     blob afterwards or is refused because the upload holds the fence. A refusal leaves no file.
     """
     if not valid_aid(aid):
-        raise AttachmentRefused("malformed attachment id")
+        raise AttachmentRefused(said("malformed attachment id", "errorsHq.attachments.malformedId"))
     if not data:
-        raise AttachmentRefused("an empty file cannot be shared")
+        raise AttachmentRefused(
+            said("an empty file cannot be shared", "errorsHq.attachments.emptyFile")
+        )
     if len(data) > MAX_FILE_BYTES:
         raise AttachmentRefused(
-            f"that file is larger than the limit ({MAX_FILE_BYTES // (1024 * 1024)} MB)",
+            said(
+                f"that file is larger than the limit ({MAX_FILE_BYTES // (1024 * 1024)} MB)",
+                "errorsHq.attachments.fileTooLarge",
+                mb=str(MAX_FILE_BYTES // (1024 * 1024)),
+            ),
             status=413,
         )
     kind = classify(data)
@@ -292,13 +299,21 @@ def publish(
             staged = list_blobs(cid)  # unreadable records: the conservative count
         if waits and len(staged) >= MAX_STAGED:
             raise AttachmentRefused(
-                f"at most {MAX_STAGED} files can wait for a message — send them first",
+                said(
+                    f"at most {MAX_STAGED} files can wait for a message — send them first",
+                    "errorsHq.attachments.tooManyWaiting",
+                    max=MAX_STAGED,
+                ),
                 status=413,
             )
         if total_bytes(cid) + len(data) > MAX_TOTAL_BYTES:
             raise AttachmentRefused(
-                f"this conversation would pass its {MAX_TOTAL_BYTES // (1024 * 1024)} MB "
-                "of shared files",
+                said(
+                    f"this conversation would pass its {MAX_TOTAL_BYTES // (1024 * 1024)} MB "
+                    "of shared files",
+                    "errorsHq.attachments.conversationFull",
+                    mb=str(MAX_TOTAL_BYTES // (1024 * 1024)),
+                ),
                 status=413,
             )
         # The dir is created only now — every refusal above leaves no directory behind.
@@ -365,32 +380,53 @@ def claim(cid: str, aids: list[str], records: list[dict]) -> list[dict]:
     when the staged count or aggregate would be crossed.
     """
     if len(aids) > MAX_STAGED:
-        raise AttachmentRefused(f"at most {MAX_STAGED} files per message")
+        raise AttachmentRefused(
+            said(
+                f"at most {MAX_STAGED} files per message",
+                "errorsHq.attachments.tooManyPerMessage",
+                max=MAX_STAGED,
+            )
+        )
     claimed = claimed_ids(records)
     out: list[dict] = []
     seen: set[str] = set()
     for aid in aids:
         if not valid_aid(aid):
-            raise AttachmentRefused("malformed attachment id")
+            raise AttachmentRefused(
+                said("malformed attachment id", "errorsHq.attachments.malformedId")
+            )
         if aid in seen:
             continue
         seen.add(aid)
         if aid in claimed:
-            raise AttachmentRefused("that file was already sent in another message")
+            raise AttachmentRefused(
+                said(
+                    "that file was already sent in another message",
+                    "errorsHq.attachments.alreadySent",
+                )
+            )
         if is_taken_back(cid, aid):
-            raise AttachmentRefused("that file was taken back")
+            raise AttachmentRefused(
+                said("that file was taken back", "errorsHq.attachments.takenBack")
+            )
         path = _blob_path(cid, aid)
         try:
             st = path.stat()
         except FileNotFoundError:
-            raise AttachmentRefused("that file is not in this conversation") from None
+            raise AttachmentRefused(
+                said("that file is not in this conversation", "errorsHq.attachments.notHere")
+            ) from None
         if not stat.S_ISREG(st.st_mode):
-            raise AttachmentRefused("that file is not in this conversation")
+            raise AttachmentRefused(
+                said("that file is not in this conversation", "errorsHq.attachments.notHere")
+            )
         # Name and kind are what PUBLISH persisted beside the blob — the one full-file
         # classification. Claiming from a prefix disagreed with it (a binary whose first 8 KiB is
         # ASCII read `text` when sent); that is never done again.
         if not (attachments_dir(cid) / f"{aid}.meta").exists():
-            raise AttachmentRefused("that upload did not finish")
+            raise AttachmentRefused(
+                said("that upload did not finish", "errorsHq.attachments.unfinished")
+            )
         name, kind = read_meta(cid, aid)
         secret = read_secret(cid, aid)
         out.append(
@@ -525,23 +561,33 @@ def open_blob(cid: str, aid: str) -> tuple[int, int]:
     the JSONL unlink and the blob removal) is never retrievable through the old URL — deletion
     holds even when the cleanup does not finish."""
     if not (ask_store.valid_cid(cid) and valid_aid(aid)):
-        raise AttachmentRefused("malformed attachment id")
+        raise AttachmentRefused(said("malformed attachment id", "errorsHq.attachments.malformedId"))
     if not ask_store.exists(cid):
-        raise AttachmentRefused("that file is gone", status=404)
+        raise AttachmentRefused(
+            said("that file is gone", "errorsHq.attachments.fileGone"), status=404
+        )
     if is_taken_back(cid, aid):
         # Removed — and the read must refuse even while the bytes await their unlink
         # (#1720 round 9): acknowledge-then-still-downloadable is a retention breach.
-        raise AttachmentRefused("that file is gone", status=404)
+        raise AttachmentRefused(
+            said("that file is gone", "errorsHq.attachments.fileGone"), status=404
+        )
     try:
         dir_fd = os.open(attachments_dir(cid), os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
     except (FileNotFoundError, NotADirectoryError, OSError):
-        raise AttachmentRefused("that file is gone", status=404) from None
+        raise AttachmentRefused(
+            said("that file is gone", "errorsHq.attachments.fileGone"), status=404
+        ) from None
     try:
         fd = os.open(aid, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW, dir_fd=dir_fd)
     except FileNotFoundError:
-        raise AttachmentRefused("that file is gone", status=404) from None
+        raise AttachmentRefused(
+            said("that file is gone", "errorsHq.attachments.fileGone"), status=404
+        ) from None
     except OSError:
-        raise AttachmentRefused("that file is gone", status=404) from None
+        raise AttachmentRefused(
+            said("that file is gone", "errorsHq.attachments.fileGone"), status=404
+        ) from None
     finally:
         os.close(dir_fd)
     return fd, os.fstat(fd).st_size

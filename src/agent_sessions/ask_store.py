@@ -55,6 +55,7 @@ from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 
 from . import ask_screen, hq_contacts, missions, template_secrets, template_suggest
+from .error_text import said, said_around
 
 log = logging.getLogger(__name__)
 
@@ -385,7 +386,13 @@ def _ensure_dir(path: Path) -> None:
     path.mkdir(mode=0o700, parents=True, exist_ok=True)
     st = os.lstat(path)
     if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.geteuid():
-        raise StoreRefused(f"{path.name}: not a directory of this user")
+        raise StoreRefused(
+            said(
+                f"{path.name}: not a directory of this user",
+                "errorsHq.store.notOurDirectory",
+                name=str(path.name),
+            )
+        )
     if stat.S_IMODE(st.st_mode) != 0o700:
         os.chmod(path, 0o700)
 
@@ -416,7 +423,9 @@ def shown_text(value: object, cap: int, *, secrets: list[str] | None = None) -> 
     try:
         return template_secrets.redact_text(value, secrets)[:cap]
     except template_secrets.RedactionUnavailable as e:
-        raise StoreRefused(f"{e} — nothing was stored") from None
+        raise StoreRefused(
+            said_around(f"{e} — nothing was stored", "errorsHq.store.nothingStored", "error", e)
+        ) from None
 
 
 def guard_text(value: object, cap: int, *, secrets: list[str] | None = None) -> str:
@@ -438,7 +447,9 @@ def question_digest(text: str) -> str:
     try:
         return template_secrets.keyed_digest("ask-question", text)
     except template_secrets.SecretKeyUnavailable as e:
-        raise StoreRefused(f"{e} — nothing was stored") from None
+        raise StoreRefused(
+            said_around(f"{e} — nothing was stored", "errorsHq.store.nothingStored", "error", e)
+        ) from None
 
 
 def _turn_id(rec: dict) -> str:
@@ -1114,7 +1125,9 @@ def append_summary(cid: str, rec: dict) -> dict | None:
         try:
             secrets = template_secrets.redaction_values()
         except template_secrets.RedactionUnavailable as e:
-            raise StoreRefused(f"{e} — nothing was stored") from None
+            raise StoreRefused(
+                said_around(f"{e} — nothing was stored", "errorsHq.store.nothingStored", "error", e)
+            ) from None
         admitted = _admit({**rec, "type": "summary"}, secrets)
         try:
             fd = os.open(_path(cid), os.O_RDWR | os.O_APPEND | os.O_CLOEXEC | os.O_NOFOLLOW)
@@ -1404,7 +1417,11 @@ def create(
             try:
                 secrets = template_secrets.redaction_values()
             except template_secrets.RedactionUnavailable as e:
-                raise StoreRefused(f"{e} — nothing was stored") from None
+                raise StoreRefused(
+                    said_around(
+                        f"{e} — nothing was stored", "errorsHq.store.nothingStored", "error", e
+                    )
+                ) from None
             header = _admit(rec, secrets)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600)
     try:
@@ -1435,7 +1452,9 @@ def append(cid: str, *records: dict) -> list[dict]:
         try:
             secrets = template_secrets.redaction_values()
         except template_secrets.RedactionUnavailable as e:
-            raise StoreRefused(f"{e} — nothing was stored") from None
+            raise StoreRefused(
+                said_around(f"{e} — nothing was stored", "errorsHq.store.nothingStored", "error", e)
+            ) from None
         admitted = [_admit(r, secrets) for r in records]
         try:
             fd = os.open(_path(cid), os.O_RDWR | os.O_APPEND | os.O_CLOEXEC | os.O_NOFOLLOW)
@@ -1460,7 +1479,9 @@ def append_if(cid: str, decide: Callable[[list[dict]], Sequence[dict]]) -> list[
         try:
             secrets = template_secrets.redaction_values()
         except template_secrets.RedactionUnavailable as e:
-            raise StoreRefused(f"{e} — nothing was stored") from None
+            raise StoreRefused(
+                said_around(f"{e} — nothing was stored", "errorsHq.store.nothingStored", "error", e)
+            ) from None
         try:
             fd = os.open(_path(cid), os.O_RDWR | os.O_APPEND | os.O_CLOEXEC | os.O_NOFOLLOW)
         except FileNotFoundError:
@@ -1468,7 +1489,12 @@ def append_if(cid: str, decide: Callable[[list[dict]], Sequence[dict]]) -> list[
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
             if os.fstat(fd).st_size > READ_MAX_BYTES:
-                raise StoreRefused("this conversation is too large to read — start a new one")
+                raise StoreRefused(
+                    said(
+                        "this conversation is too large to read — start a new one",
+                        "errorsHq.store.tooLargeToRead",
+                    )
+                )
             records = list(decide(_parse(os.pread(fd, READ_MAX_BYTES, 0))))
             if not records:
                 return []
@@ -1489,7 +1515,12 @@ def read(cid: str) -> list[dict]:
         if os.fstat(fd).st_size > READ_MAX_BYTES:
             # Unreachable by construction (MAX_TURNS of worst-case turns fit); if it ever happens
             # the conversation says so rather than silently losing its newest turns.
-            raise StoreRefused("this conversation is too large to read — start a new one")
+            raise StoreRefused(
+                said(
+                    "this conversation is too large to read — start a new one",
+                    "errorsHq.store.tooLargeToRead",
+                )
+            )
         data = os.read(fd, READ_MAX_BYTES)
     finally:
         os.close(fd)
@@ -2231,7 +2262,9 @@ def _admit_display(raw: object, secrets: list[str], *, fresh: bool) -> dict | No
         try:
             return flag(template_secrets.redact_text(value, secrets), value)
         except template_secrets.RedactionUnavailable as e:
-            raise StoreRefused(f"{e} — nothing was stored") from None
+            raise StoreRefused(
+                said_around(f"{e} — nothing was stored", "errorsHq.store.nothingStored", "error", e)
+            ) from None
 
     def text(value: str, cap: int) -> str:
         return flag(shown_text(value, cap, secrets=secrets), value)
@@ -2301,7 +2334,9 @@ def _admit_forge_display(raw: object, secrets: list[str], *, fresh: bool) -> dic
     try:
         shown_host = template_secrets.redact_text(host, secrets) if host else ""
     except template_secrets.RedactionUnavailable as e:
-        raise StoreRefused(f"{e} — nothing was stored") from None
+        raise StoreRefused(
+            said_around(f"{e} — nothing was stored", "errorsHq.store.nothingStored", "error", e)
+        ) from None
     shown_reason = shown_text(reason, FORGE_REASON_MAX, secrets=secrets)
     if shown_host != host or shown_reason != reason:
         if fresh:
@@ -2485,13 +2520,20 @@ def write_proposals(cid: str, rows: list[dict], *, fresh: str | None = None) -> 
     if not valid_cid(cid):
         raise ConversationNotFound(cid)
     if len(rows) > MAX_SESSION_PROPOSALS:
-        raise StoreRefused("this conversation holds as many proposals as it can")
+        raise StoreRefused(
+            said(
+                "this conversation holds as many proposals as it can",
+                "errorsHq.store.proposalsFull",
+            )
+        )
     d = ensure_proposals_dir()
     with template_secrets.registration_fence():
         try:
             secrets = template_secrets.redaction_values()
         except template_secrets.RedactionUnavailable as e:
-            raise StoreRefused(f"{e} — nothing was stored") from None
+            raise StoreRefused(
+                said_around(f"{e} — nothing was stored", "errorsHq.store.nothingStored", "error", e)
+            ) from None
         admitted = [_admit_entry(r, secrets, fresh=r.get("id") == fresh) for r in rows]
         data = json.dumps({"proposals": admitted}, ensure_ascii=False).encode("utf-8", "replace")
         tmp = d / f".{cid}.{uuid.uuid4().hex}.tmp"
@@ -2689,12 +2731,20 @@ def write_draft(
         raise ConversationNotFound(cid)
     data = json.dumps(content, sort_keys=True, ensure_ascii=False).encode("utf-8")
     if len(data) > DRAFT_MAX_BYTES:
-        raise StoreRefused(f"the draft is larger than {DRAFT_MAX_BYTES // 1024} KiB")
+        raise StoreRefused(
+            said(
+                f"the draft is larger than {DRAFT_MAX_BYTES // 1024} KiB",
+                "errorsHq.store.draftTooLarge",
+                kib=str(DRAFT_MAX_BYTES // 1024),
+            )
+        )
     with template_secrets.registration_fence():
         try:
             secrets = template_secrets.redaction_values()
         except template_secrets.RedactionUnavailable as e:
-            raise StoreRefused(f"{e} — nothing was stored") from None
+            raise StoreRefused(
+                said_around(f"{e} — nothing was stored", "errorsHq.store.nothingStored", "error", e)
+            ) from None
         for text in _draft_texts(content, trusted):
             if shown_text(text, max(len(text), 1), secrets=secrets) != text:
                 raise Withheld("the draft contains a stored secret")
@@ -2883,7 +2933,9 @@ def write_follows(cid: str, doc: dict) -> dict:
         try:
             secrets = template_secrets.redaction_values()
         except template_secrets.RedactionUnavailable as e:
-            raise StoreRefused(f"{e} — nothing was stored") from None
+            raise StoreRefused(
+                said_around(f"{e} — nothing was stored", "errorsHq.store.nothingStored", "error", e)
+            ) from None
         consumed = list(doc.get("consumed") or [])
         if len(consumed) > MAX_CONSUMED or not all(
             isinstance(c, str) and _ACTION_ID_RE.match(c) for c in consumed
@@ -2996,13 +3048,20 @@ def delete_conversation(cid: str) -> None:
         raise ConversationNotFound(cid)
     with turn_lock(cid) as free:
         if not free:
-            raise ConversationBusy("HQ is still answering in this conversation")
+            raise ConversationBusy(
+                said("HQ is still answering in this conversation", "errorsHq.store.stillAnswering")
+            )
         # Lock order: turn → proposals → follows, as retention takes them.
         with proposals_lock(cid), follows_lock(cid):
             if not exists(cid):
                 raise ConversationNotFound(cid)
             if _pinned_by_proposals(cid):
-                raise ConversationBusy("a session from this conversation is still starting")
+                raise ConversationBusy(
+                    said(
+                        "a session from this conversation is still starting",
+                        "errorsHq.store.sessionStarting",
+                    )
+                )
             # The CONVERSATION goes first, in one unlink: until it is gone nothing else is
             # touched, so a failure here leaves it whole (its cards and follows intact). The unlink
             # is made DURABLE (the store directory fsynced) before any sidecar goes, so a power

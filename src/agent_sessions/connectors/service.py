@@ -113,8 +113,12 @@ async def run_test(iid: str) -> dict:
         )
         if not settled:
             return {"status": "stale", "generation": generation}
-        return {"status": "failed", "code": "bad_reply", "generation": generation,
-                "detail": f"{m.label} named an account this connector cannot use"}  # fmt: skip
+        bad = said(
+            f"{m.label} named an account this connector cannot use",
+            "errorsConnectorAdapters.test.badAccount",
+            label=m.label,
+        )
+        return {"status": "failed", "code": "bad_reply", "generation": generation, "detail": bad}
     settled = await asyncio.to_thread(
         store.settle_test,
         iid,
@@ -128,7 +132,8 @@ async def run_test(iid: str) -> dict:
         return {"status": "stale", "generation": generation}
     out = {"status": "ok", "login": login, "repos": found["repos"], "generation": generation}
     if isinstance(found.get("warning"), str):
-        out["warning"] = found["warning"][:300]  # adapter-written text, never the forge's
+        warning = found["warning"]  # adapter-written text, never the forge's
+        out["warning"] = warning if len(warning) <= 300 else warning[:300]
     return out
 
 

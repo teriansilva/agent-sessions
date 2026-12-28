@@ -21,6 +21,7 @@ import re
 
 from ... import connector_http
 from ...connector_http import Bound, ConnectorError
+from ...error_text import said
 from .common import (
     BRANCH_MAX,
     COMMENTS_MAX,
@@ -102,17 +103,32 @@ async def probe(bound: Bound) -> dict:
     seen: dict[str, str] = {}
     user = await _get(bound, "/user", headers_out=seen)
     if not isinstance(user, dict) or not isinstance(user.get("login"), str):
-        raise ConnectorError("bad_reply", "the address did not answer as GitHub does")
+        raise ConnectorError(
+            "bad_reply",
+            said(
+                "the address did not answer as GitHub does",
+                "errorsConnectorAdapters.github.notGithub",
+            ),
+        )
     repos = await _get(bound, "/user/repos", {"per_page": SEARCH_LIMIT})
     if not isinstance(repos, list):
-        raise ConnectorError("bad_reply", "the address did not answer as GitHub does")
+        raise ConnectorError(
+            "bad_reply",
+            said(
+                "the address did not answer as GitHub does",
+                "errorsConnectorAdapters.github.notGithub",
+            ),
+        )
     out: dict = {"login": user["login"], "repos": len(repos)}
     granted = {s.strip() for s in seen.get("x-oauth-scopes", "").split(",") if s.strip()}
     wide = sorted(s for s in granted if _writes(s))
     if wide:
-        out["warning"] = (
-            "This token can also write (" + ", ".join(wide) + "). HQ only reads; a fine-grained, "
-            "read-only token is safer."
+        scopes = ", ".join(wide)
+        out["warning"] = said(
+            f"This token can also write ({scopes}). HQ only reads; a fine-grained, "
+            "read-only token is safer.",
+            "errorsConnectorAdapters.github.writeScopes",
+            scopes=scopes,
         )
     return out
 

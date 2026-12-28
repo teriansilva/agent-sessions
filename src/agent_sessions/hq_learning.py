@@ -30,6 +30,7 @@ import uuid
 
 from . import ask_store, card_text, i18n, memory, prompts
 from . import memory_service as service
+from .error_text import said
 
 #: The longest quote HQ may keep: a correction is a sentence or two. It is also shown in full on
 #: the card (`ask_operations.SUMMARY_MAX`).
@@ -72,19 +73,22 @@ def create(pid: str, body: object, *, in_process: bool) -> tuple[int, dict]:
     and occur in that turn's stored message. A browser request naming ``learned`` is refused.
     Raises `memory.MemoryStoreError` or :class:`Refused`. Blocking."""
     if not isinstance(body, dict) or set(body) - {"title", "body", "type", "learned", "generation"}:
-        raise Refused("send title, body and type")
+        raise Refused(said("send title, body and type", "errorsHq.learning.sendFields"))
     title, text, kind = body.get("title"), body.get("body"), body.get("type", memory.DEFAULT_TYPE)
     if not isinstance(title, str) or not title.strip() or len(title) > 120:
-        raise Refused("a note needs a name of at most 120 characters")
+        raise Refused(
+            said("a note needs a name of at most 120 characters", "errorsHq.learning.nameTooLong")
+        )
     if not isinstance(text, str) or not text.strip():
-        raise Refused("a note needs a body")
+        raise Refused(said("a note needs a body", "errorsHq.learning.needsBody"))
     if not isinstance(kind, str) or kind not in memory.types_for(memory._scope_id(pid)):
-        raise Refused(f"type is one of {', '.join(memory.types_for(memory._scope_id(pid)))}")
+        types = ", ".join(memory.types_for(memory._scope_id(pid)))
+        raise Refused(said(f"type is one of {types}", "errorsHq.learning.typeOneOf", types=types))
     learned = body.get("learned")
     generation = body.get("generation")
     if learned is None:
         if generation is not None:
-            raise Refused("send title, body and type")
+            raise Refused(said("send title, body and type", "errorsHq.learning.sendFields"))
         result = service.submit(
             service.operator(),
             pid,
@@ -96,7 +100,9 @@ def create(pid: str, body: object, *, in_process: bool) -> tuple[int, dict]:
         )
     else:
         if not in_process:
-            raise Refused("a learned note comes from HQ only", 403)
+            raise Refused(
+                said("a learned note comes from HQ only", "errorsHq.learning.learnedFromHq"), 403
+            )
         if (
             not isinstance(learned, dict)
             or set(learned) != {"source", "quote"}
@@ -136,12 +142,31 @@ def create(pid: str, body: object, *, in_process: bool) -> tuple[int, dict]:
     if state == "saved":
         return 201, result
     if state == "exists":
-        raise Refused("a note with that name already exists in this notebook", 409)
+        raise Refused(
+            said(
+                "a note with that name already exists in this notebook",
+                "errorsHq.learning.nameExists",
+            ),
+            409,
+        )
     if state == "forgotten":
-        raise Refused("that was forgotten before; it is not kept again from the same words", 409)
+        raise Refused(
+            said(
+                "that was forgotten before; it is not kept again from the same words",
+                "errorsHq.learning.forgotten",
+            ),
+            409,
+        )
     if state == "quarantined":
-        raise Refused("withheld for review: it looks like it holds a secret", 422)
-    raise Refused("it could not be kept (the notebook may be full)", 422)
+        raise Refused(
+            said(
+                "withheld for review: it looks like it holds a secret", "errorsHq.learning.withheld"
+            ),
+            422,
+        )
+    raise Refused(
+        said("it could not be kept (the notebook may be full)", "errorsHq.learning.notKept"), 422
+    )
 
 
 def _still_kept(pid: str, slug: str, kind: str) -> None:
@@ -151,7 +176,13 @@ def _still_kept(pid: str, slug: str, kind: str) -> None:
     except memory.MemoryStoreError:
         note = None
     if note is None or note.get("type") != kind:
-        raise Refused("those words were kept before as something else since; nothing changed", 409)
+        raise Refused(
+            said(
+                "those words were kept before as something else since; nothing changed",
+                "errorsHq.learning.keptOtherwise",
+            ),
+            409,
+        )
 
 
 # ---- facts --------------------------------------------------------------------------------------
@@ -220,12 +251,13 @@ def _route(target: str, fields: dict, facts: dict) -> tuple[str, str, dict]:
     )
 
 
-def _outcome(said):
-    """``said()`` is the saved sentence, built when the card settles (the catalogs load lazily)."""
+def _outcome(sentence):
+    """``sentence()`` is the saved sentence, built when the card settles (the catalogs load
+    lazily)."""
 
     def outcome(status: int, body: object, facts: dict) -> tuple[str, str]:
         if status == 201:
-            return "done", said()
+            return "done", sentence()
         return "failed", ""
 
     return outcome

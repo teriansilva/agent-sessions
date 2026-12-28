@@ -44,6 +44,7 @@ from typing import TYPE_CHECKING
 
 from . import asgi_call, card_text, variable_names
 from .ask_library import LIST_MAX, Refused, _secrets, _short
+from .error_text import said
 
 if TYPE_CHECKING:
     from .ask_operations import Operation
@@ -100,14 +101,34 @@ def value_input(v: object) -> str:
 
     if not isinstance(v, str) or not v or len(v) > VALUE_MAX or "\0" in v:
         raise _ops().Refused(
-            f"type the secret on the card: up to {VALUE_MAX} characters, not empty"
+            said(
+                f"type the secret on the card: up to {VALUE_MAX} characters, not empty",
+                "errorsHqCards.secret.typeIt",
+                max=str(VALUE_MAX),
+            )
         )
     if v != v.strip():
-        raise _ops().Refused("a secret cannot start or end with a space or a new line")
+        raise _ops().Refused(
+            said(
+                "a secret cannot start or end with a space or a new line",
+                "errorsHqCards.secret.noEdgeSpace",
+            )
+        )
     if any(not c.isprintable() and c != "\n" for c in v):
-        raise _ops().Refused("a secret holds printable text and line breaks only")
+        raise _ops().Refused(
+            said(
+                "a secret holds printable text and line breaks only",
+                "errorsHqCards.secret.printableOnly",
+            )
+        )
     if len(v) < SECRET_MIN:
-        raise _ops().Refused(f"a secret is at least {SECRET_MIN} characters")
+        raise _ops().Refused(
+            said(
+                f"a secret is at least {SECRET_MIN} characters",
+                "errorsHqCards.secret.tooShort",
+                min=str(SECRET_MIN),
+            )
+        )
     return v
 
 
@@ -636,14 +657,20 @@ def file_input(v: object) -> dict:
     from . import vault_files
 
     if not isinstance(v, dict) or set(v) != {"name", "data"}:
-        raise _ops().Refused("choose a file on the card")
+        raise _ops().Refused(said("choose a file on the card", "errorsHqCards.secret.chooseFile"))
     name, data = v["name"], v["data"]
     if not isinstance(name, str) or not name or not isinstance(data, bytes) or not data:
-        raise _ops().Refused("choose a file on the card")
+        raise _ops().Refused(said("choose a file on the card", "errorsHqCards.secret.chooseFile"))
     if len(data) > vault_files.MAX_BYTES:
-        raise _ops().Refused(f"a secret file is at most {vault_files.MAX_BYTES // 1024} KB")
+        raise _ops().Refused(
+            said(
+                f"a secret file is at most {vault_files.MAX_BYTES // 1024} KB",
+                "errorsHqCards.secret.fileTooLarge",
+                kb=str(vault_files.MAX_BYTES // 1024),
+            )
+        )
     if len(name) > 255:
-        raise _ops().Refused("that file name is too long")
+        raise _ops().Refused(said("that file name is too long", "errorsHqCards.secret.nameTooLong"))
     return {"name": name, "data": data}
 
 

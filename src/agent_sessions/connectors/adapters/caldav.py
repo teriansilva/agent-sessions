@@ -26,6 +26,7 @@ from urllib.parse import quote, unquote, urlsplit
 
 from ... import connector_http, pim_text
 from ...connector_http import Bound, ConnectorError
+from ...error_text import said
 from .common import COLLECTION_RE, text
 from .nextcloud import DAV, OC, _ocs_data, _prop, _Sent
 
@@ -49,7 +50,13 @@ def _quoted(path: str) -> str:
 def _home(bound: Bound, kind: str) -> str:
     place = "calendars" if kind == "calendars" else "addressbooks/users"
     if not bound.principal or "/" in bound.principal:
-        raise ConnectorError("needs_test", "test the connector first: its user is not known")
+        raise ConnectorError(
+            "needs_test",
+            said(
+                "test the connector first: its user is not known",
+                "errorsConnectorAdapters.shared.testFirst",
+            ),
+        )
     return f"/remote.php/dav/{place}/{bound.principal}/"
 
 
@@ -61,7 +68,13 @@ def _entry(bound: Bound, name: str) -> str:
 
 def _multistatus(root_el):
     if root_el.tag != f"{DAV}multistatus":
-        raise ConnectorError("bad_reply", "the server did not answer as a calendar server does")
+        raise ConnectorError(
+            "bad_reply",
+            said(
+                "the server did not answer as a calendar server does",
+                "errorsConnectorAdapters.caldav.notCalendar",
+            ),
+        )
     return root_el
 
 
@@ -81,7 +94,13 @@ async def probe(bound: Bound) -> dict:
     me = await connector_http._request(bound, "GET", "/ocs/v2.php/cloud/user", {"format": "json"})
     uid = _ocs_data(me).get("id")
     if not isinstance(uid, str) or not uid or "/" in uid or len(uid) > 64:
-        raise ConnectorError("bad_reply", "the address did not answer as Nextcloud does")
+        raise ConnectorError(
+            "bad_reply",
+            said(
+                "the address did not answer as Nextcloud does",
+                "errorsConnectorAdapters.shared.notNextcloud",
+            ),
+        )
     return {"login": uid, "repos": len(await collections(replace(bound, principal=uid)))}
 
 

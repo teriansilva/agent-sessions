@@ -27,7 +27,8 @@ import os
 import time
 from collections.abc import Callable
 
-from . import ask_operations, ask_proposals
+from . import ask_operations, ask_proposals, error_text
+from .error_text import said
 
 #: The inverse of each act that has one: ``op -> (inverse op, its fields from the entry)``. The
 #: fields come from the entry the act ran (its staged facts and fields), never from model text.
@@ -116,6 +117,15 @@ def _changed_said(op: str) -> str:
     return CHANGED_SINCE
 
 
+def _changed_refusal(op: str) -> str:
+    """:func:`_changed_said` as the tap's refusal, in the reader's language (#2614 L2 F)."""
+    if op == "workflow.install":
+        from . import ask_workflows
+
+        return said(ask_workflows.UNDO_CHANGED, "errorsHqCards.undo.workflowChanged")
+    return said(CHANGED_SINCE, "errorsHqCards.undo.changedSince")
+
+
 def offers(row: dict) -> bool:
     """Whether the line of this entry offers Undo: an operation HQ ran itself in console mode,
     settled ``done``, with an inverse, not undone yet, and not itself an undo."""
@@ -150,19 +160,29 @@ async def undo(pid: str, *, operator, app) -> tuple[int, dict]:
 
     cid = await asyncio.to_thread(ask_proposals.locate, pid)
     if cid is None:
-        raise ask_proposals.ProposalError(404, "no such proposal")
+        raise ask_proposals.ProposalError(
+            404, said("no such proposal", "errorsChat.edits.suchProposal")
+        )
     fd = await ask_proposals._decide_lock(cid)
     if fd is None:
-        raise ask_proposals.ProposalError(409, ask_operations.ACT_BUSY)
+        raise ask_proposals.ProposalError(
+            409, said(ask_operations.ACT_BUSY, "errorsHqCards.decide.actBusy")
+        )
     handed = False
     try:
         row = await asyncio.to_thread(ask_proposals._row, cid, pid)
         if row is None:
-            raise ask_proposals.ProposalError(404, "no such proposal")
+            raise ask_proposals.ProposalError(
+                404, said("no such proposal", "errorsChat.edits.suchProposal")
+            )
         if row.get("undone_by"):
-            raise ask_proposals.ProposalError(409, "this was undone already")
+            raise ask_proposals.ProposalError(
+                409, said("this was undone already", "errorsHqCards.undo.already")
+            )
         if not offers(row):
-            raise ask_proposals.ProposalError(422, "this action has no undo")
+            raise ask_proposals.ProposalError(
+                422, said("this action has no undo", "errorsHqCards.undo.none")
+            )
         inv_id, make = INVERSE[row["op"]]
         inv = ask_operations.CATALOG[inv_id]
         pick = _TARGET.get(row["op"])
@@ -170,16 +190,19 @@ async def undo(pid: str, *, operator, app) -> tuple[int, dict]:
         try:
             fields = ask_operations.gate_fields(inv, make(row))
         except ask_operations.Refused as e:
-            raise ask_proposals.ProposalError(422, str(e)) from None
+            raise ask_proposals.ProposalError(422, error_text.of(e)) from None
         still = _STILL.get(row["op"])
         if still is not None:
             facts, _ = ask_operations.lift_display(
                 await ask_operations.facts_for(inv, target, fields, app, operator, cid=cid)
             )
             if facts is None:
-                raise ask_proposals.ProposalError(409, "it no longer exists, so nothing was undone")
+                raise ask_proposals.ProposalError(
+                    409,
+                    said("it no longer exists, so nothing was undone", "errorsHqCards.undo.gone"),
+                )
             if facts.get(still[0]) != still[1](row):
-                raise ask_proposals.ProposalError(409, _changed_said(row["op"]))
+                raise ask_proposals.ProposalError(409, _changed_refusal(row["op"]))
         try:
             staged = await ask_operations.stage(
                 cid=cid,
@@ -193,11 +216,16 @@ async def undo(pid: str, *, operator, app) -> tuple[int, dict]:
                 append_card=ask_orchestrator._append,
             )
         except ask_operations.Refused as e:
-            raise ask_proposals.ProposalError(409, str(e)) from None
+            raise ask_proposals.ProposalError(409, error_text.of(e)) from None
         new = staged["id"]
         inverse_row = await asyncio.to_thread(ask_proposals._update, cid, new, undo_of=pid)
         if inverse_row is None:
-            raise ask_proposals.ProposalError(409, "the undo could not be recorded; nothing ran")
+            raise ask_proposals.ProposalError(
+                409,
+                said(
+                    "the undo could not be recorded; nothing ran", "errorsHqCards.undo.notRecorded"
+                ),
+            )
         if still is not None and (inverse_row.get("facts") or {}).get(still[0]) != still[1](row):
             # Changed between the check above and the staging read: the inverse is bound to the
             # facts that read saw, so it would overwrite that change. It settles out of date and
@@ -210,7 +238,7 @@ async def undo(pid: str, *, operator, app) -> tuple[int, dict]:
                 reason=_changed_said(row["op"]),
                 settled_at=time.time(),
             )
-            raise ask_proposals.ProposalError(409, _changed_said(row["op"]))
+            raise ask_proposals.ProposalError(409, _changed_refusal(row["op"]))
         # The act reads "undone" only once the inverse settled done (`settled`), never before.
         handed = True  # `decide_locked` owns the lock from here, whatever happens
         return await ask_operations.decide_locked(

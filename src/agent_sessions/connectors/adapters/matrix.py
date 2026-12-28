@@ -20,6 +20,7 @@ import re
 
 from ... import connector_http
 from ...connector_http import Bound, ConnectorError
+from ...error_text import said
 from .common import seg, text
 
 API = "/_matrix/client/v3"
@@ -40,7 +41,13 @@ async def probe(bound: Bound) -> dict:
     me = await _get(bound, "account/whoami")
     uid = me.get("user_id") if isinstance(me, dict) else None
     if not isinstance(uid, str) or not USER_ID_RE.fullmatch(uid):
-        raise ConnectorError("bad_reply", "the address did not answer as a Matrix homeserver does")
+        raise ConnectorError(
+            "bad_reply",
+            said(
+                "the address did not answer as a Matrix homeserver does",
+                "errorsConnectorAdapters.matrix.notMatrix",
+            ),
+        )
     return {"login": uid, "repos": 0}
 
 
@@ -53,7 +60,9 @@ async def room_facts(bound: Bound, room_id: str) -> dict:
     ``/joined_members`` reply ``members`` counts. A reply of the wrong shape, or any id that is not
     a user id, gives None — never a partial list — so an identity check can't pass on a guess."""
     if not valid_room(room_id):
-        raise ConnectorError("refused", "not a room id")
+        raise ConnectorError(
+            "refused", said("not a room id", "errorsConnectorAdapters.matrix.notRoomId")
+        )
     base = f"rooms/{seg(room_id)}"
     label = room_id
     try:
@@ -146,7 +155,9 @@ async def messages(
     than one batch holds) it is the ``prev_batch`` token to read the omitted ones back from
     (`backfill`), or "" when the homeserver gave none."""
     if not valid_room(room_id):
-        raise ConnectorError("refused", "not a room id")
+        raise ConnectorError(
+            "refused", said("not a room id", "errorsConnectorAdapters.matrix.notRoomId")
+        )
     params: dict = {"filter": sync_filter(room_id), "timeout": SYNC_TIMEOUT_S * 1000}
     if since:
         params["since"] = since
@@ -179,7 +190,9 @@ async def backfill(
     import json
 
     if not valid_room(room_id):
-        raise ConnectorError("refused", "not a room id")
+        raise ConnectorError(
+            "refused", said("not a room id", "errorsConnectorAdapters.matrix.notRoomId")
+        )
     found: list[dict] = []
     token = start
     flt = json.dumps({"types": ["m.room.message"]}, separators=(",", ":"))

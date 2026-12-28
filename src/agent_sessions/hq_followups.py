@@ -56,6 +56,7 @@ from pathlib import Path
 
 from . import ask_store
 from .atomicjson import atomic_write_json, json_write_lock
+from .error_text import said
 
 OPEN_MAX = 50
 TITLE_MAX = 120
@@ -204,7 +205,9 @@ def _stored_row(r: object) -> bool:
 
 
 def _load_strict() -> list[dict]:
-    unreadable = FollowupError(503, "HQ's follow-ups could not be read")
+    unreadable = FollowupError(
+        503, said("HQ's follow-ups could not be read", "errorsHq.followups.unreadable")
+    )
     try:
         data = path().read_bytes()
     except FileNotFoundError:
@@ -515,9 +518,16 @@ def add(
 def _open_row(rows: list[dict], fid: object) -> dict:
     row = next((r for r in rows if r["id"] == fid), None)
     if row is None:
-        raise FollowupError(404, "no such follow-up")
+        raise FollowupError(404, said("no such follow-up", "errorsHq.followups.noSuch"))
     if row["state"] != OPEN:
-        raise FollowupError(409, f"that follow-up is already {row['state']}")
+        raise FollowupError(
+            409,
+            said(
+                f"that follow-up is already {row['state']}",
+                "errorsHq.followups.alreadyClosed",
+                state=str(row["state"]),
+            ),
+        )
     return row
 
 
@@ -596,7 +606,10 @@ def close(
     with _locked() as rows:
         row = _open_row(rows, fid)
         if revision is not None and revision != row["revision"]:
-            raise FollowupError(409, "that follow-up changed since; read it again")
+            raise FollowupError(
+                409,
+                said("that follow-up changed since; read it again", "errorsHq.followups.changed"),
+            )
         row["state"] = how
         row["next_look"] = None
         row["revision"] += 1

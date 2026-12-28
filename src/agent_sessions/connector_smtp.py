@@ -42,8 +42,9 @@ from email import policy as email_policy
 from email.message import EmailMessage
 from urllib.parse import urlsplit
 
-from . import brand, connector_http, error_text, net_vetting
+from . import connector_http, error_text, net_vetting
 from .connector_http import Bound, ConnectorError
+from .error_text import said
 
 COMMAND_TIMEOUT_S = 10.0
 SESSION_DEADLINE_S = 60.0
@@ -130,7 +131,10 @@ def _target(origin: str) -> tuple[str, str, int]:
     """``(scheme, host, port)`` of a stored ``smtps://`` / ``smtp://`` origin."""
     parts = urlsplit(origin)
     if parts.scheme not in DEFAULT_PORTS or not parts.hostname:
-        raise ConnectorError("refused", "not a mail server origin")
+        raise ConnectorError(
+            "refused",
+            said("not a mail server origin", "errorsConnectorAdapters.shared.notMailOrigin"),
+        )
     return parts.scheme, parts.hostname, parts.port or DEFAULT_PORTS[parts.scheme]
 
 
@@ -146,7 +150,14 @@ async def _vet(host: str, port: int) -> str:
                 policy=net_vetting.TOKEN_HTTPS_OR_LOOPBACK,
             )
     except TimeoutError:
-        raise ConnectorError("timeout", f"{host} could not be resolved in time") from None
+        raise ConnectorError(
+            "timeout",
+            said(
+                f"{host} could not be resolved in time",
+                "errorsConnectorAdapters.smtp.notResolved",
+                host=str(host),
+            ),
+        ) from None
     return dest.address
 
 
@@ -309,10 +320,14 @@ def _probe_session(scheme: str, address: str, host: str, port: int, account: str
         except (OSError, smtplib.SMTPException):
             pass
     except _Fail as e:
-        raise ConnectorError(e.code, _detail(e.code) or f"{host} refused") from None
+        refused = said(f"{host} refused", "errorsConnectorAdapters.smtp.hostRefused", host=host)
+        raise ConnectorError(e.code, _detail(e.code) or refused) from None
     except (OSError, smtplib.SMTPException) as e:
         code = _pre_code(e, watch)
-        raise ConnectorError(code, _detail(code) or f"{host} could not be reached") from None
+        unreached = said(
+            f"{host} could not be reached", "errorsConnectorAdapters.smtp.hostUnreached", host=host
+        )
+        raise ConnectorError(code, _detail(code) or unreached) from None
     finally:
         watch.cancel()
         client.close()
@@ -414,10 +429,13 @@ _DETAILS = {
 }
 
 
+_WORDS = error_text.Words("errorsConnectorAdapters.smtp.", _DETAILS)
+
+
 def _detail(code: str) -> str | None:
-    """What ``code`` means in the operator's words, the product named at use (#2551 W1)."""
-    text = _DETAILS.get(code)
-    return brand.named(text) if text else None
+    """What ``code`` means in the operator's words, the product named at use (#2551 W1), in
+    the reader's language at the route (#2614 L2 F)."""
+    return _WORDS.get(code)
 
 
 # ---- the entry points ----------------------------------------------------------------------------
@@ -439,23 +457,39 @@ def _credential(bound: Bound, *, for_send: bool) -> tuple[dict, str, str]:
             destination=bound.destination,
         )
     except store.NotFound:
-        raise ConnectorError("stale", "the connector was removed") from None
+        raise ConnectorError(
+            "stale", said("the connector was removed", "errorsConnectors.http.connectorRemoved")
+        ) from None
     except store.Refused as e:
         raise ConnectorError(e.code, error_text.of(e)) from None
     except store.StoreUnreadable as e:
         raise ConnectorError("store_unreadable", error_text.of(e)) from None
     if inst["origin"] != bound.origin or "sender" not in inst:
-        raise ConnectorError("stale", "the connector changed since this was asked")
+        raise ConnectorError(
+            "stale",
+            said(
+                "the connector changed since this was asked",
+                "errorsConnectors.http.connectorChangedSinceAsked",
+            ),
+        )
     account = inst.get("account") or ""
     if not account:
-        raise ConnectorError("needs_account", "the connector's account needs to be entered")
+        raise ConnectorError(
+            "needs_account",
+            said(
+                "the connector's account needs to be entered",
+                "errorsConnectors.http.connectorAccountNeedsEntered",
+            ),
+        )
     return inst, account, password
 
 
 async def probe(bound: Bound) -> dict:
     """Save and test: connect, TLS, AUTH, QUIT, sending nothing. The login is the account."""
     if bound.adapter != "smtp":
-        raise ConnectorError("refused", "not a mail connector")
+        raise ConnectorError(
+            "refused", said("not a mail connector", "errorsConnectorAdapters.smtp.notMail")
+        )
     scheme, host, port = _target(bound.origin)
     address = await _vet(host, port)
     _inst, account, password = await asyncio.to_thread(_credential, bound, for_send=False)

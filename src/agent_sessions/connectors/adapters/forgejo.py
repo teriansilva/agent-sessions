@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from ... import connector_http
 from ...connector_http import Bound, ConnectorError
+from ...error_text import said
 from .common import (
     BRANCH_MAX,
     CHECKS_KEPT,
@@ -73,11 +74,23 @@ async def _get(bound: Bound, path: str, params: dict | None = None) -> object:
 async def probe(bound: Bound) -> dict:
     user = await _get(bound, "/api/v1/user")
     if not isinstance(user, dict) or not isinstance(user.get("login"), str):
-        raise ConnectorError("bad_reply", "the forge did not answer as Forgejo does")
+        raise ConnectorError(
+            "bad_reply",
+            said(
+                "the forge did not answer as Forgejo does",
+                "errorsConnectorAdapters.forgejo.notForgejo",
+            ),
+        )
     page = await _get(bound, "/api/v1/repos/search", {"limit": SEARCH_LIMIT})
     data = page.get("data") if isinstance(page, dict) else None
     if not isinstance(data, list):
-        raise ConnectorError("bad_reply", "the forge did not answer as Forgejo does")
+        raise ConnectorError(
+            "bad_reply",
+            said(
+                "the forge did not answer as Forgejo does",
+                "errorsConnectorAdapters.forgejo.notForgejo",
+            ),
+        )
     return {"login": user["login"], "repos": len(data)}
 
 

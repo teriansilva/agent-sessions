@@ -175,3 +175,6 @@ def test_english_error_literals_in_routes_only_go_down():
     # Connectors, voice, AI review and HQ's settings' (#2614 L2 F).
     for f in ("connectors", "voice", "ai_review", "hq_authority", "hq_initiative"):
         assert now.get(f"routes/{f}.py", 0) == 0, f
+    # HQ's own refusals (#2614 L2 F): the conversation, turn, card and HQ routes.
+    for f in ("ask", "hq_contacts", "hq_dispatches", "hq_proactive", "hq_safeguards"):
+        assert now.get(f"routes/{f}.py", 0) == 0, f

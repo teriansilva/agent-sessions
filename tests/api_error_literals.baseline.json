@@ -1,6 +1,5 @@
 {
   "routes/artifacts.py": 5,
-  "routes/ask.py": 2,
   "routes/brand.py": 1,
   "routes/hooks.py": 5,
   "routes/sessions.py": 1,

@@ -30,6 +30,8 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from .error_text import said
+
 #: What a turn or the pref says when no contact speaks: plain HQ, no persona message.
 OFF = "off"
 #: The pref's daily pick. Resolved by the CLIENT for a turn (a fixed 13-day cycle over the UTC day,
@@ -558,7 +560,7 @@ def _with_contacts(doc: dict, contacts: list[dict], order: list[str] | None = No
 def _clean_fields(fields: dict) -> dict:
     extra = sorted(set(fields) - set(FIELDS))
     if extra:
-        raise ContactError(extra[0], "is not a contact field")
+        raise ContactError(extra[0], said("is not a contact field", "errorsHq.contacts.notAField"))
     return dict(fields)
 
 
@@ -588,7 +590,14 @@ def create(fields: dict, media: dict[str, bytes | None] | None = None):
 
         taken = {c["id"] for c in own} | set(pack_ids)
         if len(taken) >= brand.CONTACTS_MAX:
-            raise ContactError("hq.contacts", f"may hold at most {brand.CONTACTS_MAX} contacts")
+            raise ContactError(
+                "hq.contacts",
+                said(
+                    f"may hold at most {brand.CONTACTS_MAX} contacts",
+                    "errorsHq.contacts.tooMany",
+                    max=str(brand.CONTACTS_MAX),
+                ),
+            )
         cid = new_id(str(fields.get("name") or ""), taken)
         made.append(cid)
         entry = {"id": cid, **fields}
@@ -608,7 +617,11 @@ def patch(contact_id: str, fields: dict, media: dict[str, bytes | None] | None =
 
         ids = [c["id"] for c in own]
         if contact_id not in ids and contact_id not in pack_ids:
-            raise ContactError("contact", "is not one of the brand's contacts", 404)
+            raise ContactError(
+                "contact",
+                said("is not one of the brand's contacts", "errorsHq.contacts.notAContact"),
+                404,
+            )
         if contact_id in ids:
             own = [{**c, **fields} if c["id"] == contact_id else c for c in own]
         else:
@@ -630,9 +643,18 @@ def delete(contact_id: str):
         if contact_id not in ids:
             if contact_id in pack_ids:
                 raise ContactError(
-                    "contact", "comes from the brand pack; it can't be removed here", 409
+                    "contact",
+                    said(
+                        "comes from the brand pack; it can't be removed here",
+                        "errorsHq.contacts.fromPack",
+                    ),
+                    409,
                 )
-            raise ContactError("contact", "is not one of the brand's contacts", 404)
+            raise ContactError(
+                "contact",
+                said("is not one of the brand's contacts", "errorsHq.contacts.notAContact"),
+                404,
+            )
         own = [c for c in own if c["id"] != contact_id]
         files = {brand.contact_asset(contact_id, k): None for k in brand.CONTACT_MEDIA}
         order = doc.get("hq", {}).get("order") if isinstance(doc.get("hq"), dict) else None
@@ -646,12 +668,15 @@ def delete(contact_id: str):
 def reorder(ids: list[str]):
     """The brand contacts' order: exactly the brand's contact ids, each once."""
     if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
-        raise ContactError("order", "must list contact ids")
+        raise ContactError("order", said("must list contact ids", "errorsHq.contacts.orderIds"))
 
     def change(doc, own, pack_ids):
         have = {c["id"] for c in own} | set(pack_ids)
         if len(set(ids)) != len(ids) or set(ids) != have:
-            raise ContactError("order", "must list each of the brand's contacts once")
+            raise ContactError(
+                "order",
+                said("must list each of the brand's contacts once", "errorsHq.contacts.orderEach"),
+            )
         return _with_contacts(doc, own, list(ids)), {}
 
     return save_contacts(change)
@@ -660,7 +685,9 @@ def reorder(ids: list[str]):
 def set_generals(on: bool):
     """Turn the Generals package on or off. Nothing is deleted either way."""
     if not isinstance(on, bool):
-        raise ContactError("generals", "must be true or false")
+        raise ContactError(
+            "generals", said("must be true or false", "errorsHq.contacts.generalsBool")
+        )
 
     def change(doc, own, pack_ids):
         hq = dict(doc.get("hq") or {})

@@ -48,6 +48,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from . import ask_store, brand, card_text, i18n, native_containment, template_secrets
+from .error_text import said
 
 log = logging.getLogger(__name__)
 _m = card_text.msg
@@ -1116,7 +1117,13 @@ async def decide_locked(cid: str, row: dict, fd: int, decision: str) -> tuple[in
             )
             return 200, view(done or row)
         if decision != "confirm":
-            raise ask_proposals.ProposalError(422, "a command is confirmed or dismissed")
+            raise ask_proposals.ProposalError(
+                422,
+                said(
+                    "a command is confirmed or dismissed",
+                    "errorsHqCards.decide.commandConfirmedOrDismissed",
+                ),
+            )
         status, out, task = await _run_locked(cid, row, fd)
         handed = task is not None
         return status, out
@@ -1163,7 +1170,9 @@ async def _run_locked(cid: str, row: dict, fd: int, act=None):
     if done is None:
         if act is not None:
             raise hq_acts.Waits("the card is no longer tracked")
-        raise ask_proposals.ProposalError(404, "no such proposal")
+        raise ask_proposals.ProposalError(
+            404, said("no such proposal", "errorsChat.edits.suchProposal")
+        )
     op, label, title = _act_names(row)
     if act is not None and not await asyncio.to_thread(
         act.claimed, done, cid, op=op, label=label, title=title

@@ -49,6 +49,7 @@ import asyncio
 import contextlib
 
 from . import card_text
+from .error_text import said
 
 _c = card_text.msg
 
@@ -907,9 +908,9 @@ async def bindable(mid: object) -> str:
     from . import missions
 
     if not isinstance(mid, str) or not missions.MISSION_ID_RE.match(mid):
-        return "mission must be a mission id"
+        return said("mission must be a mission id", "errorsHq.mission.missionId")
     try:
         m = await missions.run_admitted(lambda: missions.get_mission(mid, events_limit=1))
     except missions.MissionError:
-        return "the mission could not be read just now"
-    return "" if m is not None else "no such mission"
+        return said("the mission could not be read just now", "errorsHq.mission.missionUnreadable")
+    return "" if m is not None else said("no such mission", "errorsHq.mission.noSuchMission")

@@ -33,6 +33,7 @@ from urllib.parse import unquote, urlsplit
 
 from ... import connector_http
 from ...connector_http import Bound, ConnectorError
+from ...error_text import said
 from .common import DIR_MAX, FILE_MAX_BYTES, SEARCH_LIMIT, seg, text, valid_path
 
 DAV = "{DAV:}"
@@ -56,13 +57,22 @@ TEXT_TYPES = frozenset(
 
 def _root(principal: str) -> str:
     if not principal or "/" in principal:
-        raise ConnectorError("needs_test", "test the connector first: its user is not known")
+        raise ConnectorError(
+            "needs_test",
+            said(
+                "test the connector first: its user is not known",
+                "errorsConnectorAdapters.shared.testFirst",
+            ),
+        )
     return DAV_ROOT + seg(principal)
 
 
 def _dav_path(principal: str, path: str, *, folder: bool) -> str:
     if not valid_path(path):
-        raise ConnectorError("refused", "not a path in your files")
+        raise ConnectorError(
+            "refused",
+            said("not a path in your files", "errorsConnectorAdapters.nextcloud.notInFiles"),
+        )
     base = _root(principal)
     if path == "":
         return base + "/"
@@ -102,7 +112,13 @@ def _entries(root_el, principal: str, folder: str) -> list[dict]:
     under this account's own root, never the folder itself, at most ``DIR_MAX`` (`listing` says
     whether that cap cut it)."""
     if root_el.tag != f"{DAV}multistatus":
-        raise ConnectorError("bad_reply", "the server did not answer as WebDAV does")
+        raise ConnectorError(
+            "bad_reply",
+            said(
+                "the server did not answer as WebDAV does",
+                "errorsConnectorAdapters.nextcloud.notWebdav",
+            ),
+        )
     prefix = DAV_ROOT + principal + "/"
     out: list[dict] = []
     for response in root_el.findall(f"{DAV}response"):
@@ -147,7 +163,13 @@ def _size(response) -> int:
     if raw == "":
         return 0
     if not (raw.isascii() and raw.isdigit()) or len(raw) > SIZE_DIGITS_MAX:
-        raise ConnectorError("bad_reply", "the server reported a file size that is not a size")
+        raise ConnectorError(
+            "bad_reply",
+            said(
+                "the server reported a file size that is not a size",
+                "errorsConnectorAdapters.nextcloud.badSize",
+            ),
+        )
     return int(raw)
 
 
@@ -169,7 +191,13 @@ def _ocs_data(reply: object) -> dict:
     ocs = reply.get("ocs") if isinstance(reply, dict) else None
     data = ocs.get("data") if isinstance(ocs, dict) else None
     if not isinstance(data, dict):
-        raise ConnectorError("bad_reply", "the address did not answer as Nextcloud does")
+        raise ConnectorError(
+            "bad_reply",
+            said(
+                "the address did not answer as Nextcloud does",
+                "errorsConnectorAdapters.shared.notNextcloud",
+            ),
+        )
     return data
 
 
@@ -179,7 +207,13 @@ async def probe(bound: Bound) -> dict:
     data = _ocs_data(me)
     uid = data.get("id") if isinstance(data, dict) else None
     if not isinstance(uid, str) or not uid or "/" in uid or len(uid) > 64:
-        raise ConnectorError("bad_reply", "the address did not answer as Nextcloud does")
+        raise ConnectorError(
+            "bad_reply",
+            said(
+                "the address did not answer as Nextcloud does",
+                "errorsConnectorAdapters.shared.notNextcloud",
+            ),
+        )
     entries = _entries(await _propfind(bound, _root(uid) + "/", "1"), uid, "")
     return {"login": uid, "repos": len(entries)}
 
@@ -274,7 +308,13 @@ async def read_file(bound: Bound, path: str) -> dict:
 def _entries_self(root_el) -> dict:
     """A Depth:0 reply: the one resource's own properties."""
     if root_el.tag != f"{DAV}multistatus":
-        raise ConnectorError("bad_reply", "the server did not answer as WebDAV does")
+        raise ConnectorError(
+            "bad_reply",
+            said(
+                "the server did not answer as WebDAV does",
+                "errorsConnectorAdapters.nextcloud.notWebdav",
+            ),
+        )
     response = root_el.find(f"{DAV}response")
     if response is None:
         raise ConnectorError("not_found", "no such file")
@@ -326,10 +366,22 @@ async def facts(bound: Bound, path: str) -> dict | None:
             return None
         raise
     if root_el.tag != f"{DAV}multistatus":
-        raise ConnectorError("bad_reply", "the server did not answer as WebDAV does")
+        raise ConnectorError(
+            "bad_reply",
+            said(
+                "the server did not answer as WebDAV does",
+                "errorsConnectorAdapters.nextcloud.notWebdav",
+            ),
+        )
     response = root_el.find(f"{DAV}response")
     if response is None:
-        raise ConnectorError("bad_reply", "the server did not answer as WebDAV does")
+        raise ConnectorError(
+            "bad_reply",
+            said(
+                "the server did not answer as WebDAV does",
+                "errorsConnectorAdapters.nextcloud.notWebdav",
+            ),
+        )
     rt = _prop(response, "resourcetype")
     is_dir = rt is not None and rt.find(f"{DAV}collection") is not None
     etag = _text_of(response, "getetag")
@@ -353,7 +405,10 @@ async def _operation(bound: Bound, paths: tuple[str, ...], work, gate=None) -> d
     """Run ``work(bound, sent)`` on a binding for exactly ``paths``, alone on its connector and
     under the one deadline."""
     if not all(p and valid_path(p) for p in paths):
-        raise ConnectorError("refused", "not a path in your files")
+        raise ConnectorError(
+            "refused",
+            said("not a path in your files", "errorsConnectorAdapters.nextcloud.notInFiles"),
+        )
     if bound.instance_id in _BUSY:
         raise ConnectorError("busy", "another file is being filed there right now")
     _BUSY.add(bound.instance_id)
@@ -553,7 +608,13 @@ async def _look(bound: Bound, path: str, depth: str):
         reply="xml",
     )
     if root_el.tag != f"{DAV}multistatus":
-        raise ConnectorError("bad_reply", "the server did not answer as WebDAV does")
+        raise ConnectorError(
+            "bad_reply",
+            said(
+                "the server did not answer as WebDAV does",
+                "errorsConnectorAdapters.nextcloud.notWebdav",
+            ),
+        )
     return root_el
 
 
@@ -582,7 +643,13 @@ async def subfolders(bound: Bound, path: str) -> dict:
     if path:
         state = await folder_state(bound, path)
         if state["gone"]:
-            raise ConnectorError("not_found", "that folder isn't there any more")
+            raise ConnectorError(
+                "not_found",
+                said(
+                    "that folder isn't there any more",
+                    "errorsConnectorAdapters.nextcloud.folderGone",
+                ),
+            )
         shared = state["shared"]
     root_el = await _look(bound, path, "1")
     out = []

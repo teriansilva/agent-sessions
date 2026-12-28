@@ -22,6 +22,7 @@ import re
 
 from ... import brand, connector_http
 from ...connector_http import Bound, ConnectorError
+from ...error_text import said
 from .common import text
 
 UPDATES_LIMIT = 100
@@ -51,15 +52,25 @@ async def _get(bound: Bound, method: str, params: dict | None = None) -> object:
         if e.status == 409:
             raise ConnectorError(
                 "webhook_active",
-                brand.named(
-                    "This bot has a webhook, so {product} can't see its chats. Use a separate "
-                    "bot for {product}."
+                said(
+                    brand.named(
+                        "This bot has a webhook, so {product} can't see its chats. Use a "
+                        "separate bot for {product}."
+                    ),
+                    "errorsConnectorAdapters.telegram.webhookActive",
+                    product=brand.current().name,
                 ),
                 status=409,
             ) from None
         raise
     if not isinstance(got, dict) or got.get("ok") is not True:
-        raise ConnectorError("bad_reply", "the address did not answer as Telegram does")
+        raise ConnectorError(
+            "bad_reply",
+            said(
+                "the address did not answer as Telegram does",
+                "errorsConnectorAdapters.telegram.notTelegram",
+            ),
+        )
     return got.get("result")
 
 
@@ -67,7 +78,10 @@ async def probe(bound: Bound) -> dict:
     me = await _get(bound, "getMe")
     username = me.get("username") if isinstance(me, dict) else None
     if not isinstance(username, str) or not me.get("is_bot"):
-        raise ConnectorError("bad_reply", "that token does not belong to a bot")
+        raise ConnectorError(
+            "bad_reply",
+            said("that token does not belong to a bot", "errorsConnectorAdapters.telegram.notABot"),
+        )
     return {"login": username, "repos": 0}
 
 

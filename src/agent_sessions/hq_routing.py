@@ -37,6 +37,7 @@ import re
 import uuid
 
 from . import prompts
+from .error_text import said
 
 #: HQ-driven sessions `route_options` looks up: the newest by when HQ began driving them. Each is
 #: one ``GET /api/sessions/{key}`` (a single session's row), run together.
@@ -328,7 +329,12 @@ def admit_answer(
         entity = projects.load().get(pid)
         if entity is None or entity.archived:
             if not written:
-                raise AnswerRefused("that project is no longer available — pick another")
+                raise AnswerRefused(
+                    said(
+                        "that project is no longer available — pick another",
+                        "errorsHq.turn.projectGone",
+                    )
+                )
             pid = None
     asked = next(
         (

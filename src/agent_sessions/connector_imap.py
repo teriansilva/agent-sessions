@@ -44,6 +44,7 @@ from urllib.parse import urlsplit
 
 from . import connector_smtp, error_text, mail_parse, prompts
 from .connector_http import Bound, ConnectorError
+from .error_text import said
 
 COMMAND_TIMEOUT_S = 20.0
 DEFAULT_PORTS = {"imaps": 993, "imap": 143}
@@ -86,6 +87,11 @@ _DETAILS = {
     "gone": "that message is no longer there; list the folder again",
     "unreadable": "that message can't be read here",
 }
+#: The same words as the operator's page reads them (#2614 L2 F): a test's or a folder list's
+#: refusal. ``folder_off`` is HQ's alone (`prompts.for_model`), so it stays out.
+_WORDS = error_text.Words(
+    "errorsConnectorAdapters.imap.", {k: v for k, v in _DETAILS.items() if k != "folder_off"}
+)
 
 
 class _Fail(Exception):
@@ -290,7 +296,10 @@ def _tokens(chunks: list) -> list:
 def _target(origin: str) -> tuple[str, str, int]:
     parts = urlsplit(origin)
     if parts.scheme not in DEFAULT_PORTS or not parts.hostname:
-        raise ConnectorError("refused", "not a mail server origin")
+        raise ConnectorError(
+            "refused",
+            said("not a mail server origin", "errorsConnectorAdapters.shared.notMailOrigin"),
+        )
     return parts.scheme, parts.hostname, parts.port or DEFAULT_PORTS[parts.scheme]
 
 
@@ -389,7 +398,7 @@ def _run(target, address: str, account: str, password: str, work):
         watch.cancel()
         if c is not None:
             c.sock.close()
-    raise ConnectorError(code, _DETAILS[code]) from None
+    raise ConnectorError(code, _WORDS[code] if code in _WORDS else _DETAILS[code]) from None
 
 
 def _credential(bound: Bound, *, for_read: bool, folders: tuple[str, ...]) -> tuple[str, str]:
@@ -399,24 +408,40 @@ def _credential(bound: Bound, *, for_read: bool, folders: tuple[str, ...]) -> tu
     try:
         inst, password = store.token_for(bound.instance_id, bound.generation, for_read=for_read)
     except store.NotFound:
-        raise ConnectorError("stale", "the connector was removed") from None
+        raise ConnectorError(
+            "stale", said("the connector was removed", "errorsConnectors.http.connectorRemoved")
+        ) from None
     except store.Refused as e:
         raise ConnectorError(e.code, error_text.of(e)) from None
     except store.StoreUnreadable as e:
         raise ConnectorError("store_unreadable", error_text.of(e)) from None
     if inst["origin"] != bound.origin or "folders" not in inst:
-        raise ConnectorError("stale", "the connector changed since this was asked")
+        raise ConnectorError(
+            "stale",
+            said(
+                "the connector changed since this was asked",
+                "errorsConnectors.http.connectorChangedSinceAsked",
+            ),
+        )
     if not set(folders) <= {f["name"] for f in inst["folders"]}:
         # Said to HQ, which asked for the folder: the server's words, rendered (#2662).
         raise ConnectorError("folder_off", prompts.for_model(_DETAILS["folder_off"]))
     if not inst.get("account"):
-        raise ConnectorError("needs_account", "the connector's account needs to be entered")
+        raise ConnectorError(
+            "needs_account",
+            said(
+                "the connector's account needs to be entered",
+                "errorsConnectors.http.connectorAccountNeedsEntered",
+            ),
+        )
     return inst["account"], password
 
 
 async def _session(bound: Bound, work, *, for_read: bool = True, folders: tuple[str, ...] = ()):
     if bound.adapter != "imap":
-        raise ConnectorError("refused", "not a mailbox connector")
+        raise ConnectorError(
+            "refused", said("not a mailbox connector", "errorsConnectorAdapters.imap.notMailbox")
+        )
     target = _target(bound.origin)
     address = await connector_smtp._vet(target[1], target[2])
     account, password = await asyncio.to_thread(

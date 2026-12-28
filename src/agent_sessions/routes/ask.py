@@ -68,6 +68,7 @@ from .. import (
     ask_steps,
     ask_store,
     card_text,
+    error_text,
     hq_batches,
     hq_contacts,
     hq_subagents,
@@ -75,9 +76,11 @@ from .. import (
     hq_tasks,
     i18n,
     prefs,
+    view_text,
     voice_calls,
 )
-from ..api_errors import api_error, request_language
+from ..api_errors import ApiError, api_error, request_language
+from ..error_text import said, said_around
 
 # The latest `seen` time a client may send (2100-01-01): any later or unbounded value is refused.
 _MAX_TS = 4_102_444_800
@@ -98,6 +101,25 @@ def _shown(body: object, request: Request) -> object:
     return card_text.localize(body, lang)
 
 
+def _localized(body: object, request: Request) -> object:
+    """``body``'s refusals in the reader's language (#2614 L2 F): English for HQ's in-process
+    calls, so what HQ and a call read stays the words it always was."""
+    try:
+        lang = request_language(request)
+    except Exception:  # noqa: BLE001 — an unreadable pref shows the English, never a 500
+        lang = i18n.SOURCE
+    return view_text.localize(body, lang)
+
+
+def _said(body: dict, request: Request, status: int) -> JSONResponse:
+    return JSONResponse(_localized(body, request), status_code=status)
+
+
+def _refused(e: Exception, request: Request) -> JSONResponse:
+    """``ask_store.StoreRefused``: 503, its words in the reader's language."""
+    return _said({"detail": error_text.of(e)}, request, 503)
+
+
 class _UploadMalformed(Exception):
     """The multipart request is malformed in a way the operator should see named."""
 
@@ -115,15 +137,23 @@ async def _read_one_attachment(request: Request) -> tuple[str, bytes, bool]:
     as a secret when it is ``1``); any other field is ignored apart from its size."""
     ctype, params = parse_options_header(request.headers.get("content-type", ""))
     if ctype != b"multipart/form-data":
-        raise _UploadMalformed("this route takes a multipart upload")
+        raise _UploadMalformed(
+            said("this route takes a multipart upload", "errorsHq.upload.notMultipart")
+        )
     boundary = params.get(b"boundary")
     if not boundary:
-        raise _UploadMalformed("the multipart request has no boundary")
+        raise _UploadMalformed(
+            said("the multipart request has no boundary", "errorsHq.upload.noBoundary")
+        )
     declared = request.headers.get("content-length")
     if declared and declared.isdigit() and int(declared) > _MAX_REQUEST_BYTES:
         raise ask_attachments.AttachmentRefused(
-            f"that file is larger than the limit "
-            f"({ask_attachments.MAX_FILE_BYTES // (1024 * 1024)} MB)",
+            said(
+                f"that file is larger than the limit "
+                f"({ask_attachments.MAX_FILE_BYTES // (1024 * 1024)} MB)",
+                "errorsHq.attachments.fileTooLarge",
+                mb=str(ask_attachments.MAX_FILE_BYTES // (1024 * 1024)),
+            ),
             status=413,
         )
 
@@ -167,7 +197,7 @@ async def _read_one_attachment(request: Request) -> tuple[str, bytes, bool]:
             if state["saw"]:
                 # ONE file per request — a second file part must never stream into the first
                 # part's buffer (fileupload.py measured that failure mode).
-                raise _UploadMalformed("only one file per request")
+                raise _UploadMalformed(said("only one file per request", "errorsHq.upload.oneFile"))
             state["saw"] = True
 
     def on_end() -> None:
@@ -181,15 +211,21 @@ async def _read_one_attachment(request: Request) -> tuple[str, bytes, bool]:
             # The bound: charged BEFORE accepted. An under-declaring client gains nothing.
             if state["total"] + len(chunk) > ask_attachments.MAX_FILE_BYTES:
                 raise ask_attachments.AttachmentRefused(
-                    f"that file is larger than the limit "
-                    f"({ask_attachments.MAX_FILE_BYTES // (1024 * 1024)} MB)",
+                    said(
+                        f"that file is larger than the limit "
+                        f"({ask_attachments.MAX_FILE_BYTES // (1024 * 1024)} MB)",
+                        "errorsHq.attachments.fileTooLarge",
+                        mb=str(ask_attachments.MAX_FILE_BYTES // (1024 * 1024)),
+                    ),
                     status=413,
                 )
             state["total"] += len(chunk)
             state["buf"] += chunk
         else:
             if len(state["field"]) + len(chunk) > _MAX_FIELD_BYTES:
-                raise _UploadMalformed("an upload field is too large")
+                raise _UploadMalformed(
+                    said("an upload field is too large", "errorsHq.upload.fieldTooLarge")
+                )
             state["field"] += chunk
             if state["part"] == b"secret":
                 state["secret"] += chunk
@@ -212,7 +248,8 @@ async def _read_one_attachment(request: Request) -> tuple[str, bytes, bool]:
             total += len(chunk)
             if total > _MAX_REQUEST_BYTES:
                 raise ask_attachments.AttachmentRefused(
-                    "that upload is larger than the limit", status=413
+                    said("that upload is larger than the limit", "errorsHq.upload.tooLarge"),
+                    status=413,
                 )
             parser.write(chunk)
     except _UploadMalformed:
@@ -220,17 +257,23 @@ async def _read_one_attachment(request: Request) -> tuple[str, bytes, bool]:
     except ask_attachments.AttachmentRefused:
         raise  # a cap refusal keeps its own status (413 stays 413)
     except Exception as e:
-        raise _UploadMalformed("the upload could not be read") from e
+        raise _UploadMalformed(
+            said("the upload could not be read", "errorsHq.upload.unreadable")
+        ) from e
     # The terminal boundary is REQUIRED (#1720 round 9): a transfer cut mid-body or missing
     # its closing boundary used to be accepted as a complete file — silently truncating
     # whatever was uploaded. Only `on_end` proves the parse reached the closing boundary.
     if not state["ended"]:
-        raise _UploadMalformed("the upload ended early — the file was not fully sent")
+        raise _UploadMalformed(
+            said(
+                "the upload ended early — the file was not fully sent", "errorsHq.upload.endedEarly"
+            )
+        )
     if not state["buf"]:
-        raise _UploadMalformed("no file part in the request")
+        raise _UploadMalformed(said("no file part in the request", "errorsHq.upload.noFilePart"))
     secret = bytes(state["secret"]).strip()
     if secret not in (b"", b"0", b"1"):
-        raise _UploadMalformed("secret is 1 or 0")
+        raise _UploadMalformed(said("secret is 1 or 0", "errorsHq.upload.secretFlag"))
     return state["name"], bytes(state["buf"]), secret == b"1"
 
 
@@ -359,9 +402,6 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
     def _missing(cid: str) -> JSONResponse:
         raise api_error(404, "errors.ask.noSuchConversation")
 
-    def _refused(e: ask_store.StoreRefused) -> JSONResponse:
-        return JSONResponse({"detail": str(e)}, status_code=503)
-
     @app.get("/api/ask/conversations")
     async def list_conversations(_: str = Depends(logged_in)) -> JSONResponse:
         def read() -> list[dict]:
@@ -377,7 +417,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
 
     @app.post("/api/ask/conversations")
     async def create_conversation(
-        _user: str = Depends(logged_in), _csrf: None = Depends(csrf_guard)
+        request: Request, _user: str = Depends(logged_in), _csrf: None = Depends(csrf_guard)
     ) -> JSONResponse:
         def make() -> str:
             ask_store.sweep()
@@ -386,7 +426,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         try:
             cid = await asyncio.to_thread(make)
         except ask_store.StoreRefused as e:
-            return _refused(e)
+            return _refused(e, request)
         return JSONResponse(_conversation_body(cid, []), status_code=201)
 
     @app.get("/api/ask/conversations/{cid}")
@@ -403,13 +443,16 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         except ask_store.ConversationNotFound:
             return _missing(cid)
         except ask_store.StoreRefused as e:
-            return _refused(e)
+            return _refused(e, request)
         body = await asyncio.to_thread(_conversation_body, cid, records, cards)
         return JSONResponse(_shown(body, request), headers={"Cache-Control": "no-store"})
 
     @app.delete("/api/ask/conversations/{cid}")
     async def delete_conversation(
-        cid: str, _user: str = Depends(logged_in), _csrf: None = Depends(csrf_guard)
+        cid: str,
+        request: Request,
+        _user: str = Depends(logged_in),
+        _csrf: None = Depends(csrf_guard),
     ) -> JSONResponse:
         if not ask_store.valid_cid(cid):
             return _missing(cid)
@@ -418,7 +461,10 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         except ask_store.ConversationNotFound:
             return _missing(cid)
         except ask_store.ConversationBusy as e:
-            return JSONResponse({"detail": f"{e} — try again once it settles"}, status_code=409)
+            busy = said_around(
+                f"{e} — try again once it settles", "errorsHq.store.tryOnceSettled", "reason", e
+            )
+            return _said({"detail": busy}, request, 409)
         except ask_store.ConversationNotDeleted:
             raise api_error(503, "errors.ask.notDeleted") from None
         return JSONResponse({"deleted": True, "id": cid})
@@ -468,7 +514,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             why = await ask_mission.bindable(mission)
             if why:
                 status = 404 if why == "no such mission" else 503 if "just now" in why else 422
-                return JSONResponse({"detail": why}, status_code=status)
+                return _said({"detail": why}, request, status)
         # HQ's own suggestions this message was written from (#2850): ids only. What they carry is
         # read from HQ's record, and an id it doesn't know counts as the strictest.
         suggestions = body.get("suggestions")
@@ -507,9 +553,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         except ask_store.ConversationNotFound:
             return _missing(cid)
         except ask_store.StoreRefused as e:
-            return _refused(e)
+            return _refused(e, request)
         except ask_orchestrator.TurnError as e:
-            return JSONResponse({"detail": e.detail, **e.extra}, status_code=e.status)
+            return _said({"detail": e.detail, **e.extra}, request, e.status)
         if suggestions:  # sent: the page doesn't offer it again
             await asyncio.to_thread(hq_suggestions.used, suggestions)
         call = voice_calls.REGISTRY.current
@@ -568,7 +614,10 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             try:
                 view = task.result()
             except Exception:  # noqa: BLE001 — the 200 is already on the wire
-                yield _ndjson({"type": "error", "status": 500, "detail": "the turn failed"})
+                failed = said("the turn failed", "errorsHq.turn.failed")
+                yield _ndjson(
+                    _localized({"type": "error", "status": 500, "detail": failed}, request)
+                )
                 return
             yield _ndjson(_shown({"type": "turn", "status": 200, "turn": view}, request))
         finally:
@@ -620,7 +669,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         except ask_store.ConversationNotFound:
             return _missing(cid)
         except ask_store.StoreRefused as e:
-            return _refused(e)
+            return _refused(e, request)
 
         def view() -> dict | None:
             views = [t for t in ask_orchestrator.turn_views(records) if t["turn_id"] == turn_id]
@@ -638,7 +687,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         )
 
     @app.get("/api/ask/conversations/{cid}/subagents")
-    async def conversation_subagents(cid: str, _user: str = Depends(logged_in)) -> JSONResponse:
+    async def conversation_subagents(
+        cid: str, request: Request, _user: str = Depends(logged_in)
+    ) -> JSONResponse:
         """The conversation's subagents for its group panel (#2398): every spawn handle's outcome
         and, for a started one, its session's state and driver. Server facts and labels."""
         from .. import hq_subagents
@@ -650,7 +701,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         except ask_store.ConversationNotFound:
             return _missing(cid)
         except ask_store.StoreRefused as e:
-            return _refused(e)
+            return _refused(e, request)
         return JSONResponse({"subagents": rows}, headers={"Cache-Control": "no-store"})
 
     @app.post("/api/ask/conversations/{cid}/subagents/{turn_id}/{handle}/cancel")
@@ -682,7 +733,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         except ask_store.ConversationNotFound:
             return _missing(cid)
         except ask_store.StoreRefused as e:
-            return _refused(e)
+            return _refused(e, request)
         return JSONResponse({"handle": h.name, "outcome": h.outcome})
 
     @app.post("/api/ask/conversations/{cid}/turns/{turn_id}/withdraw")
@@ -703,7 +754,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         except ask_store.ConversationNotFound:
             return _missing(cid)
         except ask_store.StoreRefused as e:
-            return _refused(e)
+            return _refused(e, request)
 
         def view() -> dict | None:
             views = [t for t in ask_orchestrator.turn_views(records) if t["turn_id"] == turn_id]
@@ -723,13 +774,13 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         )
 
     @app.get("/api/hq/tasks")
-    async def hq_task_list(_: str = Depends(logged_in)) -> JSONResponse:
+    async def hq_task_list(request: Request, _: str = Depends(logged_in)) -> JSONResponse:
         """HQ's tasks (#2103): the turns running and waiting, the ones parked on a question,
         and the last settled ones. Stored first lines only (`hq_tasks.listing`)."""
         try:
             body = await asyncio.to_thread(hq_tasks.listing)
         except ask_store.StoreRefused as e:
-            return _refused(e)
+            return _refused(e, request)
         return JSONResponse(
             {**body, "queue_max": ask_orchestrator.QUEUE_MAX},
             headers={"Cache-Control": "no-store"},
@@ -737,7 +788,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
 
     @app.post("/api/hq/tasks/stop-all")
     async def hq_stop_all(
-        _user: str = Depends(logged_in), _csrf: None = Depends(csrf_guard)
+        request: Request, _user: str = Depends(logged_in), _csrf: None = Depends(csrf_guard)
     ) -> JSONResponse:
         """Stop every HQ task (#2103): each running turn is stopped as Stop stops one, every
         queued question is withdrawn. Idempotent."""
@@ -745,14 +796,16 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         try:
             body = await asyncio.to_thread(hq_tasks.listing)
         except ask_store.StoreRefused as e:
-            return _refused(e)
+            return _refused(e, request)
         return JSONResponse(
             {**done, **body, "queue_max": ask_orchestrator.QUEUE_MAX},
             headers={"Cache-Control": "no-store"},
         )
 
     @app.get("/api/ask/proposals/{pid}/content")
-    async def proposal_content(pid: str, _user: str = Depends(logged_in)) -> JSONResponse:
+    async def proposal_content(
+        pid: str, request: Request, _user: str = Depends(logged_in)
+    ) -> JSONResponse:
         """A library card's draft (#1611): the files, the diff or the automation's scope lines,
         served only while the draft still matches the card's binding."""
         if not ask_proposals.valid_pid(pid):
@@ -760,10 +813,12 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         try:
             status, body = await asyncio.to_thread(ask_operations.content, pid)
         except ask_store.StoreRefused as e:
-            return _refused(e)
+            return _refused(e, request)
         except ask_store.SidecarUnreadable:
             raise api_error(503, "errors.ask.proposalUnreadable") from None
-        return JSONResponse(body, status_code=status, headers={"Cache-Control": "no-store"})
+        return JSONResponse(
+            _localized(body, request), status_code=status, headers={"Cache-Control": "no-store"}
+        )
 
     @app.post("/api/ask/proposals/{pid}/decide")
     async def decide_proposal(
@@ -787,6 +842,8 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
                 raise api_error(422, "errors.ask.fileNeedsConfirm")
             try:
                 fname, fdata = await _secret_file_upload(request)
+            except ApiError:
+                raise  # the Library's own refusal, in the reader's language
             except HTTPException as e:
                 return JSONResponse({"detail": e.detail}, status_code=e.status_code)
             body = {"decision": "confirm", "inputs": {"file": {"name": fname, "data": fdata}}}
@@ -826,11 +883,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             )
         except ask_proposals.ProposalError as e:
             extra = {"proposal": e.view} if e.view is not None else {}
-            return JSONResponse(
-                _shown({"detail": e.detail, **extra}, request), status_code=e.status
-            )
+            return _said(_shown({"detail": e.detail, **extra}, request), request, e.status)
         except ask_store.StoreRefused as e:
-            return _refused(e)
+            return _refused(e, request)
         except ask_store.SidecarUnreadable:
             raise api_error(503, "errors.ask.proposalUnreadableNotStarted") from None
         return JSONResponse(_shown({"proposal": view}, request), status_code=status)
@@ -847,7 +902,8 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         from .. import ask_undo
 
         if asgi_call.in_process(request.scope):
-            return JSONResponse({"detail": "only you can undo what HQ did"}, status_code=403)
+            only = said("only you can undo what HQ did", "errorsHqCards.undo.operatorOnly")
+            return _said({"detail": only}, request, 403)
         if not ask_proposals.valid_pid(pid):
             raise api_error(404, "errors.ask.noSuchProposal")
         try:
@@ -855,9 +911,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
                 pid, operator=asgi_call.Operator.from_scope(request.scope), app=request.app
             )
         except ask_proposals.ProposalError as e:
-            return JSONResponse({"detail": e.detail}, status_code=e.status)
+            return _said({"detail": e.detail}, request, e.status)
         except ask_store.StoreRefused as e:
-            return _refused(e)
+            return _refused(e, request)
         except ask_store.SidecarUnreadable:
             raise api_error(503, "errors.ask.proposalUnreadableNotUndone") from None
         return JSONResponse(_shown({"proposal": view}, request), status_code=status)
@@ -896,7 +952,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         try:
             remaining = await asyncio.to_thread(ask_follow.mark_seen, cid, float(through))
         except ask_store.StoreRefused as e:
-            return _refused(e)
+            return _refused(e, request)
         except ask_store.SidecarUnreadable:
             raise api_error(503, "errors.ask.unreadable") from None
         # #2103: a settled turn's bell row goes once its settlement has been displayed.
@@ -906,14 +962,18 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
 
     @app.delete("/api/ask/conversations/{cid}/follow/{key:path}")
     async def ask_unfollow(
-        cid: str, key: str, _user: str = Depends(logged_in), _csrf: None = Depends(csrf_guard)
+        cid: str,
+        key: str,
+        request: Request,
+        _user: str = Depends(logged_in),
+        _csrf: None = Depends(csrf_guard),
     ) -> JSONResponse:
         if not (ask_store.valid_cid(cid) and await asyncio.to_thread(ask_store.exists, cid)):
             return _missing(cid)
         try:
             was = await asyncio.to_thread(ask_follow.unfollow, cid, key)
         except ask_store.StoreRefused as e:
-            return _refused(e)
+            return _refused(e, request)
         except ask_store.SidecarUnreadable:
             raise api_error(503, "errors.ask.unreadable") from None
         if not was:
@@ -937,20 +997,20 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         try:
             name, data, secret = await _read_one_attachment(request)
         except ask_attachments.AttachmentRefused as e:
-            return JSONResponse({"detail": e.detail}, status_code=e.status)
+            return _said({"detail": e.detail}, request, e.status)
         except _UploadMalformed as e:
-            return JSONResponse({"detail": str(e)}, status_code=422)
+            return _said({"detail": error_text.of(e)}, request, 422)
         aid = ask_attachments.new_aid()
         try:
             desc = await asyncio.to_thread(
                 lambda: ask_attachments.publish(cid, aid, name, data, secret=secret)
             )
         except ask_attachments.AttachmentRefused as e:
-            return JSONResponse({"detail": e.detail}, status_code=e.status)
+            return _said({"detail": e.detail}, request, e.status)
         except ask_store.ConversationNotFound:
             return _missing(cid)
         except ask_store.StoreRefused as e:
-            return _refused(e)
+            return _refused(e, request)
         return JSONResponse({"attachment": desc}, status_code=201)
 
     @app.delete("/api/ask/conversations/{cid}/attachments/{aid}")
@@ -1006,7 +1066,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             try:
                 fd, size = await asyncio.to_thread(ask_attachments.open_blob, cid, aid)
             except ask_attachments.AttachmentRefused as e:
-                return JSONResponse({"detail": e.detail}, status_code=e.status)
+                return _said({"detail": e.detail}, request, e.status)
             os.close(fd)
             name, kind = await asyncio.to_thread(ask_attachments.read_meta, cid, aid)
             secret = await asyncio.to_thread(ask_attachments.read_secret, cid, aid)
@@ -1018,7 +1078,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         try:
             fd, size = await asyncio.to_thread(ask_attachments.open_blob, cid, aid)
         except ask_attachments.AttachmentRefused as e:
-            return JSONResponse({"detail": e.detail}, status_code=e.status)
+            return _said({"detail": e.detail}, request, e.status)
         if await asyncio.to_thread(ask_attachments.read_secret, cid, aid):
             # A file shared as a SECRET (#1786) is never served back: no view, no excerpt, no
             # download. It can only be moved into the Library (or removed with its conversation).

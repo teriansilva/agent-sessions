@@ -157,6 +157,12 @@ How BattleLab itself looks: the frame, menus, buttons and panels.
   saved. Host names, field names and what a service or a gateway answered read as they were
   written. What HQ reads (its connector tools, its calls and its own requests) stays English, and
   so do the words of `agent-sessions voice setup` and of a public call.
+  So are HQ's own refusals: why a conversation, a question, an answer or a shared file was
+  refused, why a card's tap or an Undo couldn't be taken, why a follow-up couldn't be cancelled,
+  a note couldn't be kept or a contact couldn't be saved, and why a connector's test or folder
+  list found a server that didn't answer as it should. HQ's answers, its cards, what a person or
+  an agent wrote and what a service answered read as they were written, and what HQ's model
+  reads (its tools, its cards and its records) stays English.
   The installed app downloads a language other than English screen by screen, the first time each
   screen is used, and keeps it, so it works offline from then on. A screen opened for the first
   time may read English for a moment while its words arrive. If they can't be downloaded yet

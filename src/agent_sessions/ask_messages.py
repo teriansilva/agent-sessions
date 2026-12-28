@@ -45,6 +45,7 @@ from .connectors import hq as connector_hq
 from .connectors import kinds
 from .connectors import manifest as manifest_mod
 from .connectors import store as connector_store
+from .error_text import said
 
 log = logging.getLogger(__name__)
 
@@ -309,7 +310,12 @@ async def decide_locked(cid: str, row: dict, fd: int, decision: str) -> tuple[in
             )
             return 200, view(done or row)
         if decision != "send":
-            raise ask_proposals.ProposalError(422, "a message is sent or dismissed")
+            raise ask_proposals.ProposalError(
+                422,
+                said(
+                    "a message is sent or dismissed", "errorsHqCards.decide.messageSentOrDismissed"
+                ),
+            )
         status, out, task = await _send_locked(cid, row, fd)
         handed = task is not None
         return status, out
@@ -394,7 +400,9 @@ async def _send_locked(cid: str, row: dict, fd: int, act=None):
     if done is None:
         if act is not None:
             raise hq_acts.Waits("the card is no longer tracked")
-        raise ask_proposals.ProposalError(404, "no such proposal")
+        raise ask_proposals.ProposalError(
+            404, said("no such proposal", "errorsChat.edits.suchProposal")
+        )
     if act is not None and not await asyncio.to_thread(
         act.claimed, done, cid, op=ACT_OP, label=ACT_LABEL, title=_title(row)
     ):

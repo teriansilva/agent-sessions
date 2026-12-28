@@ -26,8 +26,9 @@ from fastapi.responses import JSONResponse
 from python_multipart.exceptions import FormParserError
 from starlette.formparsers import MultiPartException
 
-from .. import brand, brand_html, brand_store, hq_contacts, prefs
-from ..api_errors import api_error
+from .. import brand, brand_html, brand_store, hq_contacts, prefs, view_text
+from ..api_errors import api_error, request_language
+from ..error_text import said
 
 _NO_STORE = {"Cache-Control": "no-store"}
 _FORM_OVERHEAD = 64 * 1024
@@ -121,9 +122,13 @@ def _guard_editable() -> None:
         raise api_error(409, "errors.hqContacts.managedBy", pack=b.id)
 
 
-def _refuse(e: Exception) -> HTTPException:
+def _refuse(e: Exception, request: Request) -> HTTPException:
     if isinstance(e, hq_contacts.ContactError):
-        return HTTPException(status_code=e.status, detail={"field": e.field, "message": e.message})
+        # The message in the reader's language (#2614 L2 F); the field stays its path.
+        detail = {"field": e.field, "message": e.message}
+        return HTTPException(
+            status_code=e.status, detail=view_text.localize(detail, request_language(request))
+        )
     if isinstance(e, brand_store.Managed):
         return api_error(409, "errors.hqContacts.managedBy", pack=e.pack_id)
     if isinstance(e, brand.BrandError):
@@ -182,9 +187,15 @@ async def _contact_form(request: Request) -> tuple[dict, dict[str, bytes | None]
                 cap = brand.CONTACT_MEDIA[kind][1]
                 data = await part.read(cap + 1)
                 if len(data) > cap:
+                    big = said(
+                        f"is larger than {cap // 2**20} MB",
+                        "errorsHq.contacts.mediaTooLarge",
+                        mb=str(cap // 2**20),
+                    )
+                    detail = {"field": kind, "message": big}
                     raise HTTPException(
                         status_code=422,
-                        detail={"field": kind, "message": f"is larger than {cap // 2**20} MB"},
+                        detail=view_text.localize(detail, request_language(request)),
                     )
                 media[kind] = data
     except (MultiPartException, FormParserError, ValueError):
@@ -206,11 +217,11 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
     async def get_editor(_user: str = Depends(logged_in)) -> JSONResponse:
         return JSONResponse(await asyncio.to_thread(editor_view), headers=_NO_STORE)
 
-    async def run(fn, *args, **extra) -> JSONResponse:
+    async def run(request: Request, fn, *args, **extra) -> JSONResponse:
         try:
             out = await asyncio.to_thread(fn, *args)
         except (brand.BrandError, brand_store.Managed, hq_contacts.ContactError) as e:
-            raise _refuse(e) from None
+            raise _refuse(e, request) from None
         if isinstance(out, tuple):
             saved, cid = out
             return _saved(saved, id=cid)
@@ -225,7 +236,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         _guard_editable()
         fields, media = await _contact_form(request)
         media = {k: v for k, v in media.items() if v is not None}
-        return await run(hq_contacts.create, fields, media)
+        return await run(request, hq_contacts.create, fields, media)
 
     @app.patch("/api/hq/contacts/{contact_id}")
     async def patch_contact(
@@ -236,16 +247,17 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
     ) -> JSONResponse:
         _guard_editable()
         fields, media = await _contact_form(request)
-        return await run(hq_contacts.patch, contact_id, fields, media)
+        return await run(request, hq_contacts.patch, contact_id, fields, media)
 
     @app.delete("/api/hq/contacts/{contact_id}")
     async def delete_contact(
         contact_id: str,
+        request: Request,
         _user: str = Depends(logged_in),
         _csrf: None = Depends(csrf_guard),
     ) -> JSONResponse:
         _guard_editable()
-        return await run(hq_contacts.delete, contact_id)
+        return await run(request, hq_contacts.delete, contact_id)
 
     @app.post("/api/hq/contacts/order")
     async def order_contacts(
@@ -256,7 +268,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         _guard_editable()
         body = await _json_body(request)
         ids = body.get("ids") if isinstance(body, dict) else None
-        return await run(hq_contacts.reorder, ids)
+        return await run(request, hq_contacts.reorder, ids)
 
     @app.put("/api/hq/contacts/generals")
     async def set_generals(
@@ -267,4 +279,4 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         _guard_editable()
         body = await _json_body(request)
         on = body.get("enabled") if isinstance(body, dict) else None
-        return await run(hq_contacts.set_generals, on)
+        return await run(request, hq_contacts.set_generals, on)

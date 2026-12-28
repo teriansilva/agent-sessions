@@ -32,7 +32,8 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from . import asgi_call, ask_store, card_text
+from . import asgi_call, ask_store, card_text, error_text
+from .error_text import said, said_around
 
 log = logging.getLogger(__name__)
 
@@ -178,9 +179,11 @@ def _folder_input(v: object) -> str:
     import os
 
     if not isinstance(v, str) or not v.startswith("/") or len(v) > 4096:
-        raise Refused("folder must be an absolute path")
+        raise Refused(
+            said("folder must be an absolute path", "errorsAutomations.config.folderAbsolutePath")
+        )
     if any(c in v for c in "\x00\r\n") or ".." in v.split("/"):
-        raise Refused("folder is not a plain path")
+        raise Refused(said("folder is not a plain path", "errorsHqCards.ops.folderPlain"))
     return os.path.normpath(v)
 
 
@@ -188,7 +191,7 @@ def _existing_input(v: object) -> bool:
     """With a folder: ``true`` = the folder must still EXIST (a real directory, not a symlink) when
     it is saved — what a call's spoken suggestion promised (#1692). It only narrows."""
     if v is not True:
-        raise Refused("existing must be true")
+        raise Refused(said("existing must be true", "errorsHqCards.ops.existingTrue"))
     return True
 
 
@@ -538,8 +541,12 @@ def _refuse_folder_it_has(row: dict, inputs: dict) -> None:
     if entity is not None and inputs.get("folder") in entity.folders:
         raise ask_proposals.ProposalError(
             422,
-            f"that folder is already part of {entity.name}; nothing changed. Choose another "
-            "folder, or dismiss the card",
+            said(
+                f"that folder is already part of {entity.name}; nothing changed. Choose another "
+                "folder, or dismiss the card",
+                "errorsHqCards.ops.folderAlreadyThere",
+                project=str(entity.name),
+            ),
         )
 
 
@@ -1124,7 +1131,9 @@ def binding(
     try:
         return template_secrets.keyed_digest("ask-operation", canon)
     except template_secrets.SecretKeyUnavailable as e:
-        raise ask_store.StoreRefused(f"{e} — nothing was staged") from None
+        raise ask_store.StoreRefused(
+            said_around(f"{e} — nothing was staged", "errorsHqCards.ops.nothingStaged", "error", e)
+        ) from None
 
 
 def _if(facts: dict, name: str) -> dict:
@@ -1723,8 +1732,8 @@ async def stage(
             "the Library",
             "too_long",
         )
-    for said in (summary, str(shown)):
-        if await asyncio.to_thread(ask_store.shown_text, said, max(len(said), 1)) != said:
+    for text in (summary, str(shown)):
+        if await asyncio.to_thread(ask_store.shown_text, text, max(len(text), 1)) != text:
             raise Refused(
                 "refused: the card would show a stored secret",
                 "credential",
@@ -1794,14 +1803,31 @@ def bound_draft(pid: str) -> tuple[int, dict, str]:
     row = ask_proposals._row(cid, pid) if cid else None
     op = CATALOG.get((row or {}).get("op") or "")
     if row is None or op is None or not op.draft:
-        return 404, {"detail": "no such card content"}, ""
+        return 404, {"detail": said("no such card content", "errorsHqCards.ops.noSuchContent")}, ""
     try:
         draft, sha = ask_store.read_draft(cid, pid)
     except (OSError, ValueError):
-        return 404, {"detail": "this card's content is no longer kept"}, op.id
+        return (
+            404,
+            {
+                "detail": said(
+                    "this card's content is no longer kept", "errorsHqCards.ops.contentGone"
+                )
+            },
+            op.id,
+        )
     expected = binding(op.id, row["target"], row["fields"], row["facts"], sha)
     if not (_card_binding(cid, pid) == row.get("binding") == expected):
-        return 409, {"detail": "this card's content changed after it was proposed"}, op.id
+        return (
+            409,
+            {
+                "detail": said(
+                    "this card's content changed after it was proposed",
+                    "errorsHqCards.ops.contentChanged",
+                )
+            },
+            op.id,
+        )
     return 200, draft, op.id
 
 
@@ -1868,20 +1894,29 @@ def gate_inputs(op: Operation, raw: object) -> dict:
         if with_ in op.inputs and op.id in _OPTIONAL_INPUT_OPS[n]
     }
     if not isinstance(raw, dict) or set(raw) - set(op.inputs) - optional:
-        raise ask_proposals.ProposalError(422, "this card takes no such input")
+        raise ask_proposals.ProposalError(
+            422, said("this card takes no such input", "errorsHqCards.ops.noSuchInput")
+        )
     out = {}
     for name in op.inputs:
         if name not in raw:
-            raise ask_proposals.ProposalError(422, f"choose a {name} on the card first")
+            raise ask_proposals.ProposalError(
+                422,
+                said(
+                    f"choose a {name} on the card first",
+                    "errorsHqCards.ops.chooseFirst",
+                    input=str(name),
+                ),
+            )
         try:
             out[name] = INPUT_GATES[name](raw[name])
         except Refused as e:
-            raise ask_proposals.ProposalError(422, str(e)) from None
+            raise ask_proposals.ProposalError(422, error_text.of(e)) from None
     for name in optional & set(raw):
         try:
             out[name] = OPTIONAL_INPUTS[name][1](raw[name])
         except Refused as e:
-            raise ask_proposals.ProposalError(422, str(e)) from None
+            raise ask_proposals.ProposalError(422, error_text.of(e)) from None
     return out
 
 
@@ -1979,7 +2014,12 @@ async def decide_locked(
             )
             return 200, view(row or {})
         if decision != "confirm":
-            raise ask_proposals.ProposalError(422, "an operation is confirmed or dismissed")
+            raise ask_proposals.ProposalError(
+                422,
+                said(
+                    "an operation is confirmed or dismissed", "errorsHqCards.ops.operationDecisions"
+                ),
+            )
         prepared = await _prepare(cid, row, inputs)
         if isinstance(prepared, dict):  # settled stale: nothing runs
             return 200, view(prepared)
@@ -1988,7 +2028,9 @@ async def decide_locked(
             ask_proposals._update, cid, pid, state=DECIDING, decided_at=time.time(), reason=""
         )
         if row is None:
-            raise ask_proposals.ProposalError(404, "no such proposal")
+            raise ask_proposals.ProposalError(
+                404, said("no such proposal", "errorsChat.edits.suchProposal")
+            )
         _TASKS[pid] = asyncio.create_task(
             _run(cid, dict(row), op, fd, operator, app, extras, tapped=tapped)
         )

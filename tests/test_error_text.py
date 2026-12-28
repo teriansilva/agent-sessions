@@ -72,6 +72,9 @@ NAMESPACES = (
     "errorsVoice",
     "errorsAiReview",
     "errorsHqSettings",
+    "errorsHq",
+    "errorsHqCards",
+    "errorsConnectorAdapters",
 )
 BASELINE = Path(__file__).with_name("error_text_sites.baseline.json")
 
@@ -300,6 +303,31 @@ CONVERTED = (
     "routes.hq_initiative",
     "routes.hq_safeguards",
     "routes.memory",
+    # HQ's own refusals and the connector adapters' (#2614 L2 F).
+    "ask_store",
+    "ask_orchestrator",
+    "hq_routing",
+    "ask_attachments",
+    "ask_mission",
+    "routes.ask",
+    "ask_proposals",
+    "ask_messages",
+    "hq_shell",
+    "ask_undo",
+    "ask_operations",
+    "ask_secrets",
+    "hq_followups",
+    "hq_learning",
+    "hq_contacts",
+    "routes.hq_contacts",
+    "connectors.adapters.caldav",
+    "connectors.adapters.forgejo",
+    "connectors.adapters.github",
+    "connectors.adapters.matrix",
+    "connectors.adapters.nextcloud",
+    "connectors.adapters.telegram",
+    "connector_imap",
+    "connector_smtp",
 )
 
 
@@ -714,6 +742,15 @@ _MODULE_POOLS = {
             view_text.msg("errorsHqSettings.initiative.whatText"),
         ]
     },
+    # HQ's own refusals and the connector adapters' (#2614 L2 F).
+    "ask_store": {"path": [_V("proposals"), _V("it's {x}")]},
+    "ask_undo": {"ask_workflows": [importlib.import_module("agent_sessions.ask_workflows")]},
+    "ask_operations": {"entity": [_V("Site"), _V("a'b")]},
+    "ask_secrets": {"vault_files": [importlib.import_module("agent_sessions.vault_files")]},
+    "hq_contacts": {"brand": [importlib.import_module("agent_sessions.brand")]},
+    "hq_followups": {"row": [{"state": "done"}, {"state": "cancelled"}]},
+    "routes.hq_contacts": {"cap": [8 * 2**20, 2**20]},
+    "connectors.service": {"m": [_V("Nextcloud"), _V("a'b")]},
 }
 
 
@@ -1422,6 +1459,9 @@ def test_exception_text_passed_on_as_english_only_goes_down():
         "hq_proactive",
         "hq_safeguards",
     ):
+        assert now.get(f"routes/{f}.py", 0) == 0, f
+    # HQ's own refusals (#2614 L2 F): the conversation, turn, card and HQ routes.
+    for f in ("ask", "hq_contacts", "hq_dispatches"):
         assert now.get(f"routes/{f}.py", 0) == 0, f
 
 
@@ -2589,3 +2629,134 @@ def test_hq_reads_connector_and_settings_refusals_in_english(auth_cfg, tmp_home,
     err = review._transport_error(review.httpx.ConnectError("x"), {}, subject="the endpoint")
     assert str(err) == "the endpoint unreachable"
     assert f"{err}" == "the endpoint unreachable" and type(f"{err}") is str
+
+
+# ---- HQ's own refusals and the connector adapters' (#2614 L2 F) -------------------------------
+
+
+@pytest.mark.parametrize("lang", ["en", "de"])
+def test_hq_routes_answer_in_the_operators_language(auth_cfg, tmp_home, monkeypatch, lang):
+    import uuid
+
+    monkeypatch.setattr(i18n, "effective_language", lambda: lang)
+    c = _client(auth_cfg)
+    h = _login(c, auth_cfg)
+    r = c.post("/api/ask/conversations", headers=h)
+    assert r.status_code == 201, r.text
+    cid = r.json()["id"]
+    # No AI endpoint: the turn is refused, its flag kept beside the words.
+    r = c.post(
+        f"/api/ask/conversations/{cid}/message",
+        json={"turn_id": str(uuid.uuid4()), "text": "hello"},
+        headers=h,
+    )
+    assert r.status_code == 409, r.text
+    assert r.json() == {
+        "detail": _render("errorsMissions.route.aiEndpointConfigured", lang),
+        "configured": False,
+    }
+    r = c.post(
+        f"/api/ask/conversations/{cid}/attachments",
+        content=b"x",
+        headers={**h, "Content-Type": "text/plain"},
+    )
+    assert r.status_code == 422, r.text
+    assert r.json() == {"detail": _render("errorsHq.upload.notMultipart", lang)}
+    pid = "0" * 32
+    r = c.post(f"/api/ask/proposals/{pid}/decide", json={"decision": "dismiss"}, headers=h)
+    assert r.status_code == 404, r.text
+    assert r.json() == {"detail": _render("errorsChat.edits.suchProposal", lang)}
+    r = c.post(f"/api/ask/proposals/{pid}/undo", headers=h)
+    assert r.status_code == 404, r.text
+    assert r.json() == {"detail": _render("errorsChat.edits.suchProposal", lang)}
+    r = c.delete("/api/hq/followups/fu_0123456789ab", headers=h)
+    assert r.status_code == 404, r.text
+    assert r.json() == {"detail": _render("errorsHq.followups.noSuch", lang)}
+    r = c.post("/api/memory/hq/notes", json={"bogus": 1}, headers=h)
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"] == _render("errorsHq.learning.sendFields", lang)
+    english = {
+        "AI endpoint is not configured",
+        "this route takes a multipart upload",
+        "no such proposal",
+        "no such follow-up",
+        "send title, body and type",
+    }
+    shown = {
+        _render("errorsMissions.route.aiEndpointConfigured", lang),
+        _render("errorsHq.upload.notMultipart", lang),
+        _render("errorsChat.edits.suchProposal", lang),
+        _render("errorsHq.followups.noSuch", lang),
+        _render("errorsHq.learning.sendFields", lang),
+    }
+    assert (shown == english) if lang == "en" else not (shown & english)
+
+
+def test_hq_reads_its_own_refusals_in_english(auth_cfg, tmp_home, monkeypatch):
+    """HQ's in-process requests read every refusal in English whatever the operator's language,
+    and what its model, a call and the inbound messenger read of a refusal is plain English."""
+    import uuid
+
+    from agent_sessions import ask_attachments, ask_orchestrator, ask_store
+
+    monkeypatch.setattr(i18n, "effective_language", lambda: "de")
+    c = _client(auth_cfg)
+    h = _login(c, auth_cfg)
+    inner = c.app
+
+    async def marked(scope, receive, send):
+        if scope["type"] == "http":
+            scope = {**scope, asgi_call.IN_PROCESS: True}
+        await inner(scope, receive, send)
+
+    hq = TestClient(marked, base_url="https://testserver", cookies=c.cookies)
+    cid = c.post("/api/ask/conversations", headers=h).json()["id"]
+    r = hq.post(
+        f"/api/ask/conversations/{cid}/message",
+        json={"turn_id": str(uuid.uuid4()), "text": "hello"},
+        headers=h,
+    )
+    assert r.json() == {"detail": "AI endpoint is not configured", "configured": False}
+    r = hq.post(f"/api/ask/proposals/{'0' * 32}/decide", json={"decision": "dismiss"}, headers=h)
+    assert r.json() == {"detail": "no such proposal"}
+    r = hq.post(f"/api/ask/proposals/{'0' * 32}/undo", headers=h)
+    assert r.status_code == 403
+    assert r.json() == {"detail": "only you can undo what HQ did"}
+    # A refusal is our message as an exception, and the very same English as text: what a tool
+    # result, the voice view, hq_inbound's stored `why` and a stored record read.
+    e = ask_orchestrator.TurnError(
+        409, said("that turn is still running in another process", "errorsHq.turn.runningElsewhere")
+    )
+    assert view_text._ours(e.detail)
+    assert "another process" in e.detail  # hq_inbound's own check still reads it
+    assert type(e.detail[:200]) is str and e.detail[:200] == str(e)
+    refused = ask_attachments.AttachmentRefused(
+        said("that file is gone", "errorsHq.attachments.fileGone"), status=404
+    )
+    tool = f"refused: {refused.detail}"
+    assert type(tool) is str and tool == "refused: that file is gone"
+    assert (
+        json.dumps({"why": e.detail}) == '{"why": "that turn is still running in another process"}'
+    )
+    busy = ask_store.ConversationBusy(
+        said("HQ is still answering in this conversation", "errorsHq.store.stillAnswering")
+    )
+    assert str(busy) == "HQ is still answering in this conversation"
+    assert view_text.render(error_text.of(busy), "de") != str(busy)
+
+
+def test_connector_adapter_words_are_ours_in_both_languages():
+    from agent_sessions import brand, connector_imap, connector_smtp
+
+    for words in (connector_imap._WORDS, connector_smtp._WORDS):
+        assert isinstance(words, error_text.Words)
+        for code in words:
+            text = words[code]
+            assert isinstance(text, Msg), (words.prefix, code)
+            assert str.__str__(text) == brand.named(words.english(code))
+            assert words.id(code) in EN and words.id(code) in DE
+            assert view_text.render(text, "de") != str.__str__(text)
+    # HQ's folder gate is the model's alone: not in the operator's table, its English as was.
+    assert "folder_off" not in connector_imap._WORDS
+    assert connector_smtp._detail("not a code") is None
+    assert str(connector_smtp._detail("no_auth")) == brand.named(connector_smtp._DETAILS["no_auth"])
