@@ -78,13 +78,16 @@ cp "$KEY" "$WORK/tls/tls.key"
 chmod 755 "$WORK" "$WORK/tls"  # the server runs as its own user
 chmod 644 "$WORK/tls/"*
 
+# What the servers write stays in memory: the runner's disk stalls for minutes at times, and then a
+# server on it stops answering. Nextcloud copies itself (some 800 MB) to its folder first.
 docker network create "$RUN" >/dev/null
 docker run --detach --rm --name "$RUN-post" --network "$RUN" --network-alias post \
-  --publish 127.0.0.1::8025 "$MAILPIT" >/dev/null
+  --tmpfs /tmp:size=256m --publish 127.0.0.1::8025 "$MAILPIT" >/dev/null
 docker run --detach --rm --name "$RUN-nc" --network "$RUN" --env-file "$WORK/nc.env" \
+  --tmpfs /var/www/html:size=3g,uid=33,gid=33,mode=0755 --tmpfs /tmp:size=512m \
   --publish 127.0.0.1::80 "$NEXTCLOUD" >/dev/null
 docker run --detach --rm --name "$RUN-imap" --env-file "$WORK/imap.env" \
-  --volume "$WORK/tls:/etc/dovecot/ssl:ro" \
+  --volume "$WORK/tls:/etc/dovecot/ssl:ro" --tmpfs /srv/vmail:size=256m,uid=1000,gid=1000,mode=0700 \
   --publish 127.0.0.1::31993 --publish 127.0.0.1::31143 "$DOVECOT" >/dev/null
 
 port() { docker port "$1" "$2/tcp" | head -n1 | sed 's/.*://'; }
@@ -92,11 +95,11 @@ NC_PORT="$(port "$RUN-nc" 80)"
 occ() { docker exec --user www-data "$@"; }
 
 echo "waiting for Nextcloud to install itself"
-for i in $(seq 1 90); do
+for i in $(seq 1 240); do
   if curl --silent --max-time 5 "http://127.0.0.1:$NC_PORT/status.php" | grep -q '"installed":true'; then
     break
   fi
-  [ "$i" -lt 90 ] || { echo "Nextcloud did not come up" >&2; exit 1; }
+  [ "$i" -lt 240 ] || { echo "Nextcloud did not come up" >&2; exit 1; }
   sleep 2
 done
 

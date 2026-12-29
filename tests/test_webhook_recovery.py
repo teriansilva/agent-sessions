@@ -109,6 +109,21 @@ def world(monkeypatch, tmp_path):
     automation_runner._TASKS.clear()
 
 
+@pytest.fixture
+def at(world, monkeypatch):
+    """Sets the app's clock to a time of day (UTC, today), from where it runs on. A test of the
+    daily cap says when it plays: near midnight it would be two days' cap."""
+    real = time.time
+
+    def set_to(hour: int, minute: int = 0) -> None:
+        now = real()
+        ahead = hour * 3600 + minute * 60 - now % 86400
+        monkeypatch.setattr(time, "time", lambda: real() + ahead)
+        world.now = time.time()
+
+    return set_to
+
+
 def refused(why="the client is not ready"):
     return headless_dispatch.DispatchError(why)
 
@@ -324,7 +339,8 @@ def test_a_value_that_cannot_be_read_is_held_told_once_and_decided_again_after_a
     assert len(world.briefed) == 1
 
 
-def test_the_daily_cap_holds_an_event_for_the_next_day_and_is_told_once(world):
+def test_the_daily_cap_holds_an_event_for_the_next_day_and_is_told_once(world, at):
+    at(12)
     aid, wid, secret = _made(world, policy={"max_runs_per_day": 1})
     for n, sha in ((41, SHA_A), (42, SHA_B), (43, SHA_C)):
         _send(world, wid, secret, _pr(sha, n))
@@ -346,8 +362,9 @@ def test_the_daily_cap_holds_an_event_for_the_next_day_and_is_told_once(world):
     assert sorted(world.heads()) == [SHA_A, SHA_B, SHA_C]
 
 
-def test_a_bulk_edit_past_the_cap_loses_nothing(world):
+def test_a_bulk_edit_past_the_cap_loses_nothing(world, at):
     """60 issues edited at once over a cap of 48."""
+    at(12)
     _aid, wid, secret = _made(world, policy={"max_runs_per_day": 48})
     for n in range(60):
         _send(world, wid, secret, _pr(SHA_A, 100 + n))
@@ -357,6 +374,19 @@ def test_a_bulk_edit_past_the_cap_loses_nothing(world):
     for _ in range(40):
         _tick(world, 3600)
     assert len(world.briefed) == 60
+
+
+def test_a_bulk_edit_before_midnight_runs_each_once(world, at):
+    """The day (UTC) ends between them: the rest runs in the new day's cap, nothing twice."""
+    at(23, 50)
+    _aid, wid, secret = _made(world, policy={"max_runs_per_day": 48})
+    for n in range(60):
+        _send(world, wid, secret, _pr(SHA_A, 100 + n))
+    _tick(world, 60)
+    assert len(world.briefed) == 48
+    for _ in range(40):
+        _tick(world, 30)
+    assert len(world.briefed) == len(set(world.briefed)) == 60
 
 
 def test_a_newer_revision_replaces_one_the_cap_holds(world):
