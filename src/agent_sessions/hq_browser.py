@@ -64,9 +64,9 @@ log = logging.getLogger(__name__)
 #: HQ opens public websites. While it is False no tool is offered, every call refuses and nothing
 #: starts, whatever is installed.
 APPROVED = True
-#: HQ signs in to websites the Commander saved (`hq_web_sites`). **Off until its own PR switches it
-#: on**: until then none can be saved, Settings shows nothing of it, no tool is offered, all refuse.
-SIGN_IN_APPROVED = False
+#: HQ signs in to websites the Commander saved (`hq_web_sites`). While it is False none can be
+#: saved, Settings shows nothing of it, no tool is offered, and all refuse.
+SIGN_IN_APPROVED = True
 
 BWRAP = "/usr/bin/bwrap"
 BINARY = hq_browser_install.BINARY

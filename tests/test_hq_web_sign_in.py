@@ -1,8 +1,8 @@
 # ruff: noqa: F811 — the shared fixtures are used by name
-"""HQ signs in to websites the Commander saved (#2909), with a stand-in for the browser: switched
-off until its own switch-on; the password is sealed for one address, in no answer, log or model
-request, and taken out where a website shows it; who may sign in, where, and how often. What a real
-page can do with the password on it: `test_hq_browser_contained.py`."""
+"""HQ signs in to websites the Commander saved (#2909), with a stand-in for the browser: nothing of
+it while it is not approved, and no website at first; the password is sealed for one address, in no
+answer, log or model request, and taken out where a website shows it; who may sign in, where, and
+how often. What a real page can do with it: `test_hq_browser_contained.py`."""
 
 from __future__ import annotations
 
@@ -83,8 +83,8 @@ def refused(**over) -> hq_web_settings.WebSettingsError:
 # ---- switched off --------------------------------------------------------------------------------
 
 
-def test_switched_off_there_is_nothing_of_it(live, ai, web):
-    assert hq_browser.SIGN_IN_APPROVED is False, "its own PR switches it on"
+def test_switched_off_there_is_nothing_of_it(live, ai, web, monkeypatch):
+    monkeypatch.setattr(hq_browser, "SIGN_IN_APPROVED", False)
     assert live.c.get(LOGINS).json() == {"approved": False}
     for r in (
         live.c.post(LOGINS, json=body(), headers=live.hdr),
@@ -100,6 +100,17 @@ def test_switched_off_there_is_nothing_of_it(live, ai, web):
     for c in ("w", "f"):
         assert "can't sign in" in result(script, c)["error"]
     assert not web.started
+
+
+def test_no_website_is_saved_at_first(live, ai, web):
+    assert live.c.get(LOGINS).json() == {
+        "approved": True, "revision": 0, "unreadable": False, "sites": [],
+    }  # fmt: skip
+    script = ai(site("l"), site("o", site=1), answer("ok"))
+    live.ask(live.new(), "sign in there")
+    assert ask_web.SIGN_IN <= {t["function"]["name"] for t in script.bodies[0]["tools"]}
+    assert result(script, "l")["sites"] == [] and "error" in result(script, "o")
+    assert not web.started and not hq_web_sites.path().exists()
 
 
 # ---- the store -----------------------------------------------------------------------------------

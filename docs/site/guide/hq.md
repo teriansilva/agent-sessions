@@ -1082,8 +1082,8 @@ part of the conversation, which is why reading is off until you switch it on.
 ### Let HQ open and use websites {#websites}
 
 HQ can open public websites, read them, save documents from them, and press buttons and fill in
-forms there. It uses a browser of its own on the computer BattleLab runs on, with no history and no
-sign-ins. It is off at first.
+forms there. It uses a browser of its own on the computer BattleLab runs on, with no history.
+It is off at first.
 
 1. Turn on **HQ may open public websites** in **Settings → AI → HQ → Websites**. BattleLab then
    downloads the browser once, and the panel shows how far it is.
@@ -1102,7 +1102,7 @@ line saying what it did and where. An order or a form that went out can't be tak
 BattleLab can't tell an order from a harmless button. In [Advanced](#authority), HQ only reads,
 unless starts and sends act there *also after untrusted text*.
 
-- **It signs in nowhere** and fills in no password or payment field.
+- **It signs in only at websites you [save for it](#website-logins)**, and fills in no payment field.
 - **It reaches public addresses only**, never BattleLab, this computer or your home network.
 - **One website visit at a time**, up to five minutes. **Stop** closes the page.
 - **It opens no website with a bad security certificate**, and there is no way around that.
@@ -1122,6 +1122,42 @@ in a turn you start nothing else stops it from following such text, so name the 
 HQ has read a website in a conversation, a turn it starts itself there is limited as described under
 [Let HQ read your mail](#mailbox). It may also follow links on the same site, open an address you
 wrote in the standing instruction, and save documents. It presses and fills in nothing.
+
+#### Let HQ sign in to a website {#website-logins}
+
+HQ can sign in to websites you save, for example to fetch a bill from your power company's customer
+portal. No website is saved at first.
+
+**Use an account that can only look, wherever the website offers one, and leave out banks and
+shops.** HQ can press every button the account can, and BattleLab can't tell an order or a payment
+from a harmless button.
+
+1. Go to **Settings → AI → HQ → Websites** and choose **Add a website**.
+2. Enter a name, the address of the sign-in page (it must start with `https://`), the account and the
+   password. The password needs at least 8 characters.
+3. If the website uses other addresses too, such as a separate one for signing in, add them under
+   **Other addresses of this website**.
+
+Then ask: "is there a new bill at the power company? Save it." If the website wants a one-time code,
+HQ asks you for it. The page stays open for your answer, up to five minutes from when HQ opened it.
+
+- **BattleLab fills in the password itself.** It is stored encrypted, never shown again and never
+  given to HQ. BattleLab sends it only to the address of the sign-in page. If you change that address, you
+  type the password again.
+- **Where the website shows the password unchanged, it is removed** before HQ reads the page. A website
+  that shows it split up or written differently gets past that.
+- **The website and the scripts it loads see the password**, as when you type it yourself. While it is on
+  the page, nothing can send it anywhere else. A script that keeps it for a later page could.
+- **While signed in, HQ stays on that website's addresses.** If the website leads somewhere else, HQ
+  tells you the address, and you can add it.
+- **HQ signs in only in a turn you start**, never on its own, and tries a password at most twice per
+  turn so that the account isn't locked. In [Advanced](#authority) it doesn't sign in, unless starts
+  and sends act there *also after untrusted text*.
+- **What HQ reads there goes to your AI provider**, bills and contract data included, and so does a
+  one-time code you type to HQ.
+- **The sign-in ends with the visit.** The next time, HQ signs in again.
+
+**Remove** deletes the saved password. The account at the website stays as it is.
 
 #### What the computer needs {#websites-computer}
 

@@ -153,8 +153,7 @@ def test_offered_only_where_a_browser_can_be_contained(monkeypatch):
     for why, there in (("bwrap", False), ("container", False), ("missing", False), ("", True)):
         monkeypatch.setattr(hq_browser, "missing", lambda why=why: why)
         names = {s["function"]["name"] for s in ask_orchestrator.tool_specs()}
-        want = ask_web.TOOL_NAMES - ask_web.SIGN_IN if there else set()
-        assert names & ask_web.TOOL_NAMES == want, why
+        assert names & ask_web.TOOL_NAMES == (ask_web.TOOL_NAMES if there else set()), why
 
 
 # ---- reading -------------------------------------------------------------------------------------

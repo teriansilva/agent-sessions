@@ -20,7 +20,7 @@ before the input together with the switch, the pause and the limit below, and on
 in the log of what HQ did. A turn HQ started itself has no such step at all. No known secret is
 typed, and HQ itself fills in no password or payment field.
 
-**Signing in** (`hq_browser.SIGN_IN_APPROVED`, off). ``web_site`` opens a website the Commander
+**Signing in** (`hq_browser.SIGN_IN_APPROVED`). ``web_site`` opens a website the Commander
 saved (`hq_web_sites`) in a browser of its own, which then stays on that website's addresses.
 ``web_fill_login`` has the app fill in the saved account or password: HQ names the field and never
 gets the password. A turn HQ started itself does neither. When a turn ends on a question to the
@@ -926,7 +926,8 @@ async def site_changed(sid: str) -> None:
 NO_PAGE = "no page is open; open one with web_open first"
 NOT_FILLED = (
     "HQ fills in no password or payment field. Tell {user} what the page wants; they can do that "
-    "part themselves"
+    "part themselves. A website {user} saved is opened with web_site, and web_fill_login fills in "
+    "its login"
 )
 LOGIN_TYPED = (
     "that text looks like a login, or is one you read here, and logins are not sent to websites. "

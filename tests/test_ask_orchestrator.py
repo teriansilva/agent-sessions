@@ -391,7 +391,7 @@ def test_the_tool_list_and_each_tools_kind_are_pinned():
         "web_open": "read",  # #2909: offered only once approved
         "web_act": "web",  # an effect in the Commander's name, under "starts or sends"
         "web_save": "read",
-        "web_site": "read",  # the websites the Commander saved; signing in is not approved yet
+        "web_site": "read",  # the websites the Commander saved
         "web_fill_login": "web",
         "propose_storage": "proposal",  # #2875: files into chosen Nextcloud folders
         # #1833: a messenger's allowed recipients, and a message the Commander's tap sends.
