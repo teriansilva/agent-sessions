@@ -325,6 +325,8 @@ link, `/settings/appearance#hq-contact`, also redirects here.
   connection**. Without a readable connector a check answers unknown, not failed.
 - **Calls** — speech services, local speech runtime, each General's voice, language, turn-taking,
   interruption, captions and where the audio goes. See [Calling HQ](/guide/calls).
+- **Websites** — whether HQ may [open and use public websites](/guide/hq#websites). Off by default;
+  turning it on downloads HQ's own browser once.
 - **Connectors** — the services [HQ uses](/guide/hq#connectors), including Forgejo, GitHub,
   Nextcloud, Calendar and contacts, Mailbox, Telegram, Matrix and Email. Each keeps its address, write-only credentials,
   test, read permission, recipient selection and messaging opt-in. A Mailbox also has the folders

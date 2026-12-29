@@ -2,8 +2,8 @@
 Invariant: `hq-browser.md`. The browser and its containment are `hq_browser`; here is what a turn
 may open and do, what HQ gets to see, and the marks.
 
-**Switched off** with `hq_browser.APPROVED`, and by the Commander in Settings (`hq_web_settings`):
-not offered, and every call refuses.
+**Approved on #2909** (`hq_browser.APPROVED`), off until the Commander switches it on in Settings
+(`hq_web_settings`): until then not offered, and every call refuses.
 
 **One errand per turn.** The first ``web_open`` starts the browser, the end of the turn ends it
 (:func:`done`), and so do Stop and the time limit. Its links are numbered for this turn only.

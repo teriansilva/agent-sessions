@@ -216,7 +216,8 @@ EXPECTED_DEFAULT_SHA = {
     # #2849: the skills paragraph (list_skills, use_skill, skill_indexes),
     # then the outside skill library (browse_skill_library).
     # Then logins on request: HQ looks up, resets or makes one the operator asked for.
-    "ask_orchestrator": "1f12b8710776c13a",
+    # #2909: the web paragraph (web_open when HQ has it, a research specialist otherwise).
+    "ask_orchestrator": "4867d8151090811b",
     # #2028: HQ's question router; #2249 adds the `manual` route.
     "ask_route": "3eb2569622bc8ae7",  # #2551 W1: {product}
     "ask_manual": "e31f307d697939a4",  # #2249 + #2551 W1
@@ -396,6 +397,18 @@ def test_hq_prompt_handles_a_login_the_operator_asked_for():
         assert needle in text, needle
 
 
+def test_hq_prompt_opens_websites_only_when_it_has_the_tool():
+    """HQ said it could not browse while it was offered `web_open` (#2909). The tool is offered
+    only while the switch is on (`ask_web.offered`), so the prompt holds for both."""
+    text = " ".join(prompts._render(prompts.get("ask_orchestrator").default, prompts.STOCK).split())
+    for needle in (
+        "with web_open you open public websites yourself. Without that tool you cannot browse.",
+        "propose_session with the specialist_index of one with web-research skills",
+        "Name each web fact's source (title and URL); never add one without a source.",
+    ):
+        assert needle in text, needle
+
+
 def test_hq_prompt_keeps_its_safety_core():
     """What the rewrite may not loosen: outside text is data, secrets stay off the chat, HQ sends
     only what was asked, never raises its own authority, and a card is never reported as done."""
@@ -473,7 +486,9 @@ def test_the_hq_prompts_retired_default_is_the_pre_rewrite_text():
         "767c6b46e4398be4",  # ... and as "the Commander" read it
         "cd06fe1e2d976615",  # before HQ handled logins on request
         "aba68b849f030a03",  # ... and as "the Commander" read it
-        "26347eef9f2a3e74",  # this default as "the Commander" read it (derived, #2551 W4)
+        "1f12b8710776c13a",  # before HQ opened websites itself (#2909)
+        "26347eef9f2a3e74",  # ... and as "the Commander" read it
+        "5aae18a76fbc4ab2",  # this default as "the Commander" read it (derived, #2551 W4)
     }
 
 

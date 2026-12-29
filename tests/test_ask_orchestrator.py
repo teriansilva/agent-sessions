@@ -260,7 +260,7 @@ def test_the_store_is_private():
 # ---- the tool list ---------------------------------------------------------------------------
 
 
-#: Built and switched off until the Commander approves it: websites (#2909).
+#: Offered only while the Commander's switch is on and the browser is there: websites (#2909).
 GATED_OFF = ("web_open", "web_act", "web_save")
 
 

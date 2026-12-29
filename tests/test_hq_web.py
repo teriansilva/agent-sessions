@@ -132,7 +132,7 @@ def opens(cid: str = "o", **args):
 
 
 def test_switched_off_nothing_is_offered_and_nothing_starts(live, ai, monkeypatch):
-    assert hq_browser.APPROVED is False, "on only with the Commander's own comment on #2909"
+    monkeypatch.setattr(hq_browser, "APPROVED", False)
     monkeypatch.setattr(hq_browser, "missing", lambda: "")
     started = []
     monkeypatch.setattr(hq_browser, "LAUNCH", lambda argv: started.append(argv))

@@ -188,8 +188,8 @@ def put(live, **body):
     return live.c.put("/api/hq/websites", json=body, headers=live.hdr)
 
 
-def test_before_the_approval_there_is_no_switch_and_no_download(live, site, pw):
-    assert hq_browser.APPROVED is False, "on only with the Commander's own comment on #2909"
+def test_before_the_approval_there_is_no_switch_and_no_download(live, site, pw, monkeypatch):
+    monkeypatch.setattr(hq_browser, "APPROVED", False)
     assert live.c.get("/api/hq/websites").json() == {"approved": False}
     r = put(live, revision=0, enabled=True)
     assert r.status_code == 409 and not hq_web_settings.path().exists()

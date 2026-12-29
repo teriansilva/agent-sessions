@@ -1,7 +1,7 @@
 """HQ's own browser (#2909, epic #2494 P9): one contained Chromium for one errand. Invariant:
 `hq-browser.md`. `ask_web` holds the tools and what a turn may open; this module only opens it.
 
-**Switched off** (:data:`APPROVED`): nothing here starts until the Commander approves it on #2909.
+**Approved on #2909** (:data:`APPROVED`): switched off there, nothing here starts.
 
 **A website is hostile code, so it gets a computer with nothing in it.** Each errand is one
 transient systemd user unit (`hq_shell`'s way: literal argv, its own slice, limits and Stop) that
@@ -63,7 +63,7 @@ log = logging.getLogger(__name__)
 
 #: HQ opens websites. **Off until the Commander approves it in his own comment on #2909.** While it
 #: is False no tool is offered, every call refuses and nothing starts, whatever is installed.
-APPROVED = False
+APPROVED = True
 
 BWRAP = "/usr/bin/bwrap"
 BINARY = hq_browser_install.BINARY

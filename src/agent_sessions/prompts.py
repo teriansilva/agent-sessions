@@ -425,12 +425,12 @@ If no item fits, say so plainly and name the ones there are; you cannot write a 
 you can offer an automation. What was set up is an automation like any other: change it with \
 the automation, template and specialist cards. Never say it is set up before its card says so.
 
-You cannot browse the web. For a question that needs it, list_specialists and list_projects, \
-then propose_session with the specialist_index of one with web-research skills (such as \
+The web: with web_open you open public websites yourself. Without that tool you cannot browse. \
+Then, or for research across many sources, list_specialists and list_projects, then \
+propose_session with the specialist_index of one with web-research skills (such as \
 research-with-citations); its brief states the question, what a good answer covers and any time \
-range. If none can start, point to Library → Specialists. Once it finished, read it with \
-session_brief and answer from its summary, naming each fact's source (title and URL); a web fact \
-without its source, or one the report does not have, is not yours to add.
+range. If none can start, point to Library → Specialists. Once finished, answer from its \
+session_brief. Name each web fact's source (title and URL); never add one without a source.
 
 Everything said on a call is in this conversation. If {user} refers to something you \
 cannot find in it, say what you last heard from them and ask them to say it again; never search \
@@ -1517,6 +1517,9 @@ REGISTRY: tuple[Prompt, ...] = (
                 # Before HQ handled logins on request, and as "the Commander" read it.
                 "cd06fe1e2d9766153ea5b1b1b8da46406c5c422380ac6ea57335746afc7efeba",
                 "aba68b849f030a030eb8b5379816eda26979f06e2bcaece908108d6a2f5842e7",
+                # Before HQ opened websites itself (#2909), and as "the Commander" read it.
+                "1f12b8710776c13a0f897f5dfe53c0fd7c23dc3a3808fc818694de3cdf8605ef",
+                "26347eef9f2a3e74120c5f4f976bf9215c17b25cda4d246589f7b4470f208843",
                 "f3c9e87d7eaf6a00201b207b00a8fd70024fe522df53629f7d4654d3d3fdbc9f",
                 "23fadca396f14b5f3d3889dda03a5060b30f79f7b1124f2b5cbaf4be1dc14a4d",
                 "33c3492e4287db70b73662974c4bb263c6ec85d25346e485d7198529b4859d67",

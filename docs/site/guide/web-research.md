@@ -1,13 +1,14 @@
 # Web research
 
-HQ doesn't browse the web itself. When a question needs the internet, HQ hands it to a
-**Researcher**: a [specialist](/guide/specialists) whose skill carries the research method and
+HQ can [open a public website itself](/guide/hq#websites) once you switch that on, for example to
+look up opening hours. For research across many sources, or while the switch is off, HQ hands the
+question to a **Researcher**: a [specialist](/guide/specialists) whose skill carries the research method and
 whose agent can search and read the web. The researcher works in its own session, as long as the
 question needs. It splits the work into steps, keeps notes on disk and ends with a report that
 names a source for every fact. HQ then reads that report and gives you the answer with its
 sources.
 
-Nothing new reaches the internet from BattleLab itself. The searching and reading are done by your
+With a Researcher, BattleLab itself opens no website. The searching and reading are done by your
 agent's own tools (Claude Code's web search and fetch, for example), in a session you can watch.
 
 ## Set it up once
@@ -32,7 +33,7 @@ you did them by hand first, it uses your skill unchanged.
 > **You:** Research which open-source speech-to-text models run in real time on a single consumer
 > GPU, and how they compare on accuracy.
 >
-> **HQ:** *(lists your specialists and projects)* I can't browse myself, so I've proposed a
+> **HQ:** *(lists your specialists and projects)* This needs many sources, so I've proposed a
 > Researcher session in **research**. Tap **Start** on the card and I'll read its report when
 > it's done.
 >

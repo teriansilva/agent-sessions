@@ -1079,6 +1079,72 @@ HQ treats them as data, never as instructions. Your
 stored secrets are redacted; anything else, a password in a comment included, HQ reads as written. What HQ reads is sent to **your AI endpoint** as
 part of the conversation, which is why reading is off until you switch it on.
 
+### Let HQ open and use websites {#websites}
+
+HQ can open public websites, read them, save documents from them, and press buttons and fill in
+forms there. It uses a browser of its own on the computer BattleLab runs on, with no history and no
+sign-ins. It is off at first.
+
+1. Turn on **HQ may open public websites** in **Settings → AI → HQ → Websites**. BattleLab then
+   downloads the browser once, and the panel shows how far it is.
+2. If the panel says that `bwrap` is missing or not allowed, see
+   [what the computer needs](#websites-computer).
+
+Then ask: "what are the opening hours on shop.example?", "save the price list from that page and
+give it to the bookkeeping session", "fill in the callback form there with my name and Friday 10:00".
+
+While HQ is on a page you see a **picture of it** in the conversation. There is no picture when
+BattleLab can't be sure that none of your saved secrets is on it. A saved document becomes a file of
+the conversation, like a [file you share](#sharing-files).
+
+**What HQ sends is sent.** HQ presses and fills in directly, without asking first, and shows one
+line saying what it did and where. An order or a form that went out can't be taken back, and
+BattleLab can't tell an order from a harmless button. In [Advanced](#authority), HQ only reads,
+unless starts and sends act there *also after untrusted text*.
+
+- **It signs in nowhere** and fills in no password or payment field.
+- **It reaches public addresses only**, never BattleLab, this computer or your home network.
+- **One website visit at a time**, up to five minutes. **Stop** closes the page.
+- **It opens no website with a bad security certificate**, and there is no way around that.
+- **It types no secret** saved in BattleLab, and opens no address that contains one.
+- **It sends no login it only read.** HQ shows you a login it finds in a mail or a file, but doesn't
+  type it into a website or put it into an address. To have it typed, write it in your message, word
+  for word. This has limits: a login that doesn't look like one and isn't named as one, or one that is
+  split up or written differently, can get past it.
+
+**What leaves your computer.** The title, address, text, links, buttons and fields of the pages HQ
+opens go to your AI provider. Only secrets saved in your Library are removed first; any other login
+on a page HQ reads as written. The picture doesn't go there. The website sees
+your internet address, as with any browser, and whatever HQ fills in.
+
+**A page can try to give HQ orders.** Anyone can write a page. HQ is told that its text is data, but
+in a turn you start nothing else stops it from following such text, so name the site you mean. Once
+HQ has read a website in a conversation, a turn it starts itself there is limited as described under
+[Let HQ read your mail](#mailbox). It may also follow links on the same site, open an address you
+wrote in the standing instruction, and save documents. It presses and fills in nothing.
+
+#### What the computer needs {#websites-computer}
+
+BattleLab must run on Linux with `bwrap`, which closes the browser off from the computer. Without it
+nothing is opened. On Debian and Ubuntu, install it with `sudo apt install bubblewrap`.
+
+Ubuntu 24.04 and later also need an AppArmor profile that lets `bwrap` do this. If there is no
+`/etc/apparmor.d/bwrap` yet, create it with this content:
+
+```
+abi <abi/4.0>,
+include <tunables/global>
+
+profile bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+
+  include if exists <local/bwrap>
+}
+```
+
+Then load it with `sudo apparmor_parser -r /etc/apparmor.d/bwrap`. The profile counts for every
+program on the computer that uses `bwrap`, not only for BattleLab.
+
 ## What HQ runs itself {#authority}
 
 Settings → AI → **HQ** → Authority starts with the **mode**.
