@@ -182,6 +182,7 @@
   "bar.tookOver": "You took over. HQ reads it but does not send.",
   "bar.youDrive": "You’re driving.",
   "bar.handBack": "Hand back to HQ",
+  "bar.hide": "Hide this line",
   "task.unknown": "Unknown",
   "task.state.running": "Running",
   "task.state.uncertain": "Uncertain",

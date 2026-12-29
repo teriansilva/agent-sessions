@@ -184,3 +184,33 @@ test("a shared group's throttling is never presented as this session's own", asy
   await expect(banner).not.toContainText("holding this session back");
   await expect(banner.getByRole("button", { name: "Resource limits" })).toHaveCount(0);
 });
+
+// The phone report: two bars took a third of the screen and could not be closed. A high warning is
+// one line there, closes, and stays closed over a reload until it turns critical or comes back.
+test("a high warning is one line on a phone and closes until it turns critical", async ({ page }, testInfo) => {
+  if (testInfo.project.name !== "desktop") await page.setViewportSize({ width: 360, height: 780 });
+  const server = await setup(page, "dark", HIGH);
+  await page.goto(`/s/${ENGINE}/${ID}`);
+  const banner = page.getByTestId("structured-memory");
+  await expect(banner).toBeVisible();
+  const hide = page.getByTestId("structured-memory-hide");
+  const target = (await hide.boundingBox())!;
+  expect(Math.min(target.width, target.height)).toBeGreaterThanOrEqual(TOUCH_FLOOR);
+  if (testInfo.project.name !== "desktop") {
+    expect((await banner.boundingBox())!.height).toBeLessThanOrEqual(48);
+    await expect(banner.getByText("6.4/8 GB", { exact: true })).toBeInViewport({ ratio: 1 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
+  }
+  await page.screenshot({ path: testInfo.outputPath("memory-high-line.png") });
+  await hide.click();
+  await expect(banner).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole("textbox", { name: /Message/ })).toBeVisible();
+  await expect(banner).toHaveCount(0);
+  server.memory = CRITICAL;
+  await expect(banner).toHaveAttribute("data-level", "critical", { timeout: 15_000 });
+  await expect(hide).toHaveCount(0);
+  // Back to high after critical is a new warning.
+  server.memory = HIGH;
+  await expect(banner).toHaveAttribute("data-level", "high", { timeout: 15_000 });
+});

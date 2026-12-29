@@ -38,7 +38,7 @@ import {
 import type { ClipboardEvent as ReactClipboardEvent, KeyboardEvent, ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
-import { memorySentence, oomKillSentence, ownLimitHelps } from "../../lib/memoryPressure";
+import { oomKillSentence } from "../../lib/memoryPressure";
 import { settingsPath } from "../../routes/settingsTabs";
 import { engineInfo, engineLabel, isAgent, useEngineRoster } from "../../app/engineRoster";
 import { isNewSessionPlaceholder, useSessionsStore } from "../../app/sessionsStore";
@@ -145,6 +145,7 @@ import { HistoryTop } from "./HistoryTop";
 import { useApiHistory } from "./useApiHistory";
 import styles from "./StructuredPane.module.css";
 import { DriverBar } from "./DriverBanner";
+import { MemoryBar } from "./MemoryBar";
 import { PropertiesSession } from "./PropertiesSession";
 import {
   answerText,
@@ -4267,33 +4268,13 @@ export function StructuredPane({
           {rich(t("structured.bypassBanner"), [(s) => <b>{s}</b>])}
         </p>
       )}
-      {/* Near its memory limit (#1643): the live generation's own reading, fresh and pinned
-          (the server sends nothing stale), with the way to raise the limit. */}
-      {memory && (
-        <div
-          className={`${styles.banner} ${styles.memBanner} ${
-            memory.level === "critical" ? styles.memCritical : styles.memHigh
-          }`}
-          role="status"
-          data-testid="structured-memory"
-          data-level={memory.level}
-          data-scope={memory.scope ?? "session"}
-        >
-          <p>
-            <b>{memory.level === "critical" ? t("structured.memory.critical") : t("structured.memory.high")}</b>{" "}
-            {memorySentence(memory)}
-          </p>
-          {ownLimitHelps(memory) && (
-            <button
-              type="button"
-              className={`${chat.ghost} ${styles.inline}`}
-              onClick={() => navigate(settingsPath("resources"))}
-            >
-              {t("structured.memory.resourceLimits")}
-            </button>
-          )}
-        </div>
-      )}
+      <MemoryBar
+        key={`memory:${actionKey}`}
+        sessionKey={actionKey}
+        memory={memory}
+        known={!!snap}
+        onLimits={() => navigate(settingsPath("resources"))}
+      />
       {clientReadOnly && (
         <p
           className={styles.banner}
@@ -4810,6 +4791,7 @@ export function StructuredPane({
               running={running}
               worker={workerChip}
               onSwitched={() => void load()}
+              onDriverChanged={() => void load()}
             />
           }
         />

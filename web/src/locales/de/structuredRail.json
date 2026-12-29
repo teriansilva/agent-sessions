@@ -182,6 +182,7 @@
   "bar.tookOver": "Du hast übernommen. HQ liest mit, sendet aber nicht.",
   "bar.youDrive": "Du steuerst.",
   "bar.handBack": "An HQ zurückgeben",
+  "bar.hide": "Zeile ausblenden",
   "task.unknown": "Unbekannt",
   "task.state.running": "Läuft",
   "task.state.uncertain": "Unsicher",

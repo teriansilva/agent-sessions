@@ -171,6 +171,7 @@ the same list.
 | `components/structured/SessionSwitch.module.css` | css | 6 | todo | `e2e/structured-switch.spec.ts` drives Properties → Session → Run on desktop + mobile, both themes (#2588) | none: only the selects' border-colour transition, which the theme's motion tokens time |
 | `components/structured/BackgroundStrip.module.css` | css | 6 | todo |  |  |
 | `components/structured/DriverBanner.module.css` | css | 6 | todo |  |  |
+| `components/structured/sessionBar.module.css` | css | 6 | todo |  |  |
 | `components/structured/Markdown.module.css` | css | 6 | todo |  |  |
 | `components/structured/NotSent.module.css` | css | 6 | todo |  |  |
 | `components/structured/Outbox.module.css` | css | 6 | todo |  |  |

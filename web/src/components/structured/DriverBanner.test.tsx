@@ -1,6 +1,7 @@
 /** A room's bot (#2527): the session says it is in a room and links to it; a room a paired
  *  instance hosts (#2597) opens as that host's room, never as a local one. */
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { expect, test } from "vitest";
 
@@ -64,4 +65,18 @@ test("its Ask HQ to take it over hint renders in Properties, and only for that c
   expect(screen.queryByTestId("structured-driver-hint")).toBeNull();
   rerender(<DriverHint driver={driver} />);
   expect(screen.queryByTestId("structured-driver-hint")).toBeNull();
+});
+
+test("the taken-over line stays closed until the driver changes again", async () => {
+  localStorage.clear();
+  const took = { who: "commander", generation: 3, can_hand_back: true } as StructuredDriver;
+  const bar = (d: StructuredDriver) => <DriverBar sessionKey="claude-api:1" driver={d} onChanged={() => undefined} />;
+  const { unmount } = render(bar(took));
+  await userEvent.click(screen.getByTestId("structured-driver-hide"));
+  expect(screen.queryByTestId("structured-driver-bar")).toBeNull();
+  unmount();
+  const again = render(bar(took));
+  expect(screen.queryByTestId("structured-driver-bar")).toBeNull();
+  again.rerender(bar({ ...took, generation: 5 }));
+  expect(screen.getByTestId("structured-driver-bar")).toBeInTheDocument();
 });

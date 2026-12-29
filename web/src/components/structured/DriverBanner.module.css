@@ -55,6 +55,10 @@
 .handBack {
   composes: primary from "../ui/actionButton.module.css";
 }
+.railHandBack {
+  composes: ghost from "../ui/actionButton.module.css";
+}
+.railHandBack:disabled,
 .handBack:disabled {
   opacity: 0.5;
   cursor: not-allowed;

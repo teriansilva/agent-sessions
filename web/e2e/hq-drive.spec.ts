@@ -90,7 +90,7 @@ interface State {
   posted: Record<string, unknown>[];
 }
 
-async function mockApp(page: Page, driver: Driver): Promise<State> {
+async function mockApp(page: Page, driver: Driver, native: Record<string, unknown> = {}, lang?: string): Promise<State> {
   const state: State = {
     driver,
     turns: [turn("11111111-1111-4111-8111-111111111111", "Run the i18n tests and fix every missing pl key.", "12 keys added; 2 tests still fail.", true)],
@@ -110,7 +110,7 @@ async function mockApp(page: Page, driver: Driver): Promise<State> {
     turns: state.turns,
     omitted_turns: 0,
     pending_requests: [],
-    native: { native_id: "n1", worker: "w1", background_active: false },
+    native: { native_id: "n1", worker: "w1", background_active: false, ...native },
     read_only: null,
     bypass: false,
     driver: state.driver,
@@ -133,6 +133,7 @@ async function mockApp(page: Page, driver: Driver): Promise<State> {
         projects_hidden: [],
         project_names: {},
         agent_defaults: { bypass: false },
+        ...(lang ? { ui_language: lang } : {}),
       },
     }),
   );
@@ -257,6 +258,31 @@ for (const theme of ["dark", "light"] as const) {
       await expect(await driverChip(page)).toContainText("Release prep");
     });
 
+    test("the taken-over line is one line on a phone, closes, and Properties still hands back", async ({ page }, testInfo) => {
+      const phone = testInfo.project.name !== "desktop";
+      if (phone) await page.setViewportSize({ width: 360, height: 780 });
+      const state = await mockApp(page, YOU);
+      await open(page, theme);
+      await expect(driverBar(page)).toBeVisible();
+      if (phone) expect((await driverBar(page).boundingBox())!.height).toBeLessThanOrEqual(48);
+      const hide = page.getByTestId("structured-driver-hide");
+      const target = (await hide.boundingBox())!;
+      expect(Math.min(target.width, target.height)).toBeGreaterThanOrEqual(TOUCH_FLOOR);
+      await noSidewaysScroll(page);
+      await page.screenshot({ path: testInfo.outputPath(`driver-line-${theme}.png`) });
+      await hide.click();
+      await expect(driverBar(page)).toHaveCount(0);
+      await page.reload();
+      await driverChip(page);
+      await expect(driverBar(page)).toHaveCount(0);
+      const back = page.getByTestId("api-rail-hand-back");
+      expect((await back.boundingBox())!.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
+      await page.screenshot({ path: testInfo.outputPath(`driver-rail-${theme}.png`) });
+      await back.click();
+      expect(state.posted).toEqual([{ who: "hq", generation: 2 }]);
+      await expect(driverBar(page)).toHaveAttribute("data-who", "hq");
+    });
+
     test("a mission holds it: the chip names the mission, and nothing is offered", async ({ page }) => {
       await mockApp(page, MISSION);
       await open(page, theme);
@@ -318,4 +344,33 @@ for (const theme of ["dark", "light"] as const) {
     await expect(row).toContainText("HQ stopped steering it");
     await noSidewaysScroll(page);
   });
+}
+
+// The operator's report, whole: a phone, German (its words are the longest), both bars at once.
+for (const theme of ["dark", "light"] as const) {
+  for (const width of [360, 320]) {
+    test(`${theme} ${width}px, German: both bars together take two lines`, async ({ page }, testInfo) => {
+      await page.setViewportSize({ width, height: 780 });
+      const GIB = 1024 ** 3;
+      await mockApp(page, YOU, { memory_pressure: { level: "high", working_set: 5.9 * GIB, max: 8 * GIB } }, "de");
+      await open(page, theme);
+      const memory = page.getByTestId("structured-memory");
+      await expect(memory).toContainText("Speicher hoch");
+      await expect(driverBar(page)).toContainText("An HQ zurückgeben");
+      const height = async (l: typeof memory) => (await l.boundingBox())!.height;
+      expect((await height(memory)) + (await height(driverBar(page)))).toBeLessThanOrEqual(96);
+      // Nothing is cut off, and the action is plain text, not a filled plate under its own colour.
+      for (const text of [memory.locator("p"), driverBar(page).locator("> span").first()]) {
+        expect(await text.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+      }
+      const face = await page.getByTestId("structured-hand-back").evaluate((el) => getComputedStyle(el).getPropertyValue("--nj-face").trim());
+      expect(face).toBe("transparent");
+      for (const id of ["structured-memory-hide", "structured-driver-hide", "structured-hand-back"]) {
+        const box = (await page.getByTestId(id).boundingBox())!;
+        expect(box.x + box.width).toBeLessThanOrEqual(width);
+      }
+      await noSidewaysScroll(page);
+      await page.screenshot({ path: testInfo.outputPath(`bars-de-${theme}-${width}.png`) });
+    });
+  }
 }

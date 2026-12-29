@@ -20,7 +20,7 @@ import { presenceTitle } from "../../lib/shareFormat";
 import type { Session, StructuredSnapshot } from "../../types/api";
 import { Callsign } from "../hud/Panel";
 import { recapSteps, useSessionBrief } from "../terminal/useSessionBrief";
-import { DriverChip, DriverHint } from "./DriverBanner";
+import { DriverChip, DriverHandBack, DriverHint } from "./DriverBanner";
 import { SessionSwitch } from "./SessionSwitch";
 import styles from "./PropertiesSession.module.css";
 
@@ -92,6 +92,7 @@ export function PropertiesSession({
   running,
   worker,
   onSwitched,
+  onDriverChanged,
 }: {
   /** The engine-qualified key actions use (the review endpoint, the login lookup). */
   sessionKey: string;
@@ -108,6 +109,8 @@ export function PropertiesSession({
   worker: { cls: string; text: string };
   /** A switch landed (#2588): the pane reads the session again (its worker stopped, its model). */
   onSwitched?: () => void;
+  /** Hand back to HQ was pressed here: the pane reads who drives it again. */
+  onDriverChanged?: () => void;
 }) {
   const t = useT();
   const brief = useSessionBrief(sessionKey, {
@@ -160,6 +163,7 @@ export function PropertiesSession({
               <span className={styles.driver}>
                 <DriverChip driver={driver} room={row?.room} />
                 <DriverHint driver={driver} />
+                <DriverHandBack sessionKey={sessionKey} driver={driver} onChanged={onDriverChanged} />
               </span>
             ) : (
               <span className={styles.quiet}>{t("structuredRail.properties.notReported")}</span>

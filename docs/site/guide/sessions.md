@@ -87,6 +87,12 @@ agent, the project and when it last changed, then its actions. Two signals join 
 they apply: **Skip permissions** while the agent never asks before acting, and a count while
 someone else has the session open through a public link.
 
+Two notices can appear around the conversation: **Memory high**, when the agent and its tools use
+most of the memory limit, and **You took over**, after you typed where HQ was driving. On a phone
+each is a single line. Close either with **✕**. The memory warning returns if it turns critical,
+or clears and comes back; the other returns the next time you take over. Its button is also in
+**Properties → Session**.
+
 **Properties** in the session header (in a map window, in its **⋯** menu) opens a side rail
 with three tabs. It docks beside the conversation when there is room and opens as a sheet over it
 otherwise, the same way the Files drawer does. Files and the rail share that place, so opening
