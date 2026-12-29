@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Notification routing mockups</title>
+<link rel="stylesheet" href="../../../web/src/tokens.css">
+<style>
+*{box-sizing:border-box}
+:root{--font-mono:"Liberation Mono",monospace}
+body{margin:0;padding:24px;background:var(--bg-0);color:var(--text-1);font:14px/1.5 "Liberation Sans",sans-serif}
+h1{font:700 18px var(--font-mono);margin:0 0 4px}
+.sub{margin:0 0 20px;color:var(--text-2);font-size:13px;max-width:1100px}
+.board{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;align-items:start}
+.label{margin:0 0 8px;color:var(--text-2);font:11px var(--font-mono);letter-spacing:.08em}
+.frame{border:1px solid var(--border);background:var(--bg-1);min-width:0}
+.mhead{padding:12px 16px;border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.mhead b{font:600 15px "Liberation Sans",sans-serif}
+.tag{font:600 10px var(--font-mono);letter-spacing:.14em;color:var(--text-2);border:1px solid var(--line-strong);padding:2px 6px;text-transform:uppercase;white-space:nowrap}
+.tag.new{color:var(--accent-text);border-color:var(--accent)}
+.body{padding:14px 16px 16px;display:flex;flex-direction:column;gap:12px}
+.sec{font:600 10px/1.4 var(--font-mono);letter-spacing:.18em;text-transform:uppercase;color:var(--text-1);margin-top:6px}
+.lead{margin:0;font-size:13px;color:var(--text-2)}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:6px 16px;border:1px solid var(--border);background:var(--bg-2);font:600 11px var(--font-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--text-1)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.acts{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.in{min-height:44px;display:flex;align-items:center;padding:8px 10px;background:var(--bg-2);border:1px solid var(--line-strong);font-size:13px;min-width:0}
+.in.sel::after{content:"▾";margin-left:auto;color:var(--text-2)}
+.chk{display:flex;gap:10px;align-items:center;min-height:44px;font-size:13px}
+.box{width:18px;height:18px;border:1px solid var(--line-strong);background:var(--bg-2);flex:none;display:inline-flex;align-items:center;justify-content:center;font:700 13px var(--font-mono);color:var(--accent-text)}
+.box.on{border-color:var(--accent)}.box.on::before{content:"✓"}
+.rad{width:18px;height:18px;border-radius:50%;border:1px solid var(--line-strong);background:var(--bg-2);flex:none;display:inline-flex;align-items:center;justify-content:center}
+.rad.on{border-color:var(--accent)}.rad.on::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--accent)}
+.chk small{color:var(--text-2);font-size:12px;display:block}
+.set{border:1px solid var(--line);background:var(--bg-2);padding:4px 12px}
+.pick{display:flex;flex-direction:column;gap:6px;margin-left:28px}
+.src{display:flex;gap:10px;align-items:center;border:1px solid var(--line);background:var(--bg-2);padding:0 0 0 12px;min-height:44px;font-size:13px;min-width:0}
+.src .k{font:600 10px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-2);flex:none}
+.src .n{min-width:0;overflow-wrap:anywhere}
+.src .x{margin-left:auto;min-width:44px;min-height:44px;display:inline-flex;align-items:center;justify-content:center;border-left:1px solid var(--line);font:12px var(--font-mono);color:var(--text-1);padding:0 10px}
+.note{margin:0;padding:10px 12px;border:1px solid var(--line);border-left:3px solid var(--warn-text);background:var(--bg-2);font-size:13px}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{border-bottom:1px solid var(--line);padding:10px 8px;text-align:left;vertical-align:top}
+th{font:600 10px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-2)}
+td.c,th.c{text-align:center;white-space:nowrap}
+td small{color:var(--text-2);display:block;font-size:12px}
+.yes{color:var(--ok-text);font-weight:600}.no{color:var(--text-2)}
+a.lnk44{color:var(--accent-text);text-decoration:underline;font-size:13px;min-height:44px;display:inline-flex;align-items:center}
+.cardrow{display:none}
+.mobile{padding:12px}
+.mobile .board{grid-template-columns:minmax(0,1fr)}
+.mobile .acts .btn{flex:1 1 auto}
+.mobile table{display:none}
+.mobile .cardrow{display:flex;flex-direction:column;gap:8px}
+.kc{border:1px solid var(--line);background:var(--bg-2);padding:10px 12px;font-size:13px}
+.kc b{display:block}
+.kc ul{margin:6px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:2px}
+</style>
+<script>
+const q = new URLSearchParams(location.search);
+document.documentElement.dataset.theme = q.get('theme') || 'dark';
+addEventListener('DOMContentLoaded', () => { if (q.get('mobile')) document.body.classList.add('mobile'); });
+</script>
+<body>
+<h1>NOTIFICATION ROUTING — which kinds go where, and from which source</h1>
+<p class="sub">Two additions to a connection's existing "Send notifications here" form, and one read-only overview. Nothing changes for a route that is already on: the new kinds are off and "From" is Everything until the Commander changes them.</p>
+<div class="board">
+
+<div>
+<p class="label">A · SETTINGS → CONNECTIONS → MATRIX → SEND NOTIFICATIONS HERE (the existing form, two new parts)</p>
+<div class="frame">
+  <div class="mhead"><b>Send notifications here</b><span class="tag">Matrix · Team room · 4 people</span></div>
+  <div class="body">
+    <div class="sec">Which notifications</div>
+    <div class="set">
+      <div class="chk"><span class="box on"></span><span>A session needs you</span></div>
+      <div class="chk"><span class="box on"></span><span>A mission escalation</span></div>
+      <div class="chk"><span class="box on"></span><span>An automation failed</span></div>
+      <div class="chk"><span class="box"></span><span>HQ on its own</span></div>
+      <div class="chk"><span class="box on"></span><span>A workflow paused, was stopped or failed <span class="tag new">new</span><small>Fixed words and the workflow's name. A pause or a stop is marked resolved when a later run succeeds; a failure is not.</small></span></div>
+      <div class="chk"><span class="box"></span><span>A workflow finished a run <span class="tag new">new</span><small>One line per finished run. The result itself is never sent; the link opens it.</small></span></div>
+    </div>
+
+    <div class="sec">From <span class="tag new">new</span></div>
+    <div class="chk"><span class="rad"></span><span>Everything</span></div>
+    <div class="chk"><span class="rad on"></span><span>Only these<small>A notification is sent here only when it comes from one of them. Up to 20.</small></span></div>
+    <div class="pick">
+      <div class="src"><span class="k">Workflow</span><span class="n">Watch a price</span><span class="x">Remove</span></div>
+      <div class="src"><span class="k">Workflow</span><span class="n">Issue to reviewed pull request</span><span class="x">Remove</span></div>
+      <div class="src"><span class="k">Automation</span><span class="n">Nightly backup check</span><span class="x">Remove</span></div>
+      <div class="in sel">Add a workflow or an automation…</div>
+    </div>
+    <p class="lead">Sessions you start yourself, missions and HQ are not sent here while "Only these" is chosen.</p>
+    <div class="acts"><span class="btn">Cancel</span><span class="btn primary">Save</span></div>
+  </div>
+</div>
+<p class="label" style="margin-top:20px">B · THE SAME FORM WHEN A PICKED SOURCE NO LONGER EXISTS</p>
+<div class="frame"><div class="body">
+  <div class="pick" style="margin-left:0">
+    <div class="src"><span class="k">Workflow</span><span class="n">Watch a price</span><span class="x">Remove</span></div>
+    <div class="src"><span class="k">Workflow</span><span class="n">No longer exists</span><span class="x">Remove</span></div>
+  </div>
+  <p class="note">One picked source no longer exists. Nothing is sent for it. If you remove the last one, choose Everything: an empty list is never saved, and never means "everything".</p>
+</div></div>
+</div>
+
+<div>
+<p class="label">C · SETTINGS → CONNECTIONS, ABOVE THE LIST: WHERE NOTIFICATIONS GO (read-only)</p>
+<div class="frame">
+  <div class="mhead"><b>Where notifications go</b><span class="tag">3 connections send</span></div>
+  <div class="body">
+    <p class="lead">These settings only control copies sent elsewhere; the bell and push stay as they are. Change a column on its connection.</p>
+    <table>
+      <tr><th>Kind</th><th class="c">Telegram<br>only me</th><th class="c">Matrix<br>Team room · 4</th><th class="c">Mail<br>only me</th></tr>
+      <tr><td>A session needs you</td><td class="c yes">Sent</td><td class="c yes">Sent</td><td class="c no">Not sent</td></tr>
+      <tr><td>A mission escalation</td><td class="c yes">Sent</td><td class="c yes">Sent</td><td class="c no">Not sent</td></tr>
+      <tr><td>An automation failed</td><td class="c yes">Sent</td><td class="c yes">Sent</td><td class="c yes">Sent</td></tr>
+      <tr><td>HQ on its own</td><td class="c yes">Sent</td><td class="c no">Not sent</td><td class="c no">Not sent</td></tr>
+      <tr><td>A workflow paused, was stopped or failed</td><td class="c yes">Sent</td><td class="c yes">Sent</td><td class="c yes">Sent</td></tr>
+      <tr><td>A workflow finished a run</td><td class="c no">Not sent</td><td class="c no">Not sent</td><td class="c yes">Sent</td></tr>
+      <tr><td>From<small>which sources</small></td><td class="c">Everything</td><td class="c">Only 3 sources</td><td class="c">Everything</td></tr>
+      <tr><td>Quiet hours</td><td class="c">22:00–07:00</td><td class="c">None</td><td class="c">None</td></tr>
+      <tr><td></td><td class="c"><a class="lnk44">Change</a></td><td class="c"><a class="lnk44">Change</a></td><td class="c"><a class="lnk44">Change</a></td></tr>
+    </table>
+    <div class="cardrow">
+      <div class="kc"><b>Telegram · only me</b><ul><li><span class="yes">Sent:</span> needs you, mission escalation, automation failed, HQ on its own, workflow paused / stopped / failed</li><li><span class="no">Not sent:</span> workflow finished</li><li>From: Everything · Quiet 22:00–07:00</li></ul><a class="lnk44">Change</a></div>
+      <div class="kc"><b>Matrix · Team room · 4 people</b><ul><li><span class="yes">Sent:</span> needs you, mission escalation, automation failed, workflow paused / stopped / failed</li><li><span class="no">Not sent:</span> HQ on its own, workflow finished</li><li>From: Only 3 sources · No quiet hours</li></ul><a class="lnk44">Change</a></div>
+      <div class="kc"><b>Mail · only me</b><ul><li><span class="yes">Sent:</span> automation failed, workflow paused / stopped / failed, workflow finished</li><li><span class="no">Not sent:</span> needs you, mission escalation, HQ on its own</li><li>From: Everything · No quiet hours</li></ul><a class="lnk44">Change</a></div>
+    </div>
+  </div>
+</div>
+<p class="label" style="margin-top:20px">D · THE OVERVIEW WITH NO CONNECTION SENDING</p>
+<div class="frame"><div class="body">
+  <p class="lead">No connection sends notifications yet. These settings only control copies sent elsewhere: to send them to Telegram, Matrix or mail, open a connection below and switch on "Send notifications here".</p>
+</div></div>
+</div>
+
+</div>
+</body>
+</html>

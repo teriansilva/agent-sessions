@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Workflows mockups</title>
+<link rel="stylesheet" href="../../../web/src/tokens.css">
+<style>
+*{box-sizing:border-box}
+:root{--font-mono:"Liberation Mono",monospace}
+body{margin:0;padding:24px;background:var(--bg-0);color:var(--text-1);font:14px/1.5 "Liberation Sans",sans-serif}
+button,a,select,input{font-family:inherit;font-size:inherit;line-height:inherit;color:inherit}
+h1{font:700 18px var(--font-mono);margin:0 0 4px}
+.sub{margin:0 0 20px;color:var(--text-2);font-size:13px;max-width:1100px}
+.board{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;align-items:start}
+.label{margin:0 0 8px;color:var(--text-2);font:11px var(--font-mono);letter-spacing:.08em}
+.frame{border:1px solid var(--border);background:var(--bg-1);min-width:0}
+.mhead{padding:12px 16px;border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.mhead b{font:600 15px "Liberation Sans",sans-serif}
+.mhead .sp{margin-left:auto}
+.tag{font:600 10px var(--font-mono);letter-spacing:.14em;color:var(--hud-text);border:1px solid var(--hud-dim);padding:2px 6px;text-transform:uppercase;white-space:nowrap}
+.tag.mut{color:var(--text-2);border-color:var(--line-strong)}
+.body{padding:14px 16px 16px;display:flex;flex-direction:column;gap:12px}
+.sec{font:600 10px/1.4 var(--font-mono);letter-spacing:.18em;text-transform:uppercase;color:var(--hud-text);margin-top:4px}
+.lead{margin:0;font-size:13px;color:var(--text-2)}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:6px 16px;border:1px solid var(--border);background:color-mix(in srgb,var(--text-1) 5%,var(--bg-1));font:600 11px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-2);white-space:nowrap}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:700}
+.acts{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;align-items:center}
+.acts .l{margin-right:auto;font-size:12px;color:var(--text-2)}
+a.lnk{color:var(--accent-text);text-decoration:underline;font-size:12px}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block;flex:none}
+.d-up{background:var(--status-up)}.d-deg{background:var(--status-degraded)}.d-draft{background:var(--status-draft)}
+/* rail of setup steps */
+.rail{display:flex;gap:0;flex-wrap:wrap;border-bottom:1px solid var(--line)}
+.rail span{padding:10px 14px;font:600 10px var(--font-mono);letter-spacing:.14em;text-transform:uppercase;color:var(--text-2);border-right:1px solid var(--line)}
+.rail span.done{color:var(--ok-text)}
+.rail span.cur{color:var(--accent-text);box-shadow:inset 0 -2px 0 var(--accent)}
+/* workflow cards */
+.cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.card{background:var(--bg-2);border:1px solid var(--line-strong);padding:12px;display:flex;flex-direction:column;gap:6px;min-height:112px;min-width:0}
+.card.on{border-color:var(--accent)}
+.card.hq{border-style:dashed}
+.card h3{margin:0;font:600 14px "Liberation Sans",sans-serif}
+.card p{margin:0;font-size:12px;color:var(--text-2)}
+.card .meta{margin-top:auto;display:flex;gap:6px;flex-wrap:wrap;align-items:center;font:11px var(--font-mono);color:var(--text-2)}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{min-height:44px;display:inline-flex;align-items:center;padding:0 12px;border:1px solid var(--line-strong);font:600 11px var(--font-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--text-2)}
+.chip.on{border-color:var(--accent);color:var(--accent-text)}
+/* setup form */
+.q{display:flex;flex-direction:column;gap:4px}
+.q > span{font-size:13px;color:var(--text-1)}
+.q small{font-size:12px;color:var(--text-2)}
+.in{min-height:44px;display:flex;align-items:center;padding:8px 10px;background:var(--bg-2);border:1px solid var(--line-strong);font-size:13px;min-width:0}
+.in.sel::after{content:"▾";margin-left:auto;color:var(--text-2)}
+.in.area{align-items:flex-start;min-height:66px}
+.does{margin:0;padding:10px 12px 10px 28px;border:1px solid var(--line);background:var(--bg-2);font-size:13px;display:flex;flex-direction:column;gap:4px}
+.team{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:6px 12px;align-items:center;border:1px solid var(--line);background:var(--bg-2);padding:10px 12px;font-size:13px}
+.team .r{font:600 10px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-2)}
+.team .a{font:12px var(--font-mono);color:var(--text-1)}
+.team a{white-space:nowrap}
+.adv{display:flex;align-items:center;min-height:44px;font:600 11px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-2);border-top:1px solid var(--line)}
+.adv::before{content:"▸";margin-right:8px}
+/* list + detail */
+.wf{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;padding:12px;background:var(--bg-2);border:1px solid var(--line);align-items:center}
+.wf h3{margin:0;font:600 14px "Liberation Sans",sans-serif;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.wf .st{font:11px var(--font-mono);color:var(--text-2)}
+.wf .res{grid-column:1/-1;font-size:13px;color:var(--text-1);border-left:2px solid var(--line-strong);padding-left:8px}
+.wf .res b{font-weight:600}
+.wf.warn .res{border-color:var(--status-degraded)}
+.runs{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.run{background:var(--bg-2);border:1px solid var(--line);padding:8px 10px;display:flex;flex-direction:column;gap:4px;min-width:0;font-size:13px}
+.run .t{font:11px var(--font-mono);color:var(--text-2)}
+.steps{display:flex;gap:6px;flex-wrap:wrap}
+.step{padding:3px 8px;border:1px solid var(--line-strong);font:11px var(--font-mono);color:var(--text-2);display:inline-flex;gap:6px;align-items:center}
+.step b{color:var(--text-1);font-weight:600}
+.ok{color:var(--ok-text)}.wn{color:var(--warn-text)}
+.say{align-self:flex-start;max-width:92%;background:var(--bg-2);border:1px solid var(--line);padding:8px 10px;font-size:13px}
+.say.me{align-self:flex-end;border-color:var(--line-strong)}
+
+/* flow graph: nodes joined by arrows; a dashed bracket is the rework edge */
+.flow{display:grid;grid-template-columns:minmax(0,1fr) 18px minmax(0,1fr) 18px minmax(0,1fr) 18px minmax(0,1fr) 18px minmax(0,1fr);align-items:stretch;row-gap:0}
+.node{border:1px solid var(--line-strong);background:var(--bg-2);padding:8px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.node b{font:600 12px "Liberation Sans",sans-serif}
+.node span{font:11px var(--font-mono);color:var(--text-2);overflow-wrap:anywhere}
+.node em{font:600 10px var(--font-mono);letter-spacing:.1em;text-transform:uppercase;font-style:normal;color:var(--text-2);display:flex;gap:5px;align-items:center;margin-top:2px}
+.node.cur{border-color:var(--text-1)}
+.node.you{border-style:dashed}
+.arr{display:flex;align-items:center;justify-content:center;color:var(--text-2);font:12px var(--font-mono)}
+.arr::before{content:"→"}
+.back{grid-column:5/8;border:1px dashed var(--text-2);border-top:0;height:22px;margin:0 30px;position:relative}
+.back span{position:absolute;left:50%;transform:translateX(-50%);bottom:-9px;background:var(--bg-1);padding:0 6px;font:10px var(--font-mono);color:var(--text-2);white-space:nowrap}
+.flowwrap{display:flex;flex-direction:column;gap:14px;padding-bottom:6px}
+.note{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 10px;padding:10px 12px;background:var(--bg-2);border:1px solid var(--line);align-items:center;font-size:13px}
+.note .src{grid-column:1/-1;font:600 10px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--hud-text)}
+.note .to{grid-column:1/-1;font:11px var(--font-mono);color:var(--text-2)}
+.mobile .flow{grid-template-columns:minmax(0,1fr)}
+.mobile .arr{height:18px}.mobile .arr::before{content:"↓"}
+.mobile .back{grid-column:1;border:0;height:auto;margin:6px 0 0}
+.mobile .back span{position:static;transform:none;white-space:normal;padding:0}
+.mobile{padding:12px}
+.mobile .board{grid-template-columns:minmax(0,1fr)}
+.mobile .cards{grid-template-columns:minmax(0,1fr)}
+.mobile .acts .btn{flex:1 1 auto}
+.mobile .team{grid-template-columns:minmax(0,1fr) auto}
+.mobile .team .r{grid-column:1/-1}
+.mobile .rail span{padding:10px 8px;letter-spacing:.06em}
+</style>
+<script>
+const q = new URLSearchParams(location.search);
+document.documentElement.dataset.theme = q.get('theme') || 'dark';
+addEventListener('DOMContentLoaded', () => { if (q.get('mobile')) document.body.classList.add('mobile'); });
+</script>
+<style>
+.empty{border:1px dashed var(--line-strong);padding:18px;display:flex;flex-direction:column;gap:6px;align-items:flex-start}
+.empty b{font:600 14px "Liberation Sans",sans-serif}
+.skel{height:64px;background:var(--bg-2);border:1px solid var(--line);display:flex;align-items:center;padding:0 12px;font:11px var(--font-mono);color:var(--text-2)}
+.need{border:1px solid var(--status-degraded);padding:10px 12px;display:flex;flex-direction:column;gap:6px;font-size:13px}
+.need b{font:600 10px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--warn-text)}
+.parts{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:4px;font-size:13px}
+.parts li{display:flex;gap:8px;align-items:center}
+</style>
+</head>
+<body>
+<h1>WORKFLOWS — run in a folder, without a project</h1>
+<p class="sub">Four states: the choice on the setup form (a new project stays the default), the form with a folder chosen, a folder that cannot be used, and the workflow's page.</p>
+<div class="board">
+<section><p class="label">1 · SETUP FORM: WHERE IT RUNS (default unchanged)</p>
+<div class="frame"><div class="mhead"><b>Watch a price</b><span class="tag mut">Session</span></div><div class="body">
+<label class="q"><span>What should I watch?</span><div class="in area">gpu 5080</div></label>
+<label class="q"><span>How often?</span><div class="in sel">Every day at 08:00</div></label>
+<label class="q"><span>Where should it run?</span><div class="chips"><span class="chip on">A new project</span><span class="chip">A folder, no project</span></div><small>A new project gets its own folder. Nothing else to choose.</small></label>
+<div class="sec">What it will do</div>
+<ul class="does"><li>Create a project "Watch a price" in <b>~/projects/watch-a-price-02cdbcc4</b>.</li><li>Start a session: Claude Code (API), in that folder, every day at 08:00, and once now.</li><li>The session asks before it uses a tool. Permission bypass: off.</li><li>Each run is stopped after 30 minutes. Tokens per run are not limited.</li></ul>
+<div class="acts"><span class="btn">Back</span><span class="btn primary">Set up and run now</span></div></div></div></section>
+
+<section><p class="label">2 · A FOLDER CHOSEN (no project is created; its files go in a subfolder)</p>
+<div class="frame"><div class="mhead"><b>Watch a price</b><span class="tag mut">Session</span></div><div class="body">
+<label class="q"><span>Where should it run?</span><div class="chips"><span class="chip">A new project</span><span class="chip on">A folder, no project</span></div></label>
+<label class="q"><span>Folder</span><div class="in sel">~/projects/home-lab</div><small>Any folder inside your project folders. The agent works in this folder.</small></label>
+<div class="sec">What it will do</div>
+<ul class="does"><li>Create no project. Use the folder <b>~/projects/home-lab</b>.</li><li>Keep this workflow's own files in <b>workflows/watch-a-price-02cdbcc4/</b> inside it.</li><li>Start a session: Claude Code (API), in ~/projects/home-lab, every day at 08:00, and once now.</li><li>The session asks before it uses a tool. Permission bypass: off. A tool you allow can reach files outside this folder.</li><li>Each run is stopped after 30 minutes. Tokens per run are not limited.</li></ul>
+<div class="acts"><span class="btn">Back</span><span class="btn primary">Set up and run now</span></div></div></div></section>
+
+<section><p class="label">3 · THE FOLDER CANNOT BE USED (says why; nothing is written)</p>
+<div class="frame"><div class="mhead"><b>Watch a price</b><span class="tag mut">Session</span></div><div class="body">
+<label class="q"><span>Folder</span><div class="in sel">~/Documents/tax</div></label>
+<div class="need"><b>That folder is outside your project folders</b><span>A workflow can only be set up in a folder inside your project folders.</span><a class="lnk">Choose your project folders</a></div>
+<div class="acts"><span class="btn">Back</span><span class="btn">Choose another folder</span></div></div></div></section>
+
+<section><p class="label">4 · THE WORKFLOW'S PAGE AND REMOVE (the folder is yours; it is never removed)</p>
+<div class="frame"><div class="mhead"><b>Watch a price</b><span class="tag mut">On</span></div><div class="body">
+<div class="res"><b>3 prices checked</b>, 1 dropped 12 percent. <a class="lnk">Open report</a> · <a class="lnk">Open session</a></div>
+<p class="lead">Runs in <b>~/projects/home-lab</b> (no project). Its files are in workflows/watch-a-price-02cdbcc4/.</p>
+<ul class="parts"><li><i class="dot d-draft"></i>Remove deletes: its schedule and its instructions. No new run starts.</li><li><i class="dot d-deg"></i>A run in progress keeps going until it is done. <a class="lnk">Open session</a> to stop it.</li><li><i class="dot d-up"></i>Remove keeps: the folder, everything in it, its sessions and its reports.</li></ul>
+<div class="acts"><span class="btn">Remove workflow</span><span class="btn primary">Run now</span></div></div></div></section>
+</div>
+</body>
+</html>

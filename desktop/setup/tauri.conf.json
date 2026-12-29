@@ -1,0 +1,10 @@
+{
+  "productName": "BattleLab Setup",
+  "identifier": "com.battlelabos.setup",
+  "build": { "frontendDist": "../build/ui" },
+  "app": { "windows": [], "security": {
+    "capabilities": [],
+    "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost https://relay.battlelab.superstatus.io wss://relay.battlelab.superstatus.io; img-src 'self' data:; media-src 'self' blob:; style-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'"
+  }},
+  "bundle": { "active": false, "icon": ["icons/icon.ico"] }
+}

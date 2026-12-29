@@ -1,0 +1,27 @@
+#!/bin/sh
+# Run as the distribution's default user, at first boot and after a cold start.
+set -eu
+[ "$(id -un)" = battlelab ] && [ "$(id -u)" = 1000 ] && [ "$(id -G)" = 1000 ]
+[ "$(cat /proc/1/comm)" = systemd ]
+[ ! -e /mnt/c ]
+! command -v sudo
+! command -v cmd.exe
+for file in /etc/wsl.conf /etc/fstab; do
+    [ "$(stat -c %u "$file")" = 0 ] && [ ! -w "$file" ]
+done
+grep -qx 'enabled=false' /etc/wsl.conf
+grep -qx 'appendWindowsPath=false' /etc/wsl.conf
+# Agents run contained: the unified cgroup v2 hierarchy, with the memory and task controllers
+# delegated to the user manager that starts them. WSL before its switch to v2 mounts the hybrid
+# layout instead, where those limits are not enforced.
+[ -f /sys/fs/cgroup/cgroup.controllers ] && [ ! -e /sys/fs/cgroup/unified ]
+[ -S /run/user/1000/systemd/private ]
+user=/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/cgroup.controllers
+grep -qw memory "$user" && grep -qw pids "$user"
+[ ! -u /usr/bin/su ]
+[ -z "$(find /usr -xdev -type f -perm /4000 -print -quit 2>/dev/null)" ]
+[ -S /run/user/1000/battlelab/app.sock ]
+curl -fsS --noproxy '*' --unix-socket /run/user/1000/battlelab/app.sock http://battlelab.localhost/healthz >/dev/null
+# Only sockets owned by the desktop user are relevant in WSL's shared network namespace.
+awk '$4=="0A" && $8==1000 {bad=1} END{exit bad}' /proc/net/tcp /proc/net/tcp6
+echo 'Identity, configuration, file permissions, socket health and listener checks passed'

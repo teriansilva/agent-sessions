@@ -1,0 +1,62 @@
+{
+ "abort": {
+  "text": "Stopping here? I'll remove everything I installed.",
+  "dur": 3.25
+ },
+ "boot": {
+  "text": "Welcome, Commander. I am General Ileana Lupu. Let's get your BattleLab instance up and running.",
+  "dur": 6.25
+ },
+ "brief": {
+  "text": "Here's the plan. I install BattleLab on this PC, inside its own Linux runtime. Then I switch on remote access, so you can reach it from anywhere through the relay. After that it keeps itself up to date. Press Deploy when you're ready.",
+  "dur": 12.49
+ },
+ "built": {
+  "text": "Done. That was the easy part.",
+  "dur": 2.46
+ },
+ "core": {
+  "text": "BattleLab is installed and running.",
+  "dur": 1.86
+ },
+ "deploy": {
+  "text": "Installing now. Every part is verified before it's written to disk.",
+  "dur": 3.97
+ },
+ "ready": {
+  "text": "All set. Write down your login, or copy it now. You'll find it again in the tray menu.",
+  "dur": 6.33
+ },
+ "readyoff": {
+  "text": "All set. BattleLab is running on this PC. Remote access is off until you turn it on.",
+  "dur": 5.56
+ },
+ "reject": {
+  "text": "The relay didn't answer. Check your internet connection and try again. BattleLab works locally either way.",
+  "dur": 7.98
+ },
+ "relay": {
+  "text": "The relay agent is online now.",
+  "dur": 2.34
+ },
+ "remote": {
+  "text": "Now, remote access. I've created a console key and an access password for this PC. With those, you can open BattleLab from any browser, through the relay. The relay only ever sees encrypted traffic.",
+  "dur": 12.47
+ },
+ "remoteoff": {
+  "text": "Remote access stays off. BattleLab works on this PC only. You can switch it on any time in Settings.",
+  "dur": 5.99
+ },
+ "tray": {
+  "text": "Tray icon and updates are set up.",
+  "dur": 2.08
+ },
+ "verify": {
+  "text": "Relay check passed. This PC is reachable.",
+  "dur": 3.11
+ },
+ "wsl": {
+  "text": "Linux runtime is ready.",
+  "dur": 1.53
+ }
+}

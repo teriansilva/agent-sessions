@@ -1,0 +1,36 @@
+# A bundled workflow definition (#2604). Data only: every value is a member of a set in
+# workflows/manifest.py, and an unknown field anywhere refuses it. The instructions are in the
+# file beside this one.
+contract = 1
+id = "watch-a-price"
+title = "Watch a price"
+summary = "Checks products or pages, keeps the price history and marks price drops in its report."
+category = "monitoring"
+runs_as = "session"
+requires = ["api_agent"]
+first_run = true
+
+[[questions]]
+name = "targets"
+type = "lines"
+label = "What should I watch?"
+hint = "Product pages or search terms, one per line."
+required = true
+
+[[questions]]
+name = "when"
+type = "schedule"
+label = "How often?"
+default = "daily 08:00"
+
+[[questions]]
+name = "drop"
+type = "choice"
+label = "Which price drop should the report mark?"
+choices = ["Any drop", "5 percent or more", "10 percent or more", "20 percent or more"]
+default = "5 percent or more"
+
+[limits]
+max_runs_per_day = 24
+pause_after_failures = 3
+max_run_minutes = 30

@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Workflow gallery over building blocks</title>
+<link rel="stylesheet" href="../../../web/src/tokens.css">
+<link rel="stylesheet" href="mock.css">
+<script>
+const q = new URLSearchParams(location.search);
+document.documentElement.dataset.theme = q.get('theme') || 'dark';
+addEventListener('DOMContentLoaded', () => { if (q.get('mobile')) document.body.classList.add('mobile'); });
+</script>
+</head>
+<body>
+<h1>1 · WORKFLOW GALLERY — every card names the building blocks it sets up</h1>
+<p class="sub">A workflow is a curated set of ordinary building blocks: an automation with its trigger, a prompt template, and a specialist with its skills or a playbook where one fits. Setting one up creates those objects in their own places. Nothing called a "workflow" exists afterwards.</p>
+<div class="board one">
+<section><p class="label">WORKFLOWS → GALLERY (desktop: three columns; phone: one)</p>
+<div class="frame"><div class="mhead"><b>Workflow gallery</b><span class="sp"></span><a class="btn" href="#">Automations</a></div><div class="body">
+<p class="lead">Ready-made starting points. Each one sets up the blocks listed on its card. Afterwards you change every block in its own editor.</p>
+<div class="chips"><span class="chip on">All</span><span class="chip">Research</span><span class="chip">Monitoring</span><span class="chip">Development</span></div>
+<div class="cards">
+
+<div class="card"><h3>Keep a report up to date <span class="tag mut">Research</span></h3>
+<p>Researches a topic on the web on a schedule and updates one report with sources.</p>
+<div class="sec">Sets up 4 blocks</div>
+<ul class="blocks compact">
+<li><span class="k">Automation</span><span class="n">Repeats on a schedule<small>starts one session per run</small></span></li>
+<li><span class="k">Prompt template</span><span class="n">Keep a report up to date<small>variables: topic, focus</small></span></li>
+<li><span class="k">Specialist</span><span class="n">Researcher<small>runs on the API agent you pick</small></span></li>
+<li><span class="k">Skill</span><span class="n">research-with-citations<small>the Researcher's method</small></span></li>
+</ul>
+<div class="foot"><span class="use"><span class="dot d-up"></span> In use: 1 automation</span><a class="btn primary" href="#">Set up</a></div></div>
+
+<div class="card"><h3>Watch a price <span class="tag mut">Monitoring</span></h3>
+<p>Checks products or pages, keeps the price history and marks price drops in its report.</p>
+<div class="sec">Sets up 2 blocks</div>
+<ul class="blocks compact">
+<li><span class="k">Automation</span><span class="n">Repeats on a schedule<small>starts one session per run</small></span></li>
+<li><span class="k">Prompt template</span><span class="n">Watch a price<small>variables: targets, drop</small></span></li>
+</ul>
+<p class="none">No specialist and no skill: the template is the whole job.</p>
+<div class="foot"><span class="use">Not set up yet</span><a class="btn primary" href="#">Set up</a></div></div>
+
+<div class="card"><h3>Reviewed research brief <span class="tag">Runs as a mission</span></h3>
+<p>Drafts an answer with evidence, has a second specialist review it, and asks you to accept it.</p>
+<div class="sec">Sets up 1 block · uses 4 of yours</div>
+<ul class="blocks compact">
+<li><span class="k">Automation</span><span class="n">Repeats on a schedule<small>runs a playbook: one mission per run</small></span></li>
+<li><span class="k">Playbook</span><span class="n">Research brief<small>procedure "Question to reviewed brief"</small></span></li>
+<li><span class="k">Specialists</span><span class="n">Researcher, Reviewer<small>from your pool, one per agent step</small></span></li>
+<li><span class="k">Skills</span><span class="n">research-with-citations, research-review</span></li>
+</ul>
+<p class="none wn">Needs the playbook deployed in a project.</p>
+<div class="foot"><span class="use">Runs appear in Missions</span><a class="btn primary" href="#">Set up</a></div></div>
+
+<div class="card dash"><h3>Something else</h3>
+<p>Put the blocks together yourself. A workflow is nothing more than these.</p>
+<div class="foot"><span class="use"></span><span class="acts"><a class="btn" href="#">New automation</a><a class="btn" href="#">New prompt template</a></span></div></div>
+
+</div>
+
+<div class="sec">Other states of this page</div>
+<div class="states">
+<div class="skel">Loading the gallery…</div>
+<div class="empty"><b>The gallery could not be read.</b><span class="lead">Your automations are not affected.</span><a class="btn" href="#">Try again</a></div>
+<div class="empty"><b>Nothing fits this folder.</b><span class="lead">Shown after New project when no workflow fits.</span><a class="btn" href="#">Show all workflows</a></div>
+</div>
+</div></div></section>
+</div>
+</body>
+</html>

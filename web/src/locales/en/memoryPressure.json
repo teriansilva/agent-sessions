@@ -1,0 +1,18 @@
+{
+  "pressure.level.high": "high",
+  "pressure.level.critical": "critical",
+  "pressure.chipHigh": "HIGH {used}/{max} GB",
+  "pressure.chipCritical": "CRIT {used}/{max} GB",
+  "pressure.label": "Memory {level}: {used} of {max} GB",
+  "pressure.labelShared": "Memory {level}: {used} of {max} GB, shared group",
+  "pressure.title": "Memory {level}: {used} of {max} GB in use by this session’s agent and its tools",
+  "pressure.titleShared": "Memory {level}: {used} of {max} GB in a group this session shares, limited outside {product}",
+  "pressure.nearShared": "{used} of {max} GB in a group this session shares — close to that group’s limit, set outside {product}. At {max} GB the kernel kills one of its processes, usually the largest.",
+  "pressure.inShared": "{used} of {max} GB in a group this session shares with other work, limited outside {product}.",
+  "pressure.nearOwn": "{used} of {max} GB — close to this session’s limit. At {max} GB the kernel kills one of its processes, usually the largest.",
+  "pressure.inOwn": "{used} of {max} GB in use by this session’s agent and the tools it started.",
+  "pressure.throttledOwn": " The kernel is holding this session back at its own limit, which Resource limits can raise.",
+  "pressure.throttledShared": " A group this session shares is being held back at its limit, set outside {product}; raising this session’s own limit won’t help that.",
+  "pressure.ownWontHelp": " Raising this session’s own limit won’t help.",
+  "pressure.oomKilled": "{count, plural, one {A process in this session ran out of memory and was killed.} other {{n} processes in this session ran out of memory and were killed.}}"
+}

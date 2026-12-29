@@ -1,0 +1,63 @@
+{
+  "_comment": "Generated shape of mission_forge.status() (#2534). tests/test_mission_forge.py proves the producer returns exactly these (ids normalised); ForgeSettings.test.tsx renders them.",
+  "two_forges_no_pick": {
+    "state": "ready",
+    "connectors": [
+      {
+        "id": "c_00000000000a",
+        "label": "Forgejo",
+        "host": "git.example",
+        "login": "battlelab-hq",
+        "readable": true,
+        "read_on": true,
+        "tested": true,
+        "used": true
+      },
+      {
+        "id": "c_00000000000b",
+        "label": "Forgejo",
+        "host": "git2.example",
+        "login": "battlelab-hq",
+        "readable": true,
+        "read_on": true,
+        "tested": true,
+        "used": true
+      }
+    ],
+    "pick": "",
+    "ambiguous_host": "",
+    "no_checkout": "",
+    "needs_pick": true,
+    "legacy": null
+  },
+  "one_host_picked": {
+    "state": "ready",
+    "connectors": [
+      {
+        "id": "c_00000000000a",
+        "label": "Forgejo",
+        "host": "git.example",
+        "login": "battlelab-hq",
+        "readable": true,
+        "read_on": true,
+        "tested": true,
+        "used": false
+      },
+      {
+        "id": "c_00000000000b",
+        "label": "Forgejo",
+        "host": "git.example",
+        "login": "battlelab-hq",
+        "readable": true,
+        "read_on": true,
+        "tested": true,
+        "used": true
+      }
+    ],
+    "pick": "c_00000000000b",
+    "ambiguous_host": "",
+    "no_checkout": "c_00000000000b",
+    "needs_pick": false,
+    "legacy": null
+  }
+}

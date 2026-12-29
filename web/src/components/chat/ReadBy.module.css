@@ -1,0 +1,72 @@
+/* Who has read a message (#2866): the plates beside its time and the list the symbol opens. */
+.faces {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.face {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  font: 700 var(--fs-label) / 1 var(--font-display);
+  color: var(--who-ink);
+  clip-path: polygon(4px 0, 100% 0, 100% calc(100% - 4px), calc(100% - 4px) 100%, 0 100%, 0 4px);
+}
+.face[data-bot] {
+  color: var(--text-1);
+  background: var(--bg-2);
+}
+/* The symbol is small; what a finger hits is not. */
+.open {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+  color: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.open::after {
+  position: absolute;
+  inset: 50% -8px auto auto;
+  width: 48px;
+  height: 44px;
+  content: "";
+  transform: translateY(-50%);
+}
+.open:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 3px;
+}
+.list {
+  margin: 8px 0 4px;
+  padding: 4px 12px;
+  list-style: none;
+  background: var(--bg-1);
+  border: 1px solid var(--line);
+}
+.list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+}
+.list li > :first-child {
+  min-width: 26px;
+}
+.name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--text-1);
+}
+.bot {
+  margin-left: 6px;
+  color: var(--text-2);
+}
+.note {
+  font: 400 var(--fs-label) / 1.2 var(--font-mono);
+  color: var(--text-2);
+}

@@ -1,0 +1,782 @@
+/* Mockup sheet for "every notification names its source". Colours, type scale and spacing come
+ * from web/src/tokens.css (linked by index.html). The bell rules are copied from
+ * web/src/components/pulse/NotificationBell.module.css; the settings rules from
+ * web/src/routes/Settings.module.css and ConnectorsSettings.module.css. The one new block is
+ * "SOURCE CHIP" below. */
+
+/* The app's own fonts, with installed fallbacks so a headless render never draws blank text. */
+@font-face {
+  font-family: "BattleLab Display";
+  font-weight: 500;
+  src: url("../../../web/src/assets/fonts/ChakraPetch-500.woff2") format("woff2");
+}
+@font-face {
+  font-family: "BattleLab Display";
+  font-weight: 600;
+  src: url("../../../web/src/assets/fonts/ChakraPetch-600.woff2") format("woff2");
+}
+@font-face {
+  font-family: "BattleLab Display";
+  font-weight: 700;
+  src: url("../../../web/src/assets/fonts/ChakraPetch-700.woff2") format("woff2");
+}
+@font-face {
+  font-family: "BattleLab Mono";
+  font-weight: 100 800;
+  src: url("../../../web/src/assets/fonts/JetBrainsMono-latin.woff2") format("woff2");
+}
+:root {
+  --font-mono: "BattleLab Mono", "Liberation Mono", "DejaVu Sans Mono", monospace;
+  --font-display: "BattleLab Display", "BattleLab Mono", "Liberation Sans", sans-serif;
+  --font-body: "Inter", "Liberation Sans", "DejaVu Sans", sans-serif;
+  --t-fast: 120ms;
+  --ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--text-1);
+  font: var(--fs-body) / 1.4 var(--font-body);
+}
+button,
+a,
+select,
+input {
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  color: inherit;
+}
+
+/* ------------------------------------------------------------------ board scaffolding */
+.stage {
+  padding: var(--sp-5);
+}
+.boardHead {
+  margin: 0 0 var(--sp-1);
+  font: 600 var(--fs-h2) / 1.3 var(--font-display);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-1);
+}
+.boardSub {
+  margin: 0 0 var(--sp-5);
+  max-width: var(--prose-max);
+  font-size: var(--fs-row);
+  line-height: 1.5;
+  color: var(--text-2);
+}
+.cols {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-5);
+  align-items: flex-start;
+}
+.col {
+  min-width: 0;
+}
+.colLabel {
+  margin: 0 0 var(--sp-2);
+  font: 600 var(--fs-label) / 1.2 var(--font-mono);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+.banner {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: 0 0 var(--sp-4);
+  padding: var(--sp-2) var(--sp-3);
+  max-width: 640px;
+  background: color-mix(in srgb, var(--status-degraded) 8%, var(--bg-2));
+  border-left: 2px solid var(--status-degraded);
+  font: 600 var(--fs-meta) / 1.4 var(--font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-1);
+}
+.caption {
+  margin: var(--sp-4) 0 0;
+  max-width: var(--prose-max);
+  font-size: var(--fs-row);
+  line-height: 1.5;
+  color: var(--text-2);
+}
+@media (max-width: 800px) {
+  .stage {
+    padding: var(--sp-4) 0;
+  }
+  .boardHead,
+  .boardSub,
+  .colLabel,
+  .caption,
+  .banner {
+    margin-left: var(--sp-3);
+    margin-right: var(--sp-3);
+  }
+  .cols,
+  .col {
+    display: block;
+    width: 100%;
+  }
+}
+
+/* ------------------------------------------------------------------ the bell (shipped rules) */
+.panel {
+  --c: var(--cut);
+  --nj-edge: var(--hud-dim);
+  width: 420px;
+  border: 1px solid var(--nj-edge);
+  border-top: 2px solid var(--hud);
+  background: var(--bg-1);
+  clip-path: polygon(
+    var(--c) 0,
+    100% 0,
+    100% calc(100% - var(--c)),
+    calc(100% - var(--c)) 100%,
+    0 100%,
+    0 var(--c)
+  );
+}
+.head {
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-1);
+}
+.headTop {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 4px 16px;
+}
+.heading {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-family: var(--font-display);
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--text-1);
+}
+.heading::before {
+  content: "";
+  flex: none;
+  width: 22px;
+  height: 10px;
+  background: repeating-linear-gradient(-45deg, var(--hud) 0 3px, transparent 3px 6px);
+  opacity: 0.85;
+}
+.count {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  letter-spacing: 0.06em;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.countDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--status-degraded);
+}
+.closeBtn {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin: 0 -10px 0 auto;
+  background: transparent;
+  border: 0;
+  color: var(--text-2);
+}
+.toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 16px 12px;
+}
+/* actionButton.module.css `ghost` / `primary`. The chamfer is painted on the element's own
+ * background here (the nj-frame recipe) instead of pseudo-elements, so the render script reads the
+ * face colour from computed style. */
+.ghost,
+.primary {
+  --c: var(--cut-sm);
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-family: var(--font-display);
+  font-size: var(--fs-meta);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  border: 1px solid var(--nj-edge);
+  border-radius: 0;
+  text-decoration: none;
+  background: var(--nj-face);
+  clip-path: polygon(
+    var(--c) 0,
+    100% 0,
+    100% calc(100% - var(--c)),
+    calc(100% - var(--c)) 100%,
+    0 100%,
+    0 var(--c)
+  );
+}
+.ghost {
+  --nj-face: color-mix(in srgb, var(--text-1) 5%, var(--bg-1));
+  --nj-edge: var(--border);
+  padding: 6px 16px;
+  font-weight: 500;
+  color: var(--text-2);
+}
+.primary {
+  --nj-face: var(--accent);
+  --nj-edge: color-mix(in srgb, var(--accent) 85%, black);
+  padding: 6px 18px;
+  font-weight: 700;
+  color: var(--on-accent);
+}
+.primary[aria-disabled="true"] {
+  --nj-face: color-mix(in srgb, var(--text-1) 5%, var(--bg-1));
+  --nj-edge: var(--border);
+  color: var(--text-2);
+}
+.toolbar .ghost {
+  min-height: 36px;
+  padding: 4px 12px;
+  font-size: var(--fs-row);
+}
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 12px;
+  padding: 14px 16px 14px 13px;
+  border-bottom: 1px solid var(--line);
+  border-left: 3px solid transparent;
+}
+.row:last-child {
+  border-bottom: 0;
+}
+.unread {
+  background: var(--glass-strong);
+  border-left-color: var(--status-degraded);
+}
+.title {
+  grid-column: 1;
+  grid-row: 1;
+  align-self: center;
+  font-size: var(--fs-title);
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--text-1);
+  overflow-wrap: anywhere;
+}
+.reason {
+  grid-column: 1 / -1;
+  margin-top: 6px;
+  font-size: var(--fs-body);
+  line-height: 1.5;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.rowX {
+  grid-column: 2;
+  grid-row: 1;
+  align-self: start;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  margin: -4px -4px 0 0;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-3);
+}
+.foot {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  /* CHANGED from the shipped `--text-3`: see the report. `--text-3` is 3.9:1 on `--bg-1` (dark)
+   * and 4.3:1 (light); the age is text, so it takes `--text-2`. */
+  color: var(--text-2);
+}
+.proj {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  color: var(--hud-text);
+  border: 1px solid var(--line-strong);
+  padding: 2px 7px;
+}
+.eng {
+  border: 1px solid var(--line-strong);
+  padding: 2px 6px;
+  color: var(--text-2);
+  text-transform: uppercase;
+}
+.age {
+  font-variant-numeric: tabular-nums;
+}
+.open {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 4px 12px;
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-1);
+  border: 1px solid var(--hud-dim);
+  text-decoration: none;
+  font-family: var(--font-display);
+}
+.open svg {
+  color: var(--accent-text);
+}
+/* nightjar.css `.nj-stamp`, unchanged. */
+.nj-stamp {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 7px;
+  border: 1px solid currentColor;
+  font: 600 var(--fs-micro) / 1 var(--font-mono);
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+
+/* ------------------------------------------------------------------ SOURCE CHIP (new) */
+/* First item of `.foot`. Plain by default: the kind word in mono caps, then the name. */
+.src {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  line-height: 1.3;
+  color: var(--text-2);
+  text-decoration: none;
+}
+.src svg {
+  flex: none;
+  color: var(--text-2);
+}
+.srcKind {
+  flex: none;
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--text-2);
+}
+.srcName {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--text-1);
+}
+/* The source has its own page and `Open` goes somewhere else: the chip is a link. The hairline is
+ * the same `--hud-dim` edge as `Open`, so the row's two links read as links and the project and
+ * agent chips (`--line-strong`) do not. */
+a.srcLink {
+  min-height: 36px;
+  padding: 4px 10px;
+  border: 1px solid var(--hud-dim);
+  cursor: pointer;
+}
+a.srcLink svg {
+  color: var(--accent-text);
+}
+a.srcLink:hover,
+a.srcLink:focus-visible {
+  border-color: var(--hud);
+  background: var(--hud-tint);
+}
+a.srcLink:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -3px;
+}
+/* The source no longer exists: its last known name, quieter, and the stamp. Never a link. */
+.srcGone .srcName {
+  color: var(--text-2);
+}
+.srcGone .nj-stamp {
+  flex: none;
+}
+
+@media (max-width: 800px) {
+  .panel {
+    width: 100%;
+    border-left: 0;
+    border-right: 0;
+    clip-path: none;
+  }
+  .closeBtn {
+    display: inline-flex;
+  }
+  .toolbar .ghost,
+  .open,
+  a.srcLink {
+    min-height: 44px;
+  }
+  .rowX {
+    width: 44px;
+    height: 44px;
+    margin: -10px -10px 0 0;
+  }
+}
+
+/* ------------------------------------------------------------------ device notification */
+/* An illustration of the operating system's own notification, not BattleLab chrome: that is why
+ * these cards are rounded while everything BattleLab draws is square. */
+.device {
+  width: 380px;
+  max-width: 100%;
+  padding: var(--sp-4) var(--sp-3);
+  background: var(--bg-0);
+  border: 1px solid var(--line-strong);
+  border-radius: 28px;
+  display: grid;
+  gap: var(--sp-2);
+}
+.deviceLabel {
+  margin: 0 0 var(--sp-1);
+  text-align: center;
+  font: 600 var(--fs-micro) / 1.4 var(--font-mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+.deviceClock {
+  margin: 0 0 var(--sp-2);
+  text-align: center;
+  font: 500 var(--fs-readout) / 1.1 var(--font-body);
+  color: var(--text-1);
+}
+.osCard {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 10px;
+  padding: 10px 12px;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.osIcon {
+  grid-row: 1 / span 3;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--on-accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font: 700 var(--fs-meta) / 1 var(--font-display);
+}
+.osApp {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  font-size: var(--fs-label);
+  color: var(--text-2);
+}
+.osTitle {
+  font-size: var(--fs-body);
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--text-1);
+  overflow-wrap: anywhere;
+}
+.osBody {
+  font-size: var(--fs-row);
+  line-height: 1.4;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.osWhat {
+  margin: var(--sp-2) 0 0;
+  font: 500 var(--fs-micro) / 1.4 var(--font-mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+.pushGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 380px));
+  gap: var(--sp-3) var(--sp-5);
+  align-items: start;
+}
+.pushGrid .device {
+  width: auto;
+}
+@media (max-width: 800px) {
+  .pushGrid {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 0 var(--sp-3);
+  }
+  .device {
+    width: auto;
+    margin: 0 var(--sp-3);
+  }
+  .pushGrid .device {
+    margin: 0;
+  }
+}
+
+/* ------------------------------------------------------------------ forwarded copy */
+.chat {
+  width: 620px;
+  max-width: 100%;
+  padding: var(--sp-3);
+  background: var(--bg-0);
+  border: 1px solid var(--line-strong);
+}
+.chatHead {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  margin: 0 0 var(--sp-2);
+  font: 600 var(--fs-micro) / 1.4 var(--font-mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+.bubble {
+  margin: 0;
+  padding: 10px 12px;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  border-radius: 4px 14px 14px 14px;
+  font: var(--fs-row) / 1.55 var(--font-body);
+  color: var(--text-1);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.bubble b {
+  font-weight: 600;
+  background: var(--hud-tint);
+}
+.bubbleBy {
+  margin: 6px 0 0;
+  font-size: var(--fs-label);
+  color: var(--text-2);
+}
+@media (max-width: 800px) {
+  .chat {
+    width: auto;
+    margin: 0 var(--sp-3) var(--sp-4);
+  }
+}
+
+/* ------------------------------------------------------------------ settings: notify panel */
+.settingsCard {
+  width: 640px;
+  max-width: 100%;
+  padding: var(--sp-4);
+  background: var(--bg-1);
+  border: 1px solid var(--border);
+}
+.cardHead {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin: 0 0 var(--sp-3);
+  font-size: var(--fs-title);
+  font-weight: 600;
+  color: var(--text-1);
+}
+.read {
+  display: grid;
+  gap: var(--sp-1);
+  padding-top: var(--sp-2);
+  border-top: 1px solid var(--border);
+}
+.read label {
+  min-height: 44px;
+}
+.subhead {
+  margin: 14px 0 6px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  /* CHANGED from the shipped `--text-3` (Settings.module.css:606) for AA in this mockup. */
+  color: var(--text-2);
+}
+.hint {
+  margin: 0 0 var(--sp-3);
+  font-size: var(--fs-meta);
+  line-height: 1.5;
+  color: var(--text-2);
+}
+.callout {
+  margin: 0;
+  padding: var(--sp-2) var(--sp-3);
+  background: color-mix(in srgb, var(--hud) 6%, var(--bg-2));
+  border-left: 2px solid var(--hud);
+  color: var(--text-1);
+  font-size: var(--fs-row);
+  line-height: 1.5;
+}
+.aiToggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.aiToggle input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  flex: none;
+  accent-color: var(--accent);
+}
+.notifyRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+  min-height: 44px;
+}
+.notifyRow > label:first-child:not([class]) {
+  min-width: 10rem;
+  display: flex;
+  align-items: center;
+}
+.notifySet {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+.notifySet legend {
+  padding: var(--sp-3) 0 6px;
+  margin: 0;
+}
+.field {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  min-height: 44px;
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--border);
+  background: var(--bg-2);
+  color: var(--text-1);
+  font-size: var(--fs-body);
+  line-height: 1.4;
+  border-radius: 0;
+}
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: var(--sp-2);
+}
+/* New in this design: a choice row (radio + title + one line of explanation). */
+.choice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 10px;
+  align-items: start;
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  background: var(--bg-2);
+  cursor: pointer;
+}
+.choice input {
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+}
+.choice.on {
+  border-color: var(--hud);
+}
+.choiceTitle {
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--text-1);
+}
+.choiceText {
+  grid-column: 2;
+  font-size: var(--fs-meta);
+  line-height: 1.5;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+/* Unavailable: a dashed edge and the reason in words. No opacity, so the text stays readable. */
+.choice.off {
+  border-style: dashed;
+  background: transparent;
+  cursor: default;
+}
+.choice.off .choiceTitle {
+  font-weight: 500;
+  color: var(--text-2);
+}
+.roomName {
+  font-family: var(--font-mono);
+  font-size: var(--fs-row);
+  font-weight: 500;
+  color: var(--text-1);
+  overflow-wrap: anywhere;
+}
+.choice.off .roomName {
+  color: var(--text-2);
+}
+.confirmLine {
+  align-items: flex-start;
+  padding: 10px 0;
+  font-size: var(--fs-row);
+  line-height: 1.5;
+  color: var(--text-1);
+}
+.confirmLine input {
+  margin-top: 2px;
+}
+.confirmLine span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 800px) {
+  .settingsCard {
+    width: auto;
+    margin: 0 var(--sp-3);
+    padding: var(--sp-3);
+  }
+}

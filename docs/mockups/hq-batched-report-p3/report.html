@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HQ batched report mockups</title>
+<link rel="stylesheet" href="../../../web/src/tokens.css">
+<style>
+*{box-sizing:border-box}
+:root{--font-mono:"Liberation Mono",monospace}
+body{margin:0;padding:24px;background:var(--bg-0);color:var(--text-1);font:14px/1.5 "Liberation Sans",sans-serif}
+button,a{font-family:inherit;font-size:inherit;line-height:inherit;color:inherit}
+h1{font:700 18px var(--font-mono);margin:0 0 4px}
+.sub{margin:0 0 20px;color:var(--text-2);font-size:13px;max-width:1100px}
+.board{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;align-items:start}
+.label{margin:0 0 8px;color:var(--text-2);font:11px var(--font-mono);letter-spacing:.08em}
+.pane{border:1px solid var(--border);background:var(--bg-1);padding:16px;display:flex;flex-direction:column;gap:12px;min-width:0}
+/* thread pieces, as the HQ console draws them */
+.you{align-self:flex-end;max-width:82%;background:var(--bg-2);border:1px solid var(--line);padding:8px 12px;font-size:14px}
+.you .h,.hq .h{font:600 10px var(--font-mono);letter-spacing:.14em;text-transform:uppercase;color:var(--text-2);margin-bottom:2px}
+.files{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.files span{font:11px var(--font-mono);color:var(--text-2);border:1px solid var(--line-strong);padding:2px 6px}
+.hq{font-size:14px}
+.hq p{margin:0}
+.mini{font:11px var(--font-mono);color:var(--text-2);border:1px solid var(--line);padding:6px 10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.mini b{color:var(--ok-text);font-weight:600;letter-spacing:.12em;text-transform:uppercase}
+/* the batch report: one plain HQ message (#2494 N1/N2) */
+.msg{background:var(--bg-2);border:1px solid var(--line-strong);padding:10px 12px;display:flex;flex-direction:column;gap:8px;min-width:0}
+.msg p{margin:0;font-size:14px;line-height:1.55}
+.msg ul,.msg ol{margin:0;padding-left:16px;display:flex;flex-direction:column;gap:4px;font-size:14px;line-height:1.55}
+.msg li{overflow-wrap:anywhere}
+.line{display:flex;flex-wrap:wrap;gap:2px 8px;align-items:center}
+.line .t{flex:1 1 220px;min-width:0}
+.whose{color:var(--text-2)}
+.when{font:11px var(--font-mono);letter-spacing:.06em;color:var(--text-3)}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:44px;padding:6px 14px;border:1px solid var(--line-strong);background:transparent;font:600 11px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-1);white-space:nowrap;text-decoration:none}
+.mobile{padding:12px}
+.mobile .board{grid-template-columns:minmax(0,1fr)}
+.mobile .pane{padding:10px}
+.mobile .you{max-width:94%}
+</style>
+<script>
+const q = new URLSearchParams(location.search);
+document.documentElement.dataset.theme = q.get('theme') || 'dark';
+addEventListener('DOMContentLoaded', () => { if (q.get('mobile')) document.body.classList.add('mobile'); });
+</script>
+</head>
+<body>
+<h1>HQ — ONE REPORT PER BATCH (#2494 P3)</h1>
+<p class="sub">HQ handed work to three sessions in one turn. When all of them have finished or are waiting for you, HQ posts ONE plain message in the conversation, after the turn that handed the work out. Each session's result is quoted as its own words. An open question is asked in plain words with the session's recommendation; there is nothing to tap: the Commander replies, and HQ passes the answer on.</p>
+<div class="board">
+<div>
+  <p class="label">1 · THE BATCH REPORTS: 2 DONE, 1 QUESTION</p>
+  <div class="pane">
+    <div class="you"><div class="h">You</div>This week's rental stuff, please file it.<div class="files"><span>zaehler-1.jpg</span><span>swb-vertrag.pdf</span></div></div>
+    <div class="hq"><div class="h">HQ</div><p>Handed to three sessions: Vermietung files the receipts and meter photos, Nebenkosten 2026 books the swb contract, and Mieterliste updates the tenant list. I'll report back once they are done.</p></div>
+    <div class="msg" aria-label="Report from HQ">
+      <div class="h" style="font:600 10px var(--font-mono);letter-spacing:.14em;text-transform:uppercase;color:var(--text-2)">HQ</div>
+      <p>Of the 3 sessions I handed work to, 2 are done and 1 has a question for you.</p>
+      <ul>
+        <li class="line"><span class="t"><b>Vermietung</b> is done: “Filed 5 items: deposit account (€1,104.18), 4 meter readings, swb contracts. Ledgers updated.” <span class="whose">(its own words, unchecked)</span></span><a class="btn" href="#">Open</a></li>
+        <li class="line"><span class="t"><b>Nebenkosten 2026</b> is done: “Booked the swb contract (water, upper flat) under 2026 operating costs.” <span class="whose">(its own words, unchecked)</span></span><a class="btn" href="#">Open</a></li>
+        <li class="line"><span class="t"><b>Mieterliste</b> has a question for you: “Achim Zweering moved out.” <span class="whose">(its own words, unchecked)</span></span><a class="btn" href="#">Open</a></li>
+      </ul>
+      <p><b>Mieterliste</b> asks: “Achim Zweering no longer lives there. Remove him from the tenant list now, or at the end of the month?”</p>
+      <ol><li>Now <span class="whose">(it recommends this)</span></li><li>At the end of the month</li></ol>
+      <p>Reply here with your answer and I’ll pass it on.</p>
+      <p class="when">41 MIN AGO</p>
+    </div>
+  </div>
+</div>
+<div>
+  <p class="label">2 · THE COMMANDER REPLIES · FINISHED WORK · AFTER AN HOUR</p>
+  <div class="pane">
+    <div class="you"><div class="h">You</div>Now.</div>
+    <div class="hq"><div class="h">HQ</div><p>Passed on to Mieterliste: remove him now.</p></div>
+    <div class="msg" aria-label="Report from HQ">
+      <div class="h" style="font:600 10px var(--font-mono);letter-spacing:.14em;text-transform:uppercase;color:var(--text-2)">HQ</div>
+      <p>The session I handed work to is done.</p>
+      <ul><li class="line"><span class="t"><b>Vermietung</b> is done: “Filed the December rent statement. All 4 tenants paid.” <span class="whose">(its own words, unchecked)</span></span><a class="btn" href="#">Open</a></li></ul>
+      <p class="when">2 MIN AGO</p>
+    </div>
+    <div class="msg" aria-label="Report from HQ">
+      <div class="h" style="font:600 10px var(--font-mono);letter-spacing:.14em;text-transform:uppercase;color:var(--text-2)">HQ</div>
+      <p>Of the 4 sessions I handed work to, 2 are done, 1 failed, and 1 is still working.</p>
+      <ul>
+        <li class="line"><span class="t"><b>Bank export Dec</b> is done: “Booked 38 transactions; 2 unmatched, listed in open-items.md.” <span class="whose">(its own words, unchecked)</span></span><a class="btn" href="#">Open</a></li>
+        <li class="line"><span class="t"><b>Meter readings</b> finished its turn <span class="whose">· It did not report.</span></span><a class="btn" href="#">Open</a></li>
+        <li class="line"><span class="t"><b>swb portal</b> failed <span class="whose">· Its turn ended with an error.</span></span><a class="btn" href="#">Open</a></li>
+        <li class="line"><span class="t"><b>Tenancy letters</b> is still working <span class="whose">· I’ll report it when it is done.</span></span><a class="btn" href="#">Open</a></li>
+      </ul>
+      <p class="when">AN HOUR IN: I’LL REPORT THE REST WHEN IT IS DONE · 5 MIN AGO</p>
+    </div>
+  </div>
+</div>
+</div>
+</body>
+</html>

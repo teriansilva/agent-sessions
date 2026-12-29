@@ -1,0 +1,59 @@
+@import url('../shared-repos/base.css');
+/* New project wizard: FOLDER step gains "Clone a repository" (agent-sessions issue) */
+.wz{display:grid;grid-template-columns:150px minmax(0,1fr);gap:0 22px;padding:16px}
+.kick{grid-column:1/-1;font:600 11px "Liberation Mono",monospace;letter-spacing:.2em;text-transform:uppercase;color:var(--text-3);margin-bottom:10px}
+.rail{list-style:none;margin:0;padding:0;border-left:1px solid var(--line);font:11px "Liberation Mono",monospace;letter-spacing:.12em;text-transform:uppercase;color:var(--text-3)}
+.rail li{display:flex;gap:10px;align-items:center;min-height:36px;padding:0 12px;margin-left:-1px;border-left:2px solid transparent}
+.rail li.done{color:var(--text-2)}
+.rail li.cur{color:var(--text-1);border-left-color:var(--hud);background:color-mix(in srgb,var(--hud) 10%,transparent)}
+.rail li.skip{text-decoration:line-through}
+.body{display:flex;flex-direction:column;gap:12px;min-width:0}
+.body h2{margin:0;font:600 20px "Liberation Sans",sans-serif}
+.modes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.mode{display:flex;gap:10px;align-items:flex-start;min-height:44px;padding:10px 12px;border:1px solid var(--border);color:var(--text-2)}
+.mode.on{border-color:var(--accent);color:var(--text-1)}
+.mode .r{flex:none;width:14px;height:14px;border-radius:50%;border:1px solid var(--text-3);margin-top:2px}
+.mode.on .r{border-color:var(--accent);background:radial-gradient(circle,var(--accent) 0 45%,transparent 50%)}
+.mode b{display:block;font-size:13px}
+.mode small{display:block;font-size:12px;color:var(--text-2)}
+.fld{display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--text-2);min-width:0}
+.fld .input{background:var(--bg-2)}
+.fld .input .val{letter-spacing:0;color:var(--text-1);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fld .input .val.dots{letter-spacing:.2em}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.prow{display:flex;gap:8px;align-items:stretch;min-width:0}
+.prow .path{flex:1;display:flex;align-items:center;min-height:44px;padding:0 10px;border:1px solid var(--border);background:var(--bg-1);font:12px "Liberation Mono",monospace;color:var(--text-1);min-width:0}
+.prev{margin:0;display:flex;flex-wrap:wrap;gap:8px;align-items:center;font:13px "Liberation Mono",monospace;color:var(--text-1);overflow-wrap:anywhere}
+.tag{font:600 10px "Liberation Mono",monospace;letter-spacing:.12em;text-transform:uppercase;padding:2px 6px;border:1px solid var(--border);color:var(--text-2);white-space:nowrap}
+.hint{margin:0;font-size:12px;color:var(--text-2)}
+.authbox{display:flex;flex-direction:column;gap:10px;padding:10px 12px;border:1px solid var(--line);background:var(--bg-2)}
+.authbox .k{font:600 10px "Liberation Mono",monospace;letter-spacing:.14em;text-transform:uppercase;color:var(--text-2)}
+.nav{display:flex;justify-content:space-between;gap:10px;margin-top:4px}
+.steps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;font-size:13px}
+.steps li{display:grid;grid-template-columns:18px minmax(0,1fr);gap:8px;align-items:center;min-height:32px}
+.steps .ic{font:600 12px "Liberation Mono",monospace;color:var(--text-3)}
+.steps .ok .ic{color:var(--ok-text)}
+.steps .run .ic{color:var(--hud-text)}
+.steps .todo{color:var(--text-3)}
+.found{display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--accent);background:color-mix(in srgb,var(--accent) 6%,var(--bg-1))}
+.found .t{font-weight:600;font-size:14px}
+.found .m{font:11px "Liberation Mono",monospace;color:var(--text-2);overflow-wrap:anywhere}
+.found .acts{display:flex;flex-wrap:wrap;gap:8px}
+.okline{margin:0;font-size:13px;color:var(--ok-text)}
+.mobile .wz{grid-template-columns:minmax(0,1fr);padding:12px}
+.mobile .rail{display:none}
+.mobile .prog{display:block}
+.prog{display:none;font:11px "Liberation Mono",monospace;letter-spacing:.14em;text-transform:uppercase;color:var(--text-2);margin-bottom:8px}
+.prog i{display:block;height:3px;margin-top:6px;background:linear-gradient(90deg,var(--hud) 0 25%,var(--line) 25%)}
+.mobile .modes,.mobile .two{grid-template-columns:minmax(0,1fr)}
+.mobile .board{grid-template-columns:minmax(0,1fr)}
+.rail li.skip{text-decoration:line-through;color:var(--text-3)}
+.rail li.skip::after{content:"later";margin-left:auto;font-size:9px;letter-spacing:.1em;text-decoration:none}
+.mode.off{opacity:.55}
+.cands{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.cand{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;align-items:center;padding:8px 10px;border:1px solid var(--line);background:var(--bg-2)}
+.cand .t{font-weight:600;font-size:13px;overflow-wrap:anywhere}
+.cand .m{grid-column:1/-1;font:11px "Liberation Mono",monospace;color:var(--text-2);overflow-wrap:anywhere}
+.cand.bad{border-left:3px solid var(--warn-text)}
+.select{display:flex}
+.nav{flex-wrap:wrap}

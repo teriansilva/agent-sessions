@@ -1,0 +1,24 @@
+# A bundled workflow definition (#2653). Data only. A mission item: it installs nothing and has no
+# instructions of its own. Each run starts the named procedure of the playbook the operator
+# deployed in the project they pick, as a mission that waits for their approval.
+contract = 1
+id = "reviewed-research-brief"
+title = "Reviewed research brief"
+summary = "Prepares a research mission on a schedule: one specialist drafts with sources, a second reviews. You approve each run before any agent starts."
+category = "research"
+runs_as = "mission"
+
+[mission]
+playbook = "research-brief"
+flow = "research"
+title = "Research brief"
+
+[[questions]]
+name = "when"
+type = "schedule"
+label = "How often?"
+default = "weekly mon 08:00"
+
+[limits]
+max_runs_per_day = 2
+pause_after_failures = 3

@@ -1,0 +1,10 @@
+{
+  "new.unavailable.fallback": "Your default, {stored}, is not available for new sessions — new sessions use {fallback} until it is. Your choice is kept.",
+  "new.unavailable.none": "Your default, {stored}, is not available for new sessions — no installed agent can start a new session until it is. Your choice is kept.",
+  "new.missing.fallback": "Your default, {stored}, is not installed — new sessions use {fallback} until it is. Your choice is kept.",
+  "new.missing.none": "Your default, {stored}, is not installed — no installed agent can start a new session until it is. Your choice is kept.",
+  "handoff.unavailable.fallback": "Your default, {stored}, is not available for handoffs — handoffs use {fallback} until it is. Your choice is kept.",
+  "handoff.unavailable.none": "Your default, {stored}, is not available for handoffs — no installed agent can take a handoff until it is. Your choice is kept.",
+  "handoff.missing.fallback": "Your default, {stored}, is not installed — handoffs use {fallback} until it is. Your choice is kept.",
+  "handoff.missing.none": "Your default, {stored}, is not installed — no installed agent can take a handoff until it is. Your choice is kept."
+}

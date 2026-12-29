@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+"""#2551's performance gates for the brand's HQ contacts (#2634 W3), measured at the cap.
+
+The fixture is the largest brand the loader accepts: the whole logo kit as 2 MiB PNGs, a 2 MiB
+link preview, 12 contacts with 2 MiB portraits, and loops filling the rest of the 40 MiB
+whole-brand cap (``brand.BRAND_MAX_BYTES``), every file a real magic-byte header padded with
+random bytes (so the import's zip can't compress it away). It reports:
+
+* ``save``: the first in-app save of that brand (``brand_store.save``), wall time;
+* ``import``: export → ``read_pack`` → ``save(replace=True)``, wall time of the read and the save;
+* ``start-up``: ``brand.init()`` loading the saved brand, wall time;
+* ``swaps``: 50 saves through ``hq_contacts`` (two orders alternating, every fifth a personality
+  edit), each one's wall time, the process RSS and the state dir's size after it, and how many
+  snapshots ``brand.d/`` holds. The plateau is one active brand: the size stays flat and
+  ``brand.d/`` holds exactly one snapshot.
+
+The gate is ≤ 1 s for a save and an import. Nothing live is touched: the state dir is a fresh
+``mktemp -d`` (on disk, so fsync costs what it costs), deleted afterwards unless ``--keep``.
+
+Usage: PYTHONPATH=src .venv/bin/python scripts/bench-brand-contacts [--swaps 50] [--keep]
+"""
+
+from __future__ import annotations
+
+import argparse
+import gc
+import os
+import shutil
+import statistics
+import struct
+import sys
+import tempfile
+import time
+import zlib
+from pathlib import Path
+
+MIB = 1024 * 1024
+
+
+def png(w: int, h: int, size: int) -> bytes:
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
+    chunk = b"IHDR" + ihdr
+    head = b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + chunk
+    head += struct.pack(">I", zlib.crc32(chunk) & 0xFFFFFFFF)
+    return head + os.urandom(size - len(head))
+
+
+def jpeg(size: int) -> bytes:
+    return b"\xff\xd8\xff\xe0" + os.urandom(size - 4)
+
+
+def webp(size: int) -> bytes:
+    return b"RIFF" + struct.pack("<I", size - 8) + b"WEBPVP8 " + os.urandom(size - 16)
+
+
+def webm(size: int) -> bytes:
+    return b"\x1a\x45\xdf\xa3" + os.urandom(size - 4)
+
+
+def mp4(size: int) -> bytes:
+    return b"\x00\x00\x00\x18ftypisom" + os.urandom(size - 12)
+
+
+def fixture():
+    """(document, files) for the largest accepted brand."""
+    from agent_sessions import brand, brand_store
+
+    raster = brand.RASTER_MAX_BYTES
+    files: dict[str, bytes | None] = {
+        "lockup_dark": png(1280, 256, raster),
+        "lockup_light": png(1280, 256, raster),
+        "mark": png(512, 512, raster),
+        "og": png(1200, 630, raster),
+    }
+    personality = ("You are {name}. You keep {user} informed, plainly and briefly. " * 40)[
+        : brand.PERSONALITY_MAX
+    ]
+    contacts = []
+    for i in range(brand.CONTACTS_MAX):
+        cid = f"c-contact-{i:02d}"
+        contacts.append(
+            {
+                "id": cid,
+                "name": f"Contact {i:02d}",
+                "role": "Operations",
+                "personality": personality,
+                "call_speed": 1.0,
+            }
+        )
+        make = (jpeg, webp, lambda n: png(768, 1024, n))[i % 3]
+        files[brand.contact_asset(cid, "portrait")] = make(brand.PORTRAIT_MAX_BYTES)
+    doc = {
+        "id": "bench",
+        "name": "Bench Brand",
+        "links": {"source_url": "https://git.example.com/bench"},
+        "hq": {"generals": False, "contacts": contacts},
+    }
+    # Loops fill what's left of the cap, leaving room for brand.toml (the layer's size counts it).
+    toml = len(brand_store.to_toml(doc).encode())
+    left = brand.BRAND_MAX_BYTES - sum(len(v) for v in files.values() if v) - toml - 64 * 1024
+    each = min(brand.LOOP_MAX_BYTES, left // brand.CONTACTS_MAX)
+    for i, c in enumerate(contacts):
+        files[brand.contact_asset(c["id"], "loop")] = (webm, mp4)[i % 2](each)
+    return doc, files
+
+
+def rss_mib() -> float:
+    for line in Path("/proc/self/status").read_text().splitlines():
+        if line.startswith("VmRSS:"):
+            return int(line.split()[1]) / 1024
+    return float("nan")
+
+
+def tree_bytes(root: Path) -> int:
+    return sum(p.stat().st_size for p in root.rglob("*") if p.is_file())
+
+
+def timed(fn):
+    t = time.perf_counter()
+    out = fn()
+    return out, (time.perf_counter() - t) * 1000
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--swaps", type=int, default=50)
+    ap.add_argument("--keep", action="store_true", help="keep the temp state dir")
+    args = ap.parse_args()
+
+    base = Path(tempfile.mkdtemp(prefix="bench-brand-contacts-"))
+    os.environ["AGENT_SESSIONS_HOME"] = str(base / "home")
+    os.environ["AGENT_SESSIONS_EDITION"] = "whitelabel"
+    os.environ.pop("AGENT_SESSIONS_BRAND_DIR", None)
+    sdir = base / "state"
+    from agent_sessions import brand, brand_store, hq_contacts
+
+    os.environ[brand.STATE_DIR_ENV] = str(sdir)
+    brand.reset()
+    try:
+        doc, files = fixture()
+        media = sum(len(v) for v in files.values() if v)
+        print(f"fixture: {len(files)} files, {media / MIB:.2f} MiB of media")
+
+        saved, t_save = timed(lambda: brand_store.save(doc, files))
+        assets = sum(len(a.data) for a in saved.brand.assets.values())
+        print(f"save: {t_save:.0f} ms ({assets / MIB:.2f} MiB in the brand)")
+
+        brand.reset()
+        _, t_init = timed(brand.init)
+        print(f"start-up load: {t_init:.0f} ms")
+
+        pack, t_export = timed(lambda: brand_store.export(brand.current()))
+        (rdoc, rfiles), t_read = timed(lambda: brand_store.read_pack(pack))
+        _, t_import = timed(lambda: brand_store.save(rdoc, rfiles, replace=True))
+        print(
+            f"export: {t_export:.0f} ms ({len(pack) / MIB:.2f} MiB zip); import read_pack "
+            f"{t_read:.0f} ms + save {t_import:.0f} ms = {t_read + t_import:.0f} ms"
+        )
+
+        ids = [c.id for c in brand.current().hq_contacts]
+        orders = (ids, ids[::-1])
+        rows = []
+        for i in range(args.swaps):
+            if i % 5 == 4:
+                text = f"You are {{name}}. Revision {i}. You keep {{user}} informed."
+                _, ms = timed(lambda t=text: hq_contacts.patch(ids[0], {"personality": t}))
+                what = "edit"
+            else:
+                _, ms = timed(lambda o=orders[i % 2]: hq_contacts.reorder(list(o)))
+                what = "order"
+            gc.collect()
+            snaps = list((sdir / brand.SNAPSHOTS).iterdir())
+            rows.append((i + 1, what, ms, rss_mib(), tree_bytes(sdir) / MIB, len(snaps)))
+
+        print()
+        print("| swap | change | wall ms | RSS MiB | state dir MiB | snapshots |")
+        print("|---:|---|---:|---:|---:|---:|")
+        for n, what, ms, rss, size, snaps in rows:
+            print(f"| {n} | {what} | {ms:.0f} | {rss:.1f} | {size:.2f} | {snaps} |")
+        times = [r[2] for r in rows]
+        print()
+        print(
+            f"swaps: median {statistics.median(times):.0f} ms, max {max(times):.0f} ms; "
+            f"RSS {rows[0][3]:.1f} → {rows[-1][3]:.1f} MiB; state dir "
+            f"{min(r[4] for r in rows):.2f}–{max(r[4] for r in rows):.2f} MiB; "
+            f"snapshots always {sorted({r[5] for r in rows})}"
+        )
+        worst = max(t_save, t_read + t_import, *times)
+        print(f"gate ≤ 1000 ms: {'PASS' if worst <= 1000 else 'FAIL'} (worst {worst:.0f} ms)")
+        return 0 if worst <= 1000 else 1
+    finally:
+        brand.reset()
+        if args.keep:
+            print(f"kept {base}", file=sys.stderr)
+        else:
+            shutil.rmtree(base, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

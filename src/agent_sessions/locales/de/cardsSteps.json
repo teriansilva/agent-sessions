@@ -1,0 +1,22 @@
+{
+  "command.pathElsewhere": "Der Pfad führt jetzt woandershin; es wurde nichts geschrieben",
+  "command.folderGone": "Sein Ordner ist weg; es wurde nichts geschrieben",
+  "command.nameAppeared": "Eine Datei mit diesem Namen ist aufgetaucht; nichts geschrieben",
+  "command.outsideRoots": "Die Datei liegt jetzt außerhalb der Wurzelordner; nichts geschrieben",
+  "command.fileChangedShort": "Die Datei hat sich geändert, seit HQ sie gelesen hat; nichts geschrieben",
+  "command.cardChanged": "Die Karte hat sich geändert, seit sie vorgeschlagen wurde; nichts ist gelaufen",
+  "command.fileChanged": "Die Datei hat sich geändert, seit HQ sie gelesen hat; es wurde nichts geschrieben",
+  "command.nameExists": "Eine Datei mit diesem Namen gibt es jetzt; es wurde nichts geschrieben",
+  "command.folderElsewhere": "Der Ordner führt jetzt woandershin; nichts ist gelaufen",
+  "command.endedUnexpectedly": "Es endete unerwartet; es wird nicht noch einmal ausgeführt",
+  "command.couldNotStart": "Es konnte nicht starten; nichts ist gelaufen",
+  "command.timedOut": "Es lief über sein Zeitlimit von {timeout} s hinaus und wurde gestoppt",
+  "command.exited": "Es endete mit Code {code}",
+  "command.stopped": "Vom Commander gestoppt",
+  "command.stopped_neutral": "Von dir gestoppt",
+  "command.interrupted": "{product} wurde beendet, während dies lief. Es könnte ganz oder teilweise gelaufen sein; prüf den Ordner. Es wird nicht noch einmal ausgeführt.",
+  "command.interruptedWrite": "{product} wurde beendet, während diese Datei geschrieben wurde. Prüf die Datei; sie wird nicht noch einmal geschrieben.",
+  "step.alreadyRan": "{done} von {total} waren schon gelaufen",
+  "step.allDone": "alle {total} erledigt",
+  "step.partlyDone": "{good} von {total} erledigt; {bad} nicht"
+}

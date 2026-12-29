@@ -1,0 +1,7 @@
+@import url('parity.css');
+/* Rooms: people on paired instances (#2527 P3) */
+.msg.peer,.msg.mine{padding-left:10px;border-left:2px solid var(--line-strong)}
+.check{display:flex;align-items:center;gap:10px;min-height:44px;font-size:13px}
+.check .box{width:18px;height:18px;border:1.5px solid var(--text-2);flex:none}
+.people .ctl{display:flex;flex-wrap:wrap;gap:6px}
+.mobile .menu::before{content:"Bottom sheet"}

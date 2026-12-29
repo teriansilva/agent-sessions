@@ -1,0 +1,195 @@
+{
+  "bypass": false,
+  "can_enable_bypass": false,
+  "cwd": "/example/project",
+  "effort": null,
+  "effort_configured": null,
+  "history_before": null,
+  "in_flight": "00000000-0000-0000-0000-000000000006",
+  "launch": null,
+  "model": null,
+  "model_configured": null,
+  "model_effective": null,
+  "native": {
+    "background_active": false,
+    "background_tasks": [
+      {
+        "source": "engine",
+        "started_at": 26.0,
+        "state": "running",
+        "task_id": "job",
+        "updated_at": 26.0
+      }
+    ],
+    "background_turn": null,
+    "counts": {
+      "servers": [],
+      "servers_other": 0,
+      "skills": [],
+      "skills_other": 0,
+      "tools": [],
+      "tools_other": 0,
+      "unattributed": 0
+    },
+    "environment": null,
+    "native_id": null,
+    "paused_unresumed": 0,
+    "plan": null,
+    "stop_inventory": {
+      "digest": "3afd59660ab39f46613292542a078a1ada3fc0c2a7a9a93b7b80346cf2e9cd7a",
+      "engine_more": 0,
+      "more": 0,
+      "observed_at": null,
+      "processes": [],
+      "scan": "ok",
+      "tasks": [],
+      "worker": "00000000-0000-0000-0000-000000000002"
+    },
+    "wakeup": null,
+    "worker": "00000000-0000-0000-0000-000000000002",
+    "worker_ends": []
+  },
+  "omitted_turns": 0,
+  "pending_requests": [
+    {
+      "always": [],
+      "choices": [
+        "approve",
+        "reject"
+      ],
+      "complete": true,
+      "context": {},
+      "item_id": "cmd-2",
+      "kind": "commandExecution",
+      "operator_only": true,
+      "payload": "rm -rf build",
+      "payload_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "request_id": "s:approve-1",
+      "risk": {
+        "level": "unknown",
+        "reasons": []
+      },
+      "summary": "rm -rf build",
+      "turn_id": "00000000-0000-0000-0000-000000000006"
+    },
+    {
+      "always": [],
+      "background_task": {
+        "description": "Review",
+        "task_id": "job"
+      },
+      "choices": [
+        "approve",
+        "reject"
+      ],
+      "complete": true,
+      "context": {},
+      "item_id": "cmd-2",
+      "kind": "commandExecution",
+      "operator_only": true,
+      "payload": "rm -rf build",
+      "payload_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "request_id": "s:background",
+      "risk": {
+        "level": "unknown",
+        "reasons": []
+      },
+      "summary": "rm -rf build",
+      "turn_id": "00000000-0000-0000-0000-000000000007"
+    }
+  ],
+  "pending_start": false,
+  "permission_change": {},
+  "revision": 28,
+  "turns": [
+    {
+      "attachments": [],
+      "code": "interrupted",
+      "context": {},
+      "reply": "First sentence.",
+      "reply_breaks": [
+        0
+      ],
+      "reply_chars_cut": 0,
+      "reply_messages_cut": 0,
+      "reply_open": "Still working",
+      "reply_open_breaks": [
+        0
+      ],
+      "reply_ts": 3.0,
+      "status": "failed",
+      "text": "Question",
+      "tools": [],
+      "ts": 1.0,
+      "turn_id": "00000000-0000-0000-0000-000000000004"
+    },
+    {
+      "kind": "agent",
+      "reply": "Looking\n\nDone.",
+      "reply_breaks": [
+        0,
+        9
+      ],
+      "reply_chars_cut": 0,
+      "reply_messages_cut": 0,
+      "reply_ts": 7.0,
+      "status": "done",
+      "tools": [
+        {
+          "at": 7,
+          "id": "tool-1",
+          "name": "Read",
+          "outcome": "running",
+          "summary": "notes"
+        }
+      ],
+      "ts": 6.0,
+      "turn_id": "00000000-0000-0000-0000-000000000005"
+    },
+    {
+      "attachments": [],
+      "context": {},
+      "reply": ".\n\nSettled\n\nLast",
+      "reply_breaks": [
+        3,
+        12
+      ],
+      "reply_chars_cut": 16,
+      "reply_messages_cut": 1,
+      "reply_open": "One\n\nTwo 💬",
+      "reply_open_breaks": [
+        0,
+        5
+      ],
+      "reply_ts": 13.0,
+      "status": "awaiting_approval",
+      "text": "Question",
+      "tools": [
+        {
+          "at": 3,
+          "id": "early",
+          "name": "Bash",
+          "outcome": "completed",
+          "risk": {
+            "level": "none",
+            "reasons": []
+          },
+          "summary": "{\"command\": \"echo early\"}"
+        },
+        {
+          "at": 10,
+          "id": "late",
+          "name": "Bash",
+          "outcome": "running",
+          "risk": {
+            "level": "none",
+            "reasons": []
+          },
+          "summary": "{\"command\": \"echo late\"}"
+        }
+      ],
+      "ts": 11.0,
+      "turn_id": "00000000-0000-0000-0000-000000000006"
+    }
+  ]
+}

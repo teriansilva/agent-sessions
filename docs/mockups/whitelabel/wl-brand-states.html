@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en" data-brand="partner">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings · Brand · states (white-label mockup, #2551 W2)</title>
+<link rel="stylesheet" href="mock.css">
+<style>
+  .board { display: grid; grid-template-columns: repeat(auto-fill, minmax(560px, 1fr)); gap: var(--sp-4); padding: var(--sp-4); }
+  .state { display: grid; gap: var(--sp-2); align-content: start; }
+  .state > .tag { font: 600 var(--fs-label) / 1 var(--font-mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-2); }
+  .state > .tag b { color: var(--hud-text); font-weight: 600; }
+  .state .why { margin: 0; font-size: var(--fs-meta); line-height: 1.5; color: var(--text-2); }
+  .section { margin: 0; }
+  .pack { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--sp-4); align-items: center; }
+  .faces { display: flex; gap: 4px; align-items: flex-end; }
+  .faces img, .face { width: 48px; height: 64px; object-fit: cover; display: block; border: 1px solid var(--line-strong); background: var(--bg-2); }
+  .faces .more { width: 48px; height: 64px; display: flex; align-items: center; justify-content: center; border: 1px dashed var(--line-strong); font: 600 var(--fs-meta) / 1 var(--font-mono); color: var(--text-2); }
+  .pack .name { font: 600 var(--fs-meta) / 1.25 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-1); }
+  .pack p, .section p.lede { margin: 4px 0 0; font-size: var(--fs-meta); line-height: 1.5; color: var(--text-2); }
+  .sw { display: flex; align-items: center; gap: var(--sp-2); min-height: 44px; font: 500 var(--fs-label) / 1 var(--font-mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-1); }
+  .sw.off { color: var(--text-3); }
+  .crow { --nj-face: var(--bg-2); --nj-edge: var(--line-strong); display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; gap: var(--sp-3); align-items: center; padding: 10px 12px; }
+  .crow .nm { font: 600 var(--fs-meta) / 1.25 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-1); }
+  .crow .role { font-size: var(--fs-row); color: var(--text-2); }
+  .crow .acts { display: flex; gap: 6px; }
+  .lockline { display: flex; gap: var(--sp-2); align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line-strong); background: var(--bg-2); font-size: var(--fs-meta); line-height: 1.5; color: var(--text-1); }
+  .lockline svg { flex: none; margin-top: 2px; color: var(--hud-text); }
+  .err { display: flex; gap: 6px; align-items: flex-start; font-size: var(--fs-meta); line-height: 1.45; color: var(--danger-text); }
+  .err svg { flex: none; margin-top: 2px; }
+  .nj-field.bad { border-color: color-mix(in srgb, var(--status-down) 70%, transparent); }
+  .counter { justify-self: end; font: 500 var(--fs-meta) / 1 var(--font-mono); color: var(--text-2); }
+  .counter.over { color: var(--danger-text); }
+  .empty { display: grid; justify-items: start; gap: var(--sp-2); padding: var(--sp-4); border: 1px dashed var(--line-strong); }
+  .empty .h { font: 600 var(--fs-meta) / 1.25 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-1); }
+  .empty p { margin: 0; font-size: var(--fs-meta); line-height: 1.5; color: var(--text-2); }
+  .portrait { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: var(--sp-3); align-items: start; }
+  .portrait img { width: 120px; height: 160px; object-fit: cover; border: 1px solid var(--line-strong); background: var(--bg-2); }
+  .portrait .col { display: grid; gap: var(--sp-2); justify-items: start; }
+  .form { display: grid; gap: var(--sp-3); }
+  textarea.nj-field { min-height: 96px; }
+  .def { display: grid; gap: var(--sp-2); }
+  .dim { opacity: 0.55; pointer-events: none; }
+  .foot { display: flex; gap: var(--sp-2); justify-content: flex-end; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-3); }
+  .asset { display: grid; grid-template-columns: 148px minmax(0, 1fr); gap: var(--sp-3); align-items: start; padding: var(--sp-2); border: 1px solid var(--line-strong); background: var(--bg-2); }
+  .thumb { height: 56px; display: flex; align-items: center; justify-content: center; background: var(--bg-0); border: 1px solid var(--line); }
+  .thumb img { max-height: 26px; max-width: 128px; }
+  .asset .what { font-size: var(--fs-row); color: var(--text-1); }
+  .asset .file { font: 400 var(--fs-meta) / 1.4 var(--font-mono); color: var(--text-2); }
+  .asset .col { display: grid; gap: 6px; justify-items: start; }
+  .accent-row { display: grid; grid-template-columns: 44px 128px minmax(0, 1fr); gap: var(--sp-3); align-items: center; }
+  .swatch { width: 44px; height: 44px; border: 1px solid var(--line-strong); }
+  .contrast { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: var(--fs-meta); color: var(--text-2); }
+  .savebar { --nj-face: var(--bg-1); display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; padding: var(--sp-3); border-top: 1px solid var(--hud); background: var(--bg-1); }
+  .savebar .st { flex: 1; font: 400 var(--fs-meta) / 1.3 var(--font-mono); color: var(--text-2); letter-spacing: 0.06em; }
+  .savebar .st.bad { color: var(--danger-text); }
+  .new { padding: var(--sp-2); border: 1px dashed var(--hud); }
+  .refused { display: grid; gap: var(--sp-2); padding: var(--sp-3); border: 1px solid color-mix(in srgb, var(--status-down) 60%, transparent); background: var(--bg-2); }
+  .refused .h { display: flex; gap: 6px; align-items: center; font: 600 var(--fs-meta) / 1.25 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--danger-text); }
+  .refused ul { margin: 0; padding-left: 18px; font-size: var(--fs-meta); line-height: 1.5; color: var(--text-1); }
+  .refused code { font-family: var(--font-mono); font-size: var(--fs-meta); }
+  @media (max-width: 800px) {
+    .board { grid-template-columns: minmax(0, 1fr); padding: var(--sp-3); }
+    .grid2 { grid-template-columns: minmax(0, 1fr); }
+    .asset { grid-template-columns: 96px minmax(0, 1fr); }
+    .accent-row { grid-template-columns: 44px minmax(0, 1fr); }
+    .accent-row .contrast { grid-column: 1 / -1; }
+    .savebar .bp { flex: 1 0 100%; }
+    .foot .bg, .foot .bp { flex: 1; }
+  }
+</style>
+</head>
+<body>
+<div class="board">
+
+  <!-- 1 · managed -->
+  <div class="state">
+    <span class="tag"><b>1</b> · Managed by a brand pack (read-only)</span>
+    <p class="why">The installed pack sets <code>managed = true</code>, so every brand route answers 409. The page shows the brand but offers nothing it would refuse: no inputs, no Save, no Import. Export still works.</p>
+    <section class="section nj-frame">
+      <h2>Brand</h2>
+      <div class="lockline"><i data-i="lock" class="sm"></i><span>This brand is managed by <b>northwind-ops</b>, the brand pack your administrator installed. Ask them to change it.</span></div>
+      <div class="grid2" style="margin-top: var(--sp-3)">
+        <label class="fld"><span class="nj-label">Product name</span><input class="nj-field" value="Northwind Ops" readonly aria-readonly="true"></label>
+        <label class="fld"><span class="nj-label">Short name</span><input class="nj-field" value="Northwind" readonly aria-readonly="true"></label>
+      </div>
+      <div class="savebar" style="margin-top: var(--sp-3)">
+        <span class="st">MANAGED · READ-ONLY</span>
+        <span class="bg nj-plate"><i data-i="file-down" class="sm"></i>Export brand pack</span>
+      </div>
+    </section>
+  </div>
+
+  <!-- 2 · validation error -->
+  <div class="state">
+    <span class="tag"><b>2</b> · Validation error</span>
+    <p class="why">The live verdict comes from the server's own check (the preview endpoint), so what the page says is what Save would say. Any well-formed accent passes: the text and line colours are derived to AA from it. Errors sit on their field; Save stays available and is refused with the same message.</p>
+    <section class="section nj-frame">
+      <h2>Accent colour</h2>
+      <div class="accent-row">
+        <span class="swatch" style="background: repeating-linear-gradient(45deg, var(--bg-2) 0 6px, var(--bg-1) 6px 12px)"></span>
+        <input class="nj-field is-mono bad" value="#2ec4b" aria-invalid="true">
+        <span class="contrast"><span class="nj-stamp">LIGHT MODE</span></span>
+      </div>
+      <span class="err" style="margin-top: var(--sp-2)"><i data-i="x" class="sm"></i><span>Must be a #rrggbb colour, for example #2ec4b6.</span></span>
+      <label class="fld" style="margin-top: var(--sp-3)"><span class="nj-label">Support</span><input class="nj-field bad" value="javascript:alert(1)" aria-invalid="true">
+        <span class="err"><i data-i="x" class="sm"></i>A link must start with https:// (or mailto: for Support).</span></label>
+      <div class="savebar" style="margin-top: var(--sp-3)">
+        <span class="st bad">2 PROBLEMS · NOT SAVED</span>
+        <span class="bp nj-plate">Save</span>
+      </div>
+    </section>
+  </div>
+
+  <!-- 3 · upload refused -->
+  <div class="state">
+    <span class="tag"><b>3</b> · Logo upload refused</span>
+    <p class="why">Files are checked by their bytes, not their name, against the loader's limits. A refused file changes nothing: the previous logo stays, and nothing reaches the server until Save.</p>
+    <section class="section nj-frame">
+      <h2>Logo</h2>
+      <div class="asset">
+        <span class="thumb" data-theme-scope="dark"><img src="nw-lockup-dark.svg" alt=""></span>
+        <span class="col"><span class="what">Lockup for a dark ground</span><span class="file">northwind-lockup-dark.svg · 4 KB</span>
+          <span class="err"><i data-i="x" class="sm"></i><span><b>logo-final.png</b> is a WebP image named .png. Use SVG or PNG.</span></span>
+          <span class="err"><i data-i="x" class="sm"></i><span><b>lockup-print.png</b> is 3.4 MB; a PNG logo can be at most 2 MB.</span></span>
+          <span class="bg compact nj-plate"><i data-i="upload" class="sm"></i>Replace</span>
+        </span>
+      </div>
+    </section>
+  </div>
+
+  <!-- 4 · Source appears on rename -->
+  <div class="state">
+    <span class="tag"><b>4</b> · Renamed: Source becomes required</span>
+    <p class="why">While the name is BattleLab, the Source link is BattleLab's own and the field is hidden. Once the name changes, the field appears, is required (AGPL-3.0 §13), and a save without it is refused with this message, as in state 2.</p>
+    <section class="section nj-frame">
+      <h2>Name</h2>
+      <label class="fld"><span class="nj-label">Product name</span><input class="nj-field" value="Northwind Ops"></label>
+      <label class="fld new" style="margin-top: var(--sp-3)"><span class="nj-label">Source code <span class="req">// required</span></span><input class="nj-field bad" value="" placeholder="https://git.example.com/your-fork" aria-invalid="true">
+        <span class="err"><i data-i="x" class="sm"></i>A renamed deck must link to the source it runs (AGPL-3.0 §13), with your changes.</span></label>
+      <p class="nj-hint" style="margin-top: var(--sp-2)">The attribution line "Northwind Ops is based on BattleLab · Source" uses this link and can't be removed.</p>
+    </section>
+  </div>
+
+  <!-- 5 · import refused -->
+  <div class="state">
+    <span class="tag"><b>5</b> · Import refused</span>
+    <p class="why">An import passes the same strict check as Save, after the archive rules. Any refusal changes nothing, on disk or on screen, and lists every reason at once.</p>
+    <section class="section nj-frame">
+      <h2>Import brand pack</h2>
+      <div class="refused" role="alert">
+        <span class="h"><i data-i="x" class="sm"></i>northwind-brand.zip wasn't imported</span>
+        <ul>
+          <li><code>../../hq/contacts.json</code> points outside the pack.</li>
+          <li><code>brand.toml</code> sets <code>managed = true</code>. Only a pack your administrator installs can lock the brand.</li>
+          <li><code>kit/mark.png</code> unpacks to 18 MB; the limit is 2 MB.</li>
+        </ul>
+        <p class="nj-hint" style="margin: 0">Your current brand is unchanged.</p>
+      </div>
+      <div class="foot" style="margin-top: var(--sp-3)"><span class="bg nj-plate"><i data-i="file-up" class="sm"></i>Choose another file</span></div>
+    </section>
+  </div>
+
+</div>
+<script src="mock.js"></script>
+</body>
+</html>

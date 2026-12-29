@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Workflow gallery over building blocks</title>
+<link rel="stylesheet" href="../../../web/src/tokens.css">
+<link rel="stylesheet" href="mock.css">
+<script>
+const q = new URLSearchParams(location.search);
+document.documentElement.dataset.theme = q.get('theme') || 'dark';
+addEventListener('DOMContentLoaded', () => { if (q.get('mobile')) document.body.classList.add('mobile'); });
+</script>
+</head>
+<body>
+<h1>3 · AFTER SETUP — the automation names its blocks; the prompt template opens in its editor</h1>
+<p class="sub">There is no workflow page. The automation's own page says which gallery item it was made from and links every block it uses. The same "Building blocks" list is shown for an automation you built by hand.</p>
+<div class="board">
+<section><p class="label">A · WORKFLOWS → AUTOMATIONS → KEEP A REPORT UP TO DATE (the existing automation page)</p>
+<div class="frame"><div class="mhead"><span class="crumb">AUTOMATIONS</span><b>Keep a report up to date</b><span class="tag"><span class="dot d-up"></span> On</span><span class="tag mut">Made from the gallery</span></div><div class="body">
+<dl class="kv"><dt>Next run</dt><dd>Monday 07:00</dd><dt>Made from</dt><dd>Workflow gallery → Keep a report up to date, on 14 Dec</dd></dl>
+<div class="sec">Building blocks</div>
+<ul class="blocks">
+<li><span class="k">Prompt template</span><span class="n">Keep a report up to date<small>topic = Open-weight language models released this quarter · focus = Licences and hardware needs</small></span><a class="btn" href="#">Open template</a></li>
+<li><span class="k">Specialist</span><span class="n">Researcher, version 1<small>Claude Code (API) · default model</small></span><a class="btn" href="#">Open specialist</a></li>
+<li><span class="k">Skill</span><span class="n">research-with-citations<small>through the Researcher</small></span><a class="btn" href="#">Open skill</a></li>
+<li><span class="k">Project</span><span class="n">Keep a report up to date<small>~/projects/keep-a-report-up-to-date-02cdbcc4</small></span><a class="btn" href="#">Open project</a></li>
+</ul>
+<div class="sec">Latest run</div>
+<div class="run"><span class="dot d-up"></span><span>Updated: two new models, one price change</span><span class="t">today 07:04 · 6 min</span><span class="g acts"><a class="btn" href="#">Open report</a><a class="btn" href="#">Open session</a></span></div>
+<div class="acts"><a class="btn danger" href="#">Remove…</a><a class="btn" href="#">Pause</a><a class="btn" href="#">Edit</a><a class="btn primary" href="#">Run now</a></div>
+<p class="lead">Edit opens the automation's own five steps: schedule, action, the template's values, limits, consent.</p>
+</div></div>
+
+<p class="label" style="margin-top:20px">C · REMOVE… (one dialog; it says what goes and what stays)</p>
+<div class="frame"><div class="mhead"><b>Remove "Keep a report up to date"?</b></div><div class="body">
+<div class="check"><span class="box">✓</span><span>The automation. It is turned off first; a run in progress is not stopped.</span></div>
+<div class="check"><span class="box"></span><span>The prompt template "Keep a report up to date" (no other automation uses it).</span></div>
+<p class="lead">Kept in any case: the Researcher, the skill, the project, its folder and files, its sessions and its reports. Remove them in their own places.</p>
+<div class="acts"><a class="btn" href="#">Cancel</a><a class="btn danger" href="#">Remove</a></div>
+</div></div>
+</section>
+
+<section><p class="label">B · LIBRARY → PROMPT TEMPLATES → KEEP A REPORT UP TO DATE (the existing editor, editable)</p>
+<div class="frame"><div class="mhead"><span class="crumb">PROMPT TEMPLATES</span><b>Template</b><span class="tag mut">Made from the gallery</span></div><div class="body">
+<label class="q"><span>Name</span><div class="in">Keep a report up to date</div></label>
+<label class="q"><span>Text</span></label>
+<pre class="pre">The report is about: <i>{{topic}}</i>
+
+Focus on: <i>{{focus}}</i>
+
+What to do on every run:
+
+1. Read report.md and sources.md in this folder when they
+   exist. They are the previous version.
+2. Research what changed since then, then fill gaps.
+3. Rewrite report.md as one complete, current report …</pre>
+<div class="sec">Variables</div>
+<table class="fields"><tr><th>Name</th><th>Label</th><th>Required</th><th>Source</th></tr>
+<tr><td>topic</td><td>What is the report about?</td><td>yes</td><td>this template</td></tr>
+<tr><td>focus</td><td>Anything to focus on?</td><td>no</td><td>this template</td></tr></table>
+<div class="note"><b class="h">Used by 1 automation</b><span>"Keep a report up to date" runs with this text. After you save a change, that automation waits for your approval before its next run: it shows you the new text and you approve it there.</span><span class="acts" style="justify-content:flex-start"><a class="btn" href="#">Open automation</a></span></div>
+<div class="acts"><a class="btn" href="#">Cancel</a><a class="btn primary" href="#">Save</a></div>
+</div></div></section>
+</div>
+</body>
+</html>

@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>First run in four steps</title>
+<link rel="stylesheet" href="../../../web/src/tokens.css">
+<link rel="stylesheet" href="mock.css">
+<script>
+const q = new URLSearchParams(location.search);
+document.documentElement.dataset.theme = q.get("theme") || "dark";
+addEventListener("DOMContentLoaded", () => { if (q.get("mobile")) document.body.classList.add("mobile"); });
+</script>
+</head>
+<body>
+<h1>WORKFLOWS P3 — FIRST RUN IN FOUR STEPS</h1>
+<p class="sub">Setup goes from eleven steps to four: Secure, Agents, AI, First workflow. It ends in a running workflow instead of an empty session. The steps that left (system size, HQ contact, Connect HQ, first project, tour, launch) keep their pages and are listed under Help → More to set up.</p>
+<div class="board">
+<section>
+<p class="label">1 · SECURE (two-factor, and the usage analytics choice: nothing is preselected)</p>
+<div class="frame"><div class="mhead"><b>BATTLELAB</b><span class="tag">Set up BattleLab</span><span class="sp">✕</span></div><div class="rail"><span class="cur"><i>1</i><b>Secure</b></span><span class=""><i>2</i><b>Agents</b></span><span class=""><i>3</i><b>AI</b></span><span class=""><i>4</i><b>First workflow</b></span></div><div class="body">
+<h2>Secure your deck</h2><p class="lead">Four short steps, then your first workflow runs. Your password is set. Two-factor is optional and can be added later in Settings.</p>
+<div><span class="btn">Add two-factor authentication</span></div>
+<div class="sec">Usage analytics · your choice</div>
+<p class="lead">A daily report that this install is in use: a random install ID, the BattleLab version and your operating system. Never sessions, prompts, code, names or account details.</p>
+<div class="opt"><i></i><span>Share usage analytics</span></div>
+<div class="opt"><i></i><span>Don’t share</span></div>
+<p class="lead">Nothing is sent until you choose Share. You can change it any time in Settings → Usage analytics.</p>
+<div class="acts"><span class="btn quiet l">Skip setup</span><span class="btn primary">Continue</span></div></div></div>
+</section>
+<section>
+<p class="label">2 · AGENTS (unchanged content; says what a workflow needs)</p>
+<div class="frame"><div class="mhead"><b>BATTLELAB</b><span class="tag">Set up BattleLab</span><span class="sp">✕</span></div><div class="rail"><span class="done"><i>✓</i><b>Secure</b></span><span class="cur"><i>2</i><b>Agents</b></span><span class=""><i>3</i><b>AI</b></span><span class=""><i>4</i><b>First workflow</b></span></div><div class="body">
+<h2>Your agents</h2><p class="lead">Install and sign in to the agents you use. A workflow needs one agent whose API client is signed in.</p>
+<div class="agent"><span>Claude Code</span><small class="ok">API client ready · signed in</small><span class="btn">Details</span></div>
+<div class="agent"><span>Codex</span><small>Not installed</small><span class="btn">Install</span></div>
+<div class="agent"><span>opencode</span><small class="wn">Installed · not signed in</small><span class="btn">Sign in</span></div>
+<div class="acts"><span class="btn quiet l">Skip setup</span><span class="btn">Back</span><span class="btn primary">Next</span></div></div></div>
+</section>
+<section>
+<p class="label">3 · AI (unchanged content; optional)</p>
+<div class="frame"><div class="mhead"><b>BATTLELAB</b><span class="tag">Set up BattleLab</span><span class="sp">✕</span></div><div class="rail"><span class="done"><i>✓</i><b>Secure</b></span><span class="done"><i>✓</i><b>Agents</b></span><span class="cur"><i>3</i><b>AI</b></span><span class=""><i>4</i><b>First workflow</b></span></div><div class="body">
+<h2>Set up your AI</h2><p class="lead">Your own AI endpoint powers HQ, session reviews and auto-sort. A workflow does not need it: you can add it later.</p>
+<label class="q"><span>Endpoint</span><span class="in mono">http://localhost:11434/v1</span></label>
+<label class="q"><span>Model</span><span class="in sel">Pick a model</span></label>
+<div class="acts"><span class="btn quiet l">I’ll do this later</span><span class="btn">Back</span><span class="btn primary">Next</span></div></div></div>
+</section>
+<section>
+<p class="label">4a · FIRST WORKFLOW — pick one (the same cards as Workflows → Add a workflow)</p>
+<div class="frame"><div class="mhead"><b>BATTLELAB</b><span class="tag">Set up BattleLab</span><span class="sp">✕</span></div><div class="rail"><span class="done"><i>✓</i><b>Secure</b></span><span class="done"><i>✓</i><b>Agents</b></span><span class="done"><i>✓</i><b>AI</b></span><span class="cur"><i>4</i><b>First workflow</b></span></div><div class="body">
+<h2>Your first workflow</h2><p class="lead">A workflow does one job for you on a schedule. Pick one, answer a few questions, and see a first result.</p>
+<div class="cards"><div class="card"><h3>Keep a report up to date</h3><p>Researches a topic on the web on a schedule and updates one report with sources.</p><div class="meta"><span class="tag">Session</span>Ready to set up</div></div><div class="card"><h3>Watch a price</h3><p>Checks products or pages, keeps the price history and marks price drops in its report.</p><div class="meta"><span class="tag">Session</span>Ready to set up</div></div></div>
+<div class="acts"><span class="btn quiet l">Finish without a workflow</span><span class="btn">Back</span></div></div></div>
+</section>
+<section>
+<p class="label">4b · FIRST WORKFLOW — its questions (the Workflows setup form, same installer)</p>
+<div class="frame"><div class="mhead"><b>BATTLELAB</b><span class="tag">Set up BattleLab</span><span class="sp">✕</span></div><div class="rail"><span class="done"><i>✓</i><b>Secure</b></span><span class="done"><i>✓</i><b>Agents</b></span><span class="done"><i>✓</i><b>AI</b></span><span class="cur"><i>4</i><b>First workflow</b></span></div><div class="body">
+<h2>Keep a report up to date</h2><p class="lead">Researches a topic on the web on a schedule and updates one report with sources.</p>
+<label class="q"><span>What is the report about?</span><span class="in">Heat pump subsidies in Germany</span></label>
+<label class="q"><span>How often should I update it?</span><span class="in sel">Every week, Monday 07:00</span></label>
+<label class="q"><span>Anything to focus on?</span><small>Optional.</small><span class="in ph">&nbsp;</span></label>
+<div class="sec">What it will do</div>
+<ul class="does"><li>Create a project “Keep a report up to date” in ~/BattleLab/keep-a-report-up-to-date-3f9a12c0.</li><li>Start a session: Claude Code (API), in that folder. Every Monday at 07:00.</li><li>The session asks before it uses a tool. Permission bypass: off.</li><li>At most 4 runs a day. It pauses after 3 failures in a row. A run is stopped after 45 minutes. Tokens per run are not limited.</li><li>Run once now, then on its schedule.</li></ul>
+<div class="adv">Advanced: agent, first run</div>
+<div class="acts"><span class="btn l">Other workflows</span><span class="btn primary">Set up and run now</span></div></div></div>
+</section>
+<section>
+<p class="label">4c · FIRST WORKFLOW — something is missing (each need has its fix in place)</p>
+<div class="frame"><div class="mhead"><b>BATTLELAB</b><span class="tag">Set up BattleLab</span><span class="sp">✕</span></div><div class="rail"><span class="done"><i>✓</i><b>Secure</b></span><span class="done"><i>✓</i><b>Agents</b></span><span class="done"><i>✓</i><b>AI</b></span><span class="cur"><i>4</i><b>First workflow</b></span></div><div class="body">
+<h2>Your first workflow</h2><p class="lead">Two things are missing before a workflow can run. Nothing was changed.</p>
+<div class="need"><b>Needs an API agent that can start unattended</b><span>No signed-in agent can run a workflow yet.</span><div class="acts"><span class="btn">Back to Agents</span></div></div>
+<div class="need"><b>Needs a place for projects</b><span>Workflows keep their files in a projects folder. BattleLab can make <code>~/BattleLab</code> and use it. From then on the session list shows sessions from that folder and from your projects.</span><div class="acts"><span class="btn">Create ~/BattleLab</span><span class="btn">Choose a folder…</span></div></div>
+<div class="acts"><span class="btn quiet l">Finish without a workflow</span><span class="btn">Back</span><span class="btn">Check again</span></div></div></div>
+</section>
+<section>
+<p class="label">4d · FIRST WORKFLOW — while it loads, and when the list can’t be read</p>
+<div class="frame"><div class="mhead"><b>BATTLELAB</b><span class="tag">Set up BattleLab</span><span class="sp">✕</span></div><div class="rail"><span class="done"><i>✓</i><b>Secure</b></span><span class="done"><i>✓</i><b>Agents</b></span><span class="done"><i>✓</i><b>AI</b></span><span class="cur"><i>4</i><b>First workflow</b></span></div><div class="body">
+<h2>Your first workflow</h2>
+<div class="sec">While loading</div><div class="skel">Loading the workflows…</div>
+<div class="sec">Couldn’t load</div>
+<div class="bad"><b>Couldn’t load the workflows</b><span>The server did not answer. Nothing was changed. You can finish setup and add a workflow later under Library → Workflows.</span><div class="acts"><span class="btn">Retry</span></div></div>
+<div class="acts"><span class="btn quiet l">Finish without a workflow</span><span class="btn">Back</span></div></div></div>
+</section>
+<section>
+<p class="label">5 · AFTER SETUP — Help → More to set up (the steps that left the wizard, each a link to its page)</p>
+<div class="frame"><div class="mhead"><b>BATTLELAB</b><span class="tag">More to set up</span><span class="sp">✕</span></div><div class="body">
+<p class="lead">None of these is needed for a workflow. Each opens its own page.</p>
+<ul class="links">
+<li><span>Take the tour</span><small>Ten slides on the main surfaces.</small><em>Start →</em></li>
+<li><span>Choose your HQ contact</span><small>The General who briefs you. Needs an AI endpoint.</small><em>Settings → HQ →</em></li>
+<li><span>Connect HQ to your services</span><small>Mail, chat and storage HQ can read and propose messages for.</small><em>Settings → HQ →</em></li>
+<li><span>Create a project</span><small>A name and a folder, then a workflow for it.</small><em>HQ → Projects →</em></li>
+<li><span>Start a session</span><small>Work with an agent yourself.</small><em>Sessions →</em></li>
+<li><span>Session limit for this machine</span><small>How many sessions may run at once.</small><em>Settings → Resources →</em></li>
+<li><span>Usage analytics</span><small>Not set, so off.</small><em>Settings →</em></li>
+</ul>
+<div class="acts"><span class="btn quiet l">Run setup again</span><span class="btn">Close</span></div></div></div>
+</section>
+</div></body></html>

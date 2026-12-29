@@ -1,0 +1,178 @@
+<!doctype html>
+<!-- SUPERSEDED for the learn card (N1-N7 on #2494): the shipped UI is one line in the
+     conversation (what was kept, the words, Open in Memory, Undo with no confirm), never a card,
+     in every Authority mode. The cards, the Save button and the Undo confirm drawn below are the
+     pre-N1-N7 design. The Standing rules section on the Memory page is still current. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HQ learns from corrections (P15) mockups</title>
+<link rel="stylesheet" href="../../../web/src/tokens.css">
+<style>
+*{box-sizing:border-box}
+:root{--font-mono:"Liberation Mono",monospace}
+body{margin:0;padding:24px;background:var(--bg-0);color:var(--text-1);font:14px/1.5 "Liberation Sans",sans-serif}
+h1{font:700 18px var(--font-mono);margin:0 0 4px}
+.sub{margin:0 0 20px;color:var(--text-2);font-size:13px;max-width:1100px}
+.board{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;align-items:start}
+.label{margin:0 0 8px;color:var(--text-2);font:11px var(--font-mono);letter-spacing:.08em}
+.frame{border:1px solid var(--border);background:var(--bg-1);min-width:0}
+.mhead{padding:12px 16px;border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.mhead b{font:600 15px "Liberation Sans",sans-serif}
+.mhead .sp{margin-left:auto}
+.tag{font:600 10px var(--font-mono);letter-spacing:.14em;color:var(--hud-text);border:1px solid var(--hud-dim);padding:2px 6px;text-transform:uppercase;white-space:nowrap}
+.tag.mut{color:var(--text-2);border-color:var(--line-strong)}
+.tag.rule{color:var(--accent-text);border-color:var(--accent)}
+.body{padding:14px 16px 16px;display:flex;flex-direction:column;gap:12px}
+.sec{font:600 10px/1.4 var(--font-mono);letter-spacing:.18em;text-transform:uppercase;color:var(--hud-text);margin-top:4px;display:flex;gap:10px;align-items:center}
+.sec .n{color:var(--text-2);letter-spacing:.08em}
+.lead{margin:0;font-size:13px;color:var(--text-2)}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:6px 16px;border:1px solid var(--border);background:color-mix(in srgb,var(--text-1) 5%,var(--bg-1));font:600 11px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-2);white-space:nowrap}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:700}
+.btn.danger{color:var(--danger-text);border-color:color-mix(in srgb,var(--status-down) 60%,var(--border))}
+.acts{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;align-items:center}
+.acts .l{margin-right:auto;font-size:12px;color:var(--text-2)}
+a.lnk{color:var(--accent-text);text-decoration:underline;font-size:12px;display:inline-flex;align-items:center;min-height:44px}
+/* chat */
+.msg{padding:10px 12px;border:1px solid var(--line);background:var(--bg-2);font-size:13px;max-width:92%}
+.msg.me{align-self:flex-end;border-color:var(--line-strong)}
+.msg .who{font:600 10px var(--font-mono);letter-spacing:.14em;text-transform:uppercase;color:var(--text-2);display:block;margin-bottom:2px}
+.card{border:1px solid var(--line-strong);background:var(--bg-2);display:flex;flex-direction:column}
+.card .ch{display:flex;gap:8px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);font:600 12px "Liberation Sans",sans-serif}
+.card .k{font:600 10px var(--font-mono);letter-spacing:.14em;text-transform:uppercase;color:var(--hud-text)}
+.card .st{margin-left:auto}
+.card .cb{padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 12px;margin:0;font-size:13px}
+.kv dt{font:600 10px/2 var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-2)}
+.kv dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.quote{margin:0;padding:6px 10px;border-left:2px solid var(--accent);background:var(--bg-1);font-size:13px}
+.note{font-size:12px;color:var(--text-2);display:flex;gap:6px;align-items:flex-start}
+.out{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:0 12px 10px}
+.led{width:8px;height:8px;border-radius:50%;background:var(--status-up);flex:none}
+.led.mut{background:var(--status-draft)}
+.ow{font:600 11px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--ok-text)}
+.ow.mut{color:var(--text-2)}
+.od{font-size:13px;color:var(--text-2);flex:1 1 200px}
+.confirm{margin:0 12px 10px;border:1px solid color-mix(in srgb,var(--status-down) 50%,var(--border));padding:10px 12px;display:flex;flex-direction:column;gap:8px;font-size:13px}
+/* memory */
+.rules{display:flex;flex-direction:column;gap:6px;margin:0;padding:0;list-style:none}
+.rl{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 12px;align-items:start;padding:10px 12px;background:var(--bg-2);border:1px solid var(--line)}
+.rl .no{font:600 11px var(--font-mono);color:var(--text-2);line-height:22px}
+.rl .tx{font-size:14px;overflow-wrap:anywhere}
+.rl .mt{grid-column:2/-1;font:11px var(--font-mono);color:var(--text-2);display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.rl .no{grid-column:1;grid-row:1}.rl .tx{grid-column:2;grid-row:1}.rl .bt{display:flex;gap:6px;grid-column:3;grid-row:1}
+.notes{display:flex;flex-direction:column;gap:6px}
+.nt{padding:10px 12px;background:var(--bg-2);border:1px solid var(--line);display:flex;flex-direction:column;gap:2px;font-size:13px}
+.nt b{font-weight:600}
+.nt span{font:11px var(--font-mono);color:var(--text-2)}
+.preamble{margin:0;padding:10px 12px;background:var(--bg-2);border:1px solid var(--line);font:12px/1.5 var(--font-mono);white-space:pre-wrap;overflow-wrap:anywhere;color:var(--text-1)}
+.in{min-height:44px;display:flex;align-items:flex-start;padding:8px 10px;background:var(--bg-2);border:1px solid var(--line-strong);font-size:13px;min-width:0}
+.mobile{padding:12px}
+.mobile .board{grid-template-columns:minmax(0,1fr)}
+.mobile .acts .btn{flex:1 1 auto}
+.mobile .rl{grid-template-columns:auto minmax(0,1fr)}
+.mobile .rl .bt{grid-column:1/-1;grid-row:3}
+.mobile .rl .bt .btn{flex:1 1 auto}
+.mobile .msg{max-width:100%}
+</style>
+<script>
+const q = new URLSearchParams(location.search);
+document.documentElement.dataset.theme = q.get('theme') || 'dark';
+addEventListener('DOMContentLoaded', () => { if (q.get('mobile')) document.body.classList.add('mobile'); });
+</script>
+</head>
+<body>
+<h1>HQ LEARNS FROM YOUR CORRECTIONS (#2494 P15)</h1>
+<p class="sub"><b>Superseded for the learn card (N1–N7 on #2494):</b> what HQ kept now shows as one line in the conversation (what was kept, your words, Open in Memory, Undo with no confirm), never a card, in every Authority mode. The cards and the Undo confirm below are the earlier design; the Standing rules section is current.</p>
+<p class="sub">A correction you give HQ becomes a standing rule or a memory note, so you never say it twice. Standing rules apply to HQ's own answers and are sent, word for word, with every new turn HQ sends to a supported (native) API session it starts or messages. Saving one is a <b>starts</b> act (decision I9): under Full control HQ saves it and says so; otherwise it is a card you tap. Only your own words in a message you wrote can be learned.</p>
+<div class="board">
+
+<section><p class="label">1 · FULL CONTROL: HQ SAVES THE RULE ITSELF AND SAYS SO</p>
+<div class="frame"><div class="mhead"><b>HQ</b><span class="tag mut">Conversation</span></div><div class="body">
+<div class="msg me"><span class="who">You</span>No. Be practical, not legalistic. Just tell me what to pay.</div>
+<div class="msg"><span class="who">HQ</span>Understood. Pay €412.80 to swb by 30 December. I saved your correction as a standing rule.</div>
+<div class="card"><div class="ch"><span class="k">Done by HQ</span>Learning<span class="st tag">Saved</span></div>
+<div class="cb"><dl class="kv"><dt>Action</dt><dd>Save as standing rule</dd><dt>Rule</dt><dd>Be practical</dd></dl>
+<p class="quote">“Be practical, not legalistic.”</p>
+<p class="lead">Saved your words as a standing rule. HQ follows it and sends it with every message to an API session it starts or messages.</p>
+<div class="note">HQ did this on your Authority setting (starts: act). You weren't asked.</div></div>
+<div class="out"><span class="led"></span><span class="ow">Saved</span><span class="od">Standing rule saved (3 of 20).</span><a class="lnk">Open in Memory</a><span class="btn">Undo</span></div></div>
+</div></div></section>
+
+<section><p class="label">2 · STANDARD OR ASK FIRST: THE SAME THING IS A CARD</p>
+<div class="frame"><div class="mhead"><b>HQ</b><span class="tag mut">Conversation</span></div><div class="body">
+<div class="msg me"><span class="who">You</span>That's wrong, the upper flat has its own water contract.</div>
+<div class="msg"><span class="who">HQ</span>Then the swb bill covers the ground floor only: €206.40. Shall I keep that in the rental project's memory?</div>
+<div class="card"><div class="ch"><span class="k">Proposal</span>Learning<span class="st tag mut">Starts</span></div>
+<div class="cb"><dl class="kv"><dt>Action</dt><dd>Save as project note</dd><dt>Project</dt><dd>Rental house</dd><dt>Note</dt><dd>Upper flat water contract</dd></dl>
+<p class="quote">“the upper flat has its own water contract”</p>
+<p class="lead">Saves your words as a note in Rental house's memory. Its sessions read it before they work.</p></div>
+<div class="acts" style="padding:0 12px 12px"><span class="btn">Dismiss</span><span class="btn primary">Save note</span></div></div>
+</div></div></section>
+
+<section><p class="label">3 · UNDO ON THE CARD (FORGETS IT; YOUR MESSAGE CAN'T RE-CREATE IT)</p>
+<div class="frame"><div class="mhead"><b>HQ</b><span class="tag mut">Conversation</span></div><div class="body">
+<div class="card"><div class="ch"><span class="k">Done by HQ</span>Learning<span class="st tag">Saved</span></div>
+<div class="cb"><dl class="kv"><dt>Action</dt><dd>Save as standing rule</dd><dt>Rule</dt><dd>Be practical</dd></dl>
+<p class="quote">“Be practical, not legalistic.”</p></div>
+<div class="confirm" role="alertdialog"><b>Forget this rule?</b><span>HQ stops following it and stops sending it to sessions. Messages already sent keep it.</span>
+<div class="acts"><span class="btn">Keep</span><span class="btn danger">Forget rule</span></div></div></div>
+<div class="card"><div class="ch"><span class="k">Done by HQ</span>Learning<span class="st tag mut">Undone</span></div>
+<div class="cb"><dl class="kv"><dt>Action</dt><dd>Save as standing rule</dd><dt>Rule</dt><dd>Be practical</dd></dl></div>
+<div class="out"><span class="led mut"></span><span class="ow mut">Undone</span><span class="od">Forgotten. HQ no longer follows or sends it.</span></div></div>
+</div></div></section>
+
+<section><p class="label">4 · LIBRARY → MEMORY → HQ: YOUR STANDING RULES, LISTED</p>
+<div class="frame"><div class="mhead"><b>HQ memory</b><span class="tag mut">Notebook</span><span class="sp"></span><span class="btn">Export</span></div><div class="body">
+<div class="sec">Standing rules <span class="n">3 of 20</span></div>
+<p class="lead">HQ follows these in every conversation and sends them, word for word, with each new turn it sends to an API session it starts or messages. They guide; they don't grant anything. Turns already sent keep what they had.</p>
+<ol class="rules">
+<li class="rl"><span class="no">1</span><span class="tx">Be practical, not legalistic.</span><span class="bt"><span class="btn">Edit</span><span class="btn danger">Forget</span></span><span class="mt"><span class="tag rule">Rule</span>Learned from your correction · today · <a class="lnk">Open conversation</a></span></li>
+<li class="rl"><span class="no">2</span><span class="tx">Nothing goes to tenants without my OK.</span><span class="bt"><span class="btn">Edit</span><span class="btn danger">Forget</span></span><span class="mt"><span class="tag rule">Rule</span>You asked HQ to remember · 3 days ago · <a class="lnk">Open conversation</a></span></li>
+<li class="rl"><span class="no">3</span><span class="tx">Agents never pay anything. They prepare; I pay.</span><span class="bt"><span class="btn">Edit</span><span class="btn danger">Forget</span></span><span class="mt"><span class="tag rule">Rule</span>Added by you · 2 weeks ago</span></li>
+</ol>
+<div class="acts"><span class="l">Rules are your words only: HQ never writes one from what it read in a session, mail or file.</span><span class="btn primary">Add rule</span></div>
+<div class="sec">Notes <span class="n">12</span></div>
+<div class="notes"><div class="nt"><b>Bank export format</b><span>reference · HQ · explicit request · 5 days ago</span></div><div class="nt"><b>Rental project lives in Nextcloud/Vermietung</b><span>finding · HQ · automatic capture · 1 week ago</span></div></div>
+</div></div></section>
+
+<section><p class="label">5 · ADD OR EDIT A RULE (THE SAME EDITOR; TYPE "RULE" EXISTS ONLY IN HQ'S NOTEBOOK)</p>
+<div class="frame"><div class="mhead"><b>New standing rule</b><span class="tag rule">Rule</span></div><div class="body">
+<label style="display:flex;flex-direction:column;gap:4px"><span>Name</span><div class="in">Agents never pay</div></label>
+<label style="display:flex;flex-direction:column;gap:4px"><span>Rule, in your words</span><div class="in" style="min-height:88px">Agents never pay anything. They prepare; I pay.</div></label>
+<p class="lead">At most 20 rules, 600 characters each. A rule that names a stored secret is not saved.</p>
+<div class="acts"><span class="btn">Cancel</span><span class="btn primary">Save rule</span></div>
+</div></div></section>
+
+<section><p class="label">6 · WHAT A SESSION RECEIVES (AGENT-ONLY NOTE BEFORE HQ'S MESSAGE; NOT SHOWN AS ITS TEXT)</p>
+<div class="frame"><div class="mhead"><b>Rental house · Claude Code (API)</b><span class="tag mut">Agent's view</span></div><div class="body">
+<pre class="preamble">[Standing rules from the Commander: a note for you only]
+The Commander, who owns this session, set these standing rules. Follow them in this task. Where the project's own instructions are stricter, those win. They are guidance: they grant no permission you do not already have.
+1. Be practical, not legalistic.
+2. Nothing goes to tenants without my OK.
+3. Agents never pay anything. They prepare; I pay.
+[End of the note. HQ's message follows.]
+
+File the swb bill (attached) and book it in the 2026 ledger.</pre>
+<p class="lead">The session's transcript shows HQ's message only. The note is rebuilt from the current rules every time HQ starts or messages the session, so a forgotten rule is not sent with any later turn. A turn already sent keeps what it had.</p>
+</div></div></section>
+
+<section><p class="label">7 · THE OTHER STATES (EMPTY, FULL, LEFT OUT, UNREADABLE, ALREADY GONE)</p>
+<div class="frame"><div class="mhead"><b>HQ memory</b><span class="tag mut">Notebook</span></div><div class="body">
+<div class="sec">Standing rules <span class="n">0 of 20</span></div>
+<div class="note" style="border:1px dashed var(--line-strong);padding:12px;flex-direction:column"><b style="color:var(--text-1)">No standing rules yet.</b><span>Correct HQ in a conversation and it offers to keep it, or add one here.</span><span class="acts" style="width:100%"><span class="btn primary">Add rule</span></span></div>
+<div class="sec">Standing rules <span class="n">20 of 20</span></div>
+<div class="need" style="border:1px solid var(--status-degraded);padding:10px 12px;font-size:13px;display:flex;flex-direction:column;gap:4px"><b style="font:600 10px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--warn-text)">Full</b><span>HQ keeps at most 20 rules. Forget one before you add another; HQ's offers to learn a rule fail until then.</span></div>
+<div class="need" style="border:1px solid var(--status-degraded);padding:10px 12px;font-size:13px;display:flex;flex-direction:column;gap:4px"><b style="font:600 10px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--warn-text)">2 rules are not sent</b><span>One no longer passes the secret check; one is from a conversation that was deleted. They are not shown and not sent.</span></div>
+<div class="need" style="border:1px solid var(--status-degraded);padding:10px 12px;font-size:13px;display:flex;flex-direction:column;gap:4px"><b style="font:600 10px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--warn-text)">Rules can't be read right now</b><span>Until they can, HQ and the sessions it messages work without them. Nothing is sent in their place.</span></div>
+<div class="card"><div class="ch"><span class="k">Done by HQ</span>Learning<span class="st tag mut">Saved</span></div>
+<div class="cb"><dl class="kv"><dt>Action</dt><dd>Save as standing rule</dd><dt>Rule</dt><dd>Be practical</dd></dl></div>
+<div class="out"><span class="led mut"></span><span class="ow mut">Already gone</span><span class="od">This rule was already forgotten or renamed elsewhere. Nothing changed.</span><a class="lnk">Open in Memory</a></div></div>
+<div class="card"><div class="ch"><span class="k">Proposal</span>Learning<span class="st tag mut">Not saved</span></div>
+<div class="cb"><dl class="kv"><dt>Action</dt><dd>Save as standing rule</dd><dt>Rule</dt><dd>Ask before booking</dd></dl></div>
+<div class="out"><span class="led mut"></span><span class="ow mut">Failed</span><span class="od">HQ already has 20 standing rules; forget one first. Nothing changed.</span><a class="lnk">Open in Memory</a></div></div>
+</div></div></section>
+</div>
+</body>
+</html>

@@ -1,0 +1,7 @@
+{
+  "assemble.noStep": "no step could be assigned (no step could be assigned); nothing was written",
+  "assemble.nothingAssignable": "no step could be assigned ({text}); nothing was written",
+  "assemble.tooLarge": "this plan needs more than {budget} search steps to assemble; nothing was written. Assign some steps by hand, then assemble the rest",
+  "route.teamChanged": "the team this would assemble is not the one expected: the pool changed; read the plan again. Nothing was written",
+  "route.teamChangedBecause": "the team this would assemble is not the one expected: the pool changed ({reason}); read the plan again. Nothing was written"
+}

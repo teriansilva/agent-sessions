@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BattleLab — Field Deployment Kit</title>
+<link rel="stylesheet" href="style.css">
+</head><body class="link">
+
+<div id="bg"><img src="/assets/bunker.jpg" alt=""></div>
+<div id="hex"></div>
+<canvas id="dust" aria-hidden="true"></canvas>
+<div id="vig"></div>
+
+<div id="app">
+  <header class="top">
+    <span class="brand"><span class="plate"><svg viewBox="14 17 36 30" aria-hidden="true"><path d="M18 17 L33 32 L18 47" fill="none" stroke="#120c00" stroke-width="9"/><rect x="37" y="40" width="13" height="7" fill="#120c00"/></svg></span>BATTLE<b>LAB</b></span>
+    <span class="sep">//</span><span class="kit">Field deployment kit</span><span class="sep">//</span><span class="tele">Dev build · Win64</span>
+    <nav id="steps" aria-label="Setup progress"><span>01 Briefing</span><span>02 Deploy</span><span>03 Remote</span><span>04 Ready</span></nav>
+    <span class="link"><i class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i></i>Local setup</span>
+    <span class="clock">T+ <b id="clock">00:00:00</b></span>
+  </header>
+
+  <main>
+    <section id="stage"></section>
+    <div id="modal" hidden role="alertdialog" aria-modal="true" aria-labelledby="mtitle">
+      <div class="dialog">
+        <div class="kicker"><i class="led"></i><span class="slashes"></span><span id="mkick"></span></div>
+        <h1 id="mtitle"><span id="mt1"></span> <em id="mt2"></em></h1>
+        <p id="mbody"></p>
+        <ol id="mlist" hidden></ol>
+        <p id="mnote" class="small"></p>
+        <div class="actions" id="mactions"></div>
+      </div>
+    </div>
+    <aside id="guide">
+      <div class="chan"><span><i class="led"></i>HQ // Your guide</span><b>CH-07</b></div>
+      <div class="photo">
+        <img alt="General Ileana Lupu" src="/assets/ileana-hd.jpg">
+        <video hidden muted loop playsinline disablepictureinpicture disableremoteplayback src="/assets/ileana-hd.mp4"></video>
+        <span class="static" aria-hidden="true"></span><span class="trace" aria-hidden="true"></span>
+        <span class="onair"><i class="led"></i><span id="onair">Live</span></span>
+      </div>
+      <div class="who"><h2>Gen. Ileana Lupu</h2><span>Guide</span></div>
+      <canvas width="576" height="60" id="wave" aria-hidden="true"></canvas>
+      <p id="caption" aria-live="polite"></p>
+    </aside>
+  </main>
+
+  <footer>
+    <span class="hazard" aria-hidden="true"></span>
+    <span class="fact buildfact">Unsigned dev build</span><span class="dot">·</span>
+    <span class="fact">Scope user</span><span class="dot">·</span>
+    <span class="fact">Runtime WSL2</span>
+    <span class="sp"></span>
+    <button class="site" id="site">battlelabos.com ↗</button>
+    <button class="btn sm" id="mute"><span>Sound on</span><kbd>M</kbd></button>
+    <button class="btn sm" id="full"><span>Full screen</span><kbd>F11</kbd></button>
+    <button class="btn sm" id="leave"><span>Abort</span><kbd>Esc</kbd></button>
+  </footer>
+</div>
+
+<div id="link">
+  <div class="lkmap" aria-hidden="true">
+    <svg viewBox="0 0 600 400">
+      <g class="lkgrid" fill="none" stroke="currentColor"><circle cx="300" cy="340" r="90"/><circle cx="300" cy="340" r="170"/><circle cx="300" cy="340" r="250"/><circle cx="300" cy="340" r="330"/><path d="M0 340H600M300 0V400"/></g>
+      <g class="lkbeam"><path d="M300 340 L300 0 A340 340 0 0 1 470 46 Z"/></g>
+      <path class="lkline l2" pathLength="1" d="M300 340 L96 214"/><path class="lkline l3" pathLength="1" d="M300 340 L300 176"/><path class="lkline l4" pathLength="1" d="M300 340 L504 214"/>
+      <path class="lkline l5" pathLength="1" d="M96 214 L300 56"/><path class="lkline l5" pathLength="1" d="M300 176 L300 56"/><path class="lkline l5" pathLength="1" d="M504 214 L300 56"/>
+      <path class="lkflow l2" d="M300 340 L96 214"/><path class="lkflow l3" d="M300 340 L300 176"/><path class="lkflow l4" d="M300 340 L504 214"/>
+      <path class="lkflow l5" d="M96 214 L300 56"/><path class="lkflow l5" d="M300 176 L300 56"/><path class="lkflow l5" d="M504 214 L300 56"/>
+      <g class="lknode n1" transform="translate(300 340)"><circle class="ping" r="16"/><rect x="-13" y="-13" width="26" height="26"/><text y="38">This PC</text></g>
+      <g class="lknode n2" transform="translate(96 214)"><circle class="ping" r="14"/><path d="M0 -14 L13 10 H-13 Z"/><text y="34">Beacon A</text></g>
+      <g class="lknode n3" transform="translate(300 176)"><circle class="ping" r="14"/><path d="M0 -14 L13 10 H-13 Z"/><text y="34">Beacon B</text></g>
+      <g class="lknode n4" transform="translate(504 214)"><circle class="ping" r="14"/><path d="M0 -14 L13 10 H-13 Z"/><text y="34">Beacon C</text></g>
+      <g class="lknode n5" transform="translate(300 56)"><circle class="ping" r="22"/><path d="M0 -22 L19 -11 V11 L0 22 L-19 11 V-11 Z"/><text y="-32">HQ mainframe</text></g>
+    </svg>
+  </div>
+  <div class="lkside">
+    <div class="kicker"><span class="slashes"></span>Field kit · power on</div>
+    <h1 class="title">Opening the <em>channel</em></h1>
+    <ol id="lklog" aria-hidden="true"></ol>
+    <div class="lkbar"><i id="lkbar"></i></div>
+    <p class="small">Briefing sequence. Nothing leaves this PC yet. Press any key to skip.</p>
+  </div>
+</div>
+<div id="sweep" aria-hidden="true"></div>
+<div id="scan" aria-hidden="true"></div>
+<script type="module" src="./main.js"></script>
+</body></html>

@@ -1,0 +1,15 @@
+{
+  "when.allDay": "{day}, all day",
+  "when.allDays": "{first} to {last}, all day",
+  "when.sameDay": "{day}, {start} to {end} ({zone})",
+  "when.sameDayNoZone": "{day}, {start} to {end}",
+  "when.days": "{first}, {start} to {last}, {end} ({zone})",
+  "when.daysNoZone": "{first}, {start} to {last}, {end}",
+  "time.added": "Added: “{title}”, {when}. “{calendar}”, account “{account}” on {host}.",
+  "time.addedThere": "It is there: “{title}”, {when}. “{calendar}”, account “{account}” on {host}. The server's answer was lost, so there is no Undo.",
+  "time.addDescribe": "Adds “{title}”, {when}. “{calendar}”, account “{account}” on {host}.",
+  "time.changed": "Changed: now {when}{t, select, yes {, now called “{title}”} other {}}{p, select, set {, place “{place}”} none {, no place} other {}}{n, select, new {, new notes} none {, no notes} other {}}. “{calendar}”, account “{account}” on {host}.",
+  "time.changedWas": "Changed: now {when}, was {was}{t, select, yes {, now called “{title}”} other {}}{p, select, set {, place “{place}”} none {, no place} other {}}{n, select, new {, new notes} none {, no notes} other {}}. “{calendar}”, account “{account}” on {host}.",
+  "time.changedThere": "It stands as asked: changed: now {when}{t, select, yes {, now called “{title}”} other {}}{p, select, set {, place “{place}”} none {, no place} other {}}{n, select, new {, new notes} none {, no notes} other {}}. “{calendar}”, account “{account}” on {host}. The server's answer was lost, so there is no Undo.",
+  "time.changedWasThere": "It stands as asked: changed: now {when}, was {was}{t, select, yes {, now called “{title}”} other {}}{p, select, set {, place “{place}”} none {, no place} other {}}{n, select, new {, new notes} none {, no notes} other {}}. “{calendar}”, account “{account}” on {host}. The server's answer was lost, so there is no Undo."
+}

@@ -1,0 +1,19 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../../../web/src/theme/fonts.css"><link rel="stylesheet" href="../../../web/src/tokens.css">
+<link rel="stylesheet" href="style.css"><script src="icons.js"></script></head>
+<body><div class="stage" id="s"></div><script>
+const q = new URLSearchParams(location.search);
+document.documentElement.dataset.theme = q.get("theme") || "dark";
+const mobile = q.get("vp") === "phone";
+if (mobile) document.body.classList.add("phone");
+const v = q.get("v") || "list";
+let html;
+if (v === "legend") html = `<div class="legend"><h3>Priority: the rail colour, the word, the filter</h3><table>
+ <tr><td><i class="sw2" style="background:var(--status-degraded)"></i>Act now</td><td>Something waits on you: an agent, a mission or a peer. Amber like the badge: a decision, never an incident.</td></tr>
+ <tr><td><i class="sw2" style="background:var(--status-down)"></i>Problem</td><td>Something failed, stopped or ran out.</td></tr>
+ <tr><td><i class="sw2" style="background:var(--line-strong)"></i>Info</td><td>For your information. No word, a quiet rail.</td></tr></table>
+ <h3>Type: the icon and word on every row</h3><table>${LEGEND()}</table>
+ <p class="note">Decided by the server from the producer that wrote the row, a closed set like the source. Never from a title, a reason or model text. Rows stay newest first. Chip counts cover every listed row; a filter only narrows, resets when the bell closes, and while it is on the actions act on the shown rows only.</p></div>`;
+else html = panel({ mobile, filter: q.get("f") || "all", armed: q.has("armed"), rows: v === "long" ? LONG.concat(ROWS.slice(0, 2)) : v === "empty" ? ROWS.filter((r) => r.p !== "info") : ROWS });
+document.getElementById("s").innerHTML = html;
+</script></body></html>

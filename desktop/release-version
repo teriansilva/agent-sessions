@@ -1,0 +1,20 @@
+#!/bin/sh
+# Print the BattleLab release this checkout IS (X.Y.Z), or nothing for a development build.
+#
+# A release only when all of these hold: HEAD is the commit of a vX.Y.Z tag, no tracked file
+# differs from it (the image packs the working tree), and the tag passes the installer's own
+# release check, against the signer list install.sh embeds. Anything else, and any doubt, is a
+# development build: an empty answer and status 0. Nothing is fetched from a network.
+set -eu
+cd "$(dirname "$0")/.."
+git rev-parse --git-dir >/dev/null 2>&1 || exit 0
+[ -z "$(git status --porcelain --untracked-files=no 2>/dev/null)" ] || exit 0
+head="$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)" || exit 0
+tag="$(git tag --points-at HEAD 2>/dev/null | grep -E '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' | sort -V | tail -1)" || exit 0
+[ -n "$tag" ] || exit 0
+[ "$(git rev-parse -q --verify "refs/tags/$tag^{commit}" 2>/dev/null)" = "$head" ] || exit 0
+# The same verifier an install runs before it builds a release, asked about this checkout's tag.
+# Every AGENT_SESSIONS_* setting of the caller is dropped, so nothing can swap the signer list.
+env -i PATH="$PATH" HOME="${HOME:-/}" AGENT_SESSIONS_REPO="file://$PWD" \
+  sh install.sh --verify-release "$tag" >/dev/null 2>&1 || exit 0
+printf '%s\n' "${tag#v}"

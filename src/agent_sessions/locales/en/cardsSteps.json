@@ -1,0 +1,22 @@
+{
+  "command.pathElsewhere": "the path resolves elsewhere now; nothing was written",
+  "command.folderGone": "its folder is gone; nothing was written",
+  "command.nameAppeared": "a file of that name appeared; nothing written",
+  "command.outsideRoots": "the file is outside the roots now; nothing written",
+  "command.fileChangedShort": "the file changed since HQ read it; nothing written",
+  "command.cardChanged": "the card changed since it was proposed; nothing ran",
+  "command.fileChanged": "the file changed since HQ read it; nothing was written",
+  "command.nameExists": "a file of that name exists now; nothing was written",
+  "command.folderElsewhere": "the folder resolves elsewhere now; nothing ran",
+  "command.endedUnexpectedly": "it ended unexpectedly; it is not run again",
+  "command.couldNotStart": "it could not start; nothing ran",
+  "command.timedOut": "it ran past its {timeout} s timeout and was stopped",
+  "command.exited": "it exited with code {code}",
+  "command.stopped": "stopped by the Commander",
+  "command.stopped_neutral": "stopped by the operator",
+  "command.interrupted": "{product} stopped while this ran. It may have run, or run in part; check the folder. It is not run again.",
+  "command.interruptedWrite": "{product} stopped while this file was written. Check the file; it is not written again.",
+  "step.alreadyRan": "{done} of {total} had already run",
+  "step.allDone": "all {total} done",
+  "step.partlyDone": "{good} of {total} done; {bad} did not"
+}

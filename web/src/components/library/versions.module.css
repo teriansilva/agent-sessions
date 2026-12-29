@@ -1,0 +1,222 @@
+/* Versions and Used by (#2670): one look for every versioned Library kind. Tokens only. */
+/* The list above the comparison: a Library detail's column is too narrow for two side by side. */
+.grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-5);
+  align-items: start;
+}
+.h2 {
+  margin: 0 0 var(--sp-1);
+  font-family: var(--font-display);
+  font-size: var(--fs-row);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.sub {
+  margin: 0 0 var(--sp-3);
+  color: var(--text-2);
+  font-size: var(--fs-meta);
+}
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  width: 100%;
+  min-height: 56px;
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--line);
+  background: var(--glass);
+  color: var(--text-1);
+  text-align: left;
+  font: inherit;
+}
+button.row {
+  cursor: pointer;
+}
+button.row:hover {
+  background: var(--row-hover);
+}
+button.row:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -2px;
+}
+.row[aria-pressed="true"] {
+  border-color: var(--accent-soft);
+  background: var(--glass-strong);
+}
+.vn {
+  min-width: 40px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-row);
+  font-weight: 700;
+}
+.meta {
+  flex: 1;
+  min-width: 0;
+}
+.meta > .title,
+.meta > .note {
+  display: block;
+}
+.title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.title a {
+  color: inherit;
+}
+.note {
+  margin-top: 2px;
+  color: var(--text-3);
+  font-size: var(--fs-meta);
+  overflow-wrap: anywhere;
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+  justify-content: flex-end;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: 2px var(--sp-2);
+  border: 1px solid var(--line-strong);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+/* State LEDs: the pinned version is current (up) or older (degraded); a session's is just shown. */
+.led {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--status-unknown);
+}
+.ledUp {
+  background: var(--status-up);
+}
+.ledOld {
+  background: var(--status-degraded);
+}
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-2);
+}
+.pick {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  color: var(--text-2);
+  font-size: var(--fs-meta);
+}
+.pick select {
+  min-height: 44px;
+  padding: 0 var(--sp-2);
+  border: 1px solid var(--line-strong);
+  background: var(--bg-2);
+  color: var(--text-1);
+  font: inherit;
+}
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  border: 1px solid var(--line);
+  background: var(--glass);
+  font-size: var(--fs-meta);
+  table-layout: fixed;
+}
+.table th,
+.table td {
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.table thead th {
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.table tbody th {
+  width: 110px;
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.same {
+  color: var(--text-3);
+}
+.del {
+  background: var(--diff-del-bg);
+  color: var(--diff-del-fg);
+}
+.add {
+  background: var(--diff-add-bg);
+  color: var(--diff-add-fg);
+}
+.group {
+  margin: var(--sp-4) 0 var(--sp-2);
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.empty {
+  color: var(--text-3);
+  font-size: var(--fs-meta);
+}
+.warn {
+  color: var(--warn-text);
+  font-size: var(--fs-meta);
+}
+.error {
+  color: var(--danger-text);
+  font-size: var(--fs-meta);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin-top: var(--sp-3);
+}
+@media (max-width: 800px) {
+  .row {
+    flex-wrap: wrap;
+  }
+  .chips {
+    justify-content: flex-start;
+  }
+  .row > button {
+    width: 100%;
+  }
+  .table tbody th {
+    width: 84px;
+  }
+}

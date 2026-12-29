@@ -1,0 +1,85 @@
+<!doctype html><html><head><meta charset="utf-8"><style>*{box-sizing:border-box}body{margin:0;padding:24px;background:#2a2c31;font-family:Inter,"DejaVu Sans",sans-serif;color:#ddd}
+button{font-family:inherit;font-size:inherit;color:inherit;background:none;border:0;padding:0}
+h1{font:600 20px Inter;margin:0 0 4px}h3{font:600 15px Inter;margin:26px 0 10px;color:#ffb000}.note0{font-size:13px;color:#bbb;max-width:1150px;line-height:1.45;margin:0 0 4px}
+.row0{display:flex;gap:26px;align-items:flex-start;flex-wrap:wrap}figure{margin:0}figcaption{font:12px "DejaVu Sans Mono",monospace;color:#aaa;margin-bottom:6px}
+.ph{position:relative;overflow:hidden;display:flex;flex-direction:column;background:var(--bg0);color:var(--t1);border:1px solid #444}
+.mono{font:500 10px "DejaVu Sans Mono",monospace;letter-spacing:.16em;text-transform:uppercase}.dim{color:var(--t3)}.t3{color:var(--t3)}
+.ttl{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.sh{flex:none;height:48px;display:flex;align-items:center;gap:8px;padding:0 16px;background:var(--bg1);border-bottom:1px solid var(--hud);white-space:nowrap}
+.mk{flex:none;width:18px;height:18px;background:var(--accent);clip-path:polygon(0 0,75% 0,100% 25%,100% 100%,0 100%)}
+.live{margin-left:auto;font:600 10px "DejaVu Sans Mono",monospace;letter-spacing:.12em;color:#3fbf6f}
+.turns{flex:1;overflow:hidden;padding:16px;display:flex;flex-direction:column;gap:14px}
+.turn{max-width:560px}.turn p{margin:4px 0 0;font-size:14px;line-height:1.5}.who{font:600 10px "DejaVu Sans Mono",monospace;letter-spacing:.14em;color:var(--t3)}
+.turn.agent{padding:10px 12px;border-left:2px solid var(--hud);background:var(--bg1)}
+code{font:12px "DejaVu Sans Mono",monospace;background:var(--bg2);padding:1px 4px}
+.comp{flex:none;padding:10px 16px 14px;background:var(--bg1);border-top:1px solid var(--lineS)}
+.guest{display:flex;align-items:center;gap:12px}.gl{flex:1;display:flex;flex-direction:column;gap:3px;min-width:0}.gs{font-size:13px;color:var(--t2)}
+.pri{flex:none;min-height:44px;padding:0 16px;background:var(--accent);color:var(--onA);font:700 12px "DejaVu Sans Mono",monospace;letter-spacing:.12em;text-transform:uppercase;clip-path:polygon(8px 0,100% 0,100% calc(100% - 8px),calc(100% - 8px) 100%,0 100%,0 8px)}
+.pri.dis{opacity:.55}
+.gh{min-height:44px;padding:0 16px;background:color-mix(in srgb,var(--t1) 6%,var(--bg1));border:1px solid var(--border);color:var(--t2);font:600 12px "DejaVu Sans Mono",monospace;letter-spacing:.12em;text-transform:uppercase}
+.gh[disabled]{opacity:.55}
+.row{display:flex;gap:8px;align-items:flex-end}.ta{flex:1;min-height:44px;padding:11px;border:1px solid var(--border);background:var(--bg2);font-size:16px;display:flex;align-items:center}.ta.ph{color:var(--t3)}
+.focus{border-color:var(--hud)!important;outline:2px solid var(--accT);outline-offset:-3px}
+.hint{margin:6px 0 0;font-size:12px;color:var(--t2)}
+.caret{display:inline-block;width:1px;height:19px;background:var(--t1);margin-left:1px}
+.scrim{position:absolute;inset:0;background:var(--scrim)}
+/* nj-frame: 1px --hud-dim edge, 2px --hud top rail, top-left chamfer (--cut 14px) */
+.dlg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(440px,calc(100% - 48px));padding:16px 20px 16px;background:var(--bg1);
+  border:1px solid var(--hudDim);border-top:2px solid var(--hud);clip-path:polygon(14px 0,100% 0,100% calc(100% - 14px),calc(100% - 14px) 100%,0 100%,0 14px);
+  filter:drop-shadow(0 18px 40px rgba(0,0,0,.4))}
+.dlg.sheet{left:0;right:0;top:auto;bottom:0;transform:none;width:auto;border-left:0;border-right:0;border-bottom:0;padding-bottom:18px;clip-path:polygon(14px 0,100% 0,100% 100%,0 100%,0 14px)}
+.dh{display:flex;align-items:center;margin-bottom:10px}
+.tag{display:inline-flex;align-items:center;gap:8px;margin:0;font:600 11px "DejaVu Sans",sans-serif;letter-spacing:.18em;text-transform:uppercase;color:var(--t1)}
+.tag::before{content:"";width:22px;height:10px;background:repeating-linear-gradient(-45deg,var(--hud) 0 3px,transparent 3px 6px);opacity:.85}
+.lede{margin:0 0 14px;font-size:14px;line-height:1.45;color:var(--t2)}
+.lbl{display:block;margin-bottom:6px;font:500 10px "DejaVu Sans Mono",monospace;letter-spacing:.18em;color:var(--t3)}
+.in{min-height:44px;padding:8px 12px;border:1px solid var(--border);background:var(--bg2);font-size:16px;display:flex;align-items:center}
+.in.bad{border-color:var(--down)}
+.err{margin:10px 0 0;padding:8px 12px;font-size:12px;line-height:1.45;color:var(--dangerT);background:color-mix(in srgb,var(--down) 8%,var(--bg2));border-left:3px solid var(--down)}
+.note{margin:8px 0 14px;font-size:12px;line-height:1.45;color:var(--t2)}
+.status{margin:-6px 0 12px;font:500 10px "DejaVu Sans Mono",monospace;letter-spacing:.16em;text-transform:uppercase;color:var(--accT)}
+.acts{display:flex;justify-content:flex-end;gap:8px}
+.sheet .acts{flex-direction:column-reverse;align-items:stretch}.sheet .acts button{width:100%}</style></head><body><h3>Phone · light (360px) and states</h3><div class="row0">
+<figure><figcaption>guest bar at 360px</figcaption><div class="ph phone" style="--bg0:#e7e8ea;--bg1:#f2f3f5;--bg2:#ffffff;--t1:#14161a;--t2:#41454d;--t3:#6f747d;--line:rgba(10,12,16,0.12);--lineS:rgba(10,12,16,0.2);--border:rgba(10,12,16,0.2);--accent:#ffb000;--onA:#120c00;--accT:#825e0e;--hud:#ad7a09;--hudDim:rgba(173,122,9,.45);--down:#c02020;--dangerT:#a51b1b;--scrim:rgba(231,232,234,.72);width:360px;height:700px"><header class="sh"><span class="mk"></span><span class="mono">SHARED SESSION</span><span class="mono dim ttl">· staging backups</span><span class="live">● LIVE</span></header><div class="turns">
+  <div class="turn you"><span class="who">MARCUS</span><p>Can you check why the nightly backup on the staging box failed?</p></div>
+  <div class="turn agent"><span class="who">AGENT</span><p>The backup job ran out of disk on <code>/var/backups</code>. I pruned archives older than 14 days; there is 41&nbsp;GB free now and a manual run just finished green.</p></div>
+</div><footer class="comp guest"><div class="gl"><span class="mono t3">YOU'RE WATCHING AS A GUEST</span><span class="gs">To write to the agent, say who you are first.</span></div><button class="pri">Join to write</button></footer></div></figure>
+<figure><figcaption>saving: Continue disabled, Cancel stays live, status line</figcaption><div class="ph phone" style="--bg0:#e7e8ea;--bg1:#f2f3f5;--bg2:#ffffff;--t1:#14161a;--t2:#41454d;--t3:#6f747d;--line:rgba(10,12,16,0.12);--lineS:rgba(10,12,16,0.2);--border:rgba(10,12,16,0.2);--accent:#ffb000;--onA:#120c00;--accT:#825e0e;--hud:#ad7a09;--hudDim:rgba(173,122,9,.45);--down:#c02020;--dangerT:#a51b1b;--scrim:rgba(231,232,234,.72);width:360px;height:700px"><header class="sh"><span class="mk"></span><span class="mono">SHARED SESSION</span><span class="mono dim ttl">· staging backups</span><span class="live">● LIVE</span></header><div class="turns">
+  <div class="turn you"><span class="who">MARCUS</span><p>Can you check why the nightly backup on the staging box failed?</p></div>
+  <div class="turn agent"><span class="who">AGENT</span><p>The backup job ran out of disk on <code>/var/backups</code>. I pruned archives older than 14 days; there is 41&nbsp;GB free now and a manual run just finished green.</p></div>
+</div><footer class="comp guest"><div class="gl"><span class="mono t3">YOU'RE WATCHING AS A GUEST</span><span class="gs">To write to the agent, say who you are first.</span></div><button class="pri">Join to write</button></footer><div class="scrim"></div><div class="dlg sheet" role="dialog" aria-busy="true">
+    <div class="dh"><h2 class="tag">Who's writing?</h2></div>
+    <p class="lede">Your name is shown with every message you send in this session.</p>
+    <label class="lbl">YOUR NAME</label>
+    <div class="in"><span>Anna</span></div>
+
+    <p class="note">Anyone can type any name, so it isn't a verified identity.</p>
+    <p class="status" role="status">Saving your name…</p>
+    <div class="acts"><button class="gh">Cancel</button><button class="pri dis">Saving…</button></div>
+  </div></div></figure>
+<figure><figcaption>change name → same sheet, prefilled; draft kept</figcaption><div class="ph phone" style="--bg0:#e7e8ea;--bg1:#f2f3f5;--bg2:#ffffff;--t1:#14161a;--t2:#41454d;--t3:#6f747d;--line:rgba(10,12,16,0.12);--lineS:rgba(10,12,16,0.2);--border:rgba(10,12,16,0.2);--accent:#ffb000;--onA:#120c00;--accT:#825e0e;--hud:#ad7a09;--hudDim:rgba(173,122,9,.45);--down:#c02020;--dangerT:#a51b1b;--scrim:rgba(231,232,234,.72);width:360px;height:700px"><header class="sh"><span class="mk"></span><span class="mono">SHARED SESSION</span><span class="mono dim ttl">· staging backups</span><span class="live">● LIVE</span></header><div class="turns">
+  <div class="turn you"><span class="who">MARCUS</span><p>Can you check why the nightly backup on the staging box failed?</p></div>
+  <div class="turn agent"><span class="who">AGENT</span><p>The backup job ran out of disk on <code>/var/backups</code>. I pruned archives older than 14 days; there is 41&nbsp;GB free now and a manual run just finished green.</p></div>
+</div><footer class="comp"><div class="row"><div class="ta">Can you also check the weekly job?</div><button class="pri">Send</button></div><p class="hint">Sending as <b>Anna (QA)</b> · <u>change name</u></p></footer><div class="scrim"></div><div class="dlg sheet" role="dialog">
+    <div class="dh"><h2 class="tag">Change your name</h2></div>
+    <p class="lede">Your name is shown with every message you send in this session.</p>
+    <label class="lbl">YOUR NAME</label>
+    <div class="in focus"><span>Anna (QA)</span><span class='caret'></span></div>
+
+    <p class="note">Anyone can type any name, so it isn't a verified identity.</p>
+
+    <div class="acts"><button class="gh">Cancel</button><button class="pri">Save</button></div>
+  </div></div></figure>
+<figure><figcaption>dark · 422 in the sheet</figcaption><div class="ph phone" style="--bg0:#0d0e10;--bg1:#131418;--bg2:#1a1c21;--t1:#e8e9ec;--t2:#a7abb3;--t3:#6f747d;--line:rgba(255,255,255,0.08);--lineS:rgba(255,255,255,0.14);--border:rgba(255,255,255,0.14);--accent:#ffb000;--onA:#120c00;--accT:#ffb000;--hud:#ffb000;--hudDim:rgba(255,176,0,.45);--down:#c02020;--dangerT:#ff8a80;--scrim:rgba(13,14,16,.72);width:360px;height:700px"><header class="sh"><span class="mk"></span><span class="mono">SHARED SESSION</span><span class="mono dim ttl">· staging backups</span><span class="live">● LIVE</span></header><div class="turns">
+  <div class="turn you"><span class="who">MARCUS</span><p>Can you check why the nightly backup on the staging box failed?</p></div>
+  <div class="turn agent"><span class="who">AGENT</span><p>The backup job ran out of disk on <code>/var/backups</code>. I pruned archives older than 14 days; there is 41&nbsp;GB free now and a manual run just finished green.</p></div>
+</div><footer class="comp guest"><div class="gl"><span class="mono t3">YOU'RE WATCHING AS A GUEST</span><span class="gs">To write to the agent, say who you are first.</span></div><button class="pri">Join to write</button></footer><div class="scrim"></div><div class="dlg sheet" role="dialog">
+    <div class="dh"><h2 class="tag">Who's writing?</h2></div>
+    <p class="lede">Your name is shown with every message you send in this session.</p>
+    <label class="lbl">YOUR NAME</label>
+    <div class="in bad"><span>&#x202E;anna</span></div>
+    <p class="err" role="alert">That name can't be used: it contains a hidden or control character. Type it again without it.</p>
+    <p class="note">Anyone can type any name, so it isn't a verified identity.</p>
+
+    <div class="acts"><button class="gh">Cancel</button><button class="pri">Continue</button></div>
+  </div></div></figure></div></body></html>

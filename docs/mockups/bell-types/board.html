@@ -1,0 +1,14 @@
+<!doctype html><html><head><meta charset="utf-8">
+<link rel="stylesheet" href="../../../web/src/theme/fonts.css"><link rel="stylesheet" href="../../../web/src/tokens.css">
+<style>body{margin:0;padding:24px;background:var(--bg-0);display:flex;gap:28px;align-items:flex-start;font-family:var(--font-mono);color:var(--text-2)}
+figure{margin:0}figcaption{font-size:13px;letter-spacing:.14em;text-transform:uppercase;margin:0 0 10px}img{display:block}</style></head>
+<body><script>
+const BOARDS = {
+  desktop: [["d-dark", "Desktop 452px · dark"], ["d-light", "Desktop 452px · light"]],
+  phone: [["p-dark", "Phone 390px · dark"], ["p-light", "Phone 390px · light"]],
+  states: [["p-filter", "Filtered: Problems, Clear armed"], ["p-empty", "A filter with no rows"], ["n-long", "320px · long names"], ["legend", "Types and priorities"]],
+};
+for (const [shot, cap] of BOARDS[new URLSearchParams(location.search).get("b")]) {
+  document.write(`<figure><figcaption>${cap}</figcaption><img src="shots/${shot}.png" style="width:calc(var(--w) * 1px)" onload="this.style.width=(this.naturalWidth/2)+'px'"></figure>`);
+}
+</script></body></html>

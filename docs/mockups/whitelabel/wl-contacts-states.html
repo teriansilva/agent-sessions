@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en" data-brand="partner">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings · HQ · Contacts · states (white-label mockup, #2551 W3)</title>
+<link rel="stylesheet" href="mock.css">
+<style>
+  .board { display: grid; grid-template-columns: repeat(auto-fill, minmax(560px, 1fr)); gap: var(--sp-4); padding: var(--sp-4); }
+  .state { display: grid; gap: var(--sp-2); align-content: start; }
+  .state > .tag { font: 600 var(--fs-label) / 1 var(--font-mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-2); }
+  .state > .tag b { color: var(--hud-text); font-weight: 600; }
+  .state .why { margin: 0; font-size: var(--fs-meta); line-height: 1.5; color: var(--text-2); }
+  .section { margin: 0; }
+  .pack { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--sp-4); align-items: center; }
+  .faces { display: flex; gap: 4px; align-items: flex-end; }
+  .faces img, .face { width: 48px; height: 64px; object-fit: cover; display: block; border: 1px solid var(--line-strong); background: var(--bg-2); }
+  .faces .more { width: 48px; height: 64px; display: flex; align-items: center; justify-content: center; border: 1px dashed var(--line-strong); font: 600 var(--fs-meta) / 1 var(--font-mono); color: var(--text-2); }
+  .pack .name { font: 600 var(--fs-meta) / 1.25 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-1); }
+  .pack p, .section p.lede { margin: 4px 0 0; font-size: var(--fs-meta); line-height: 1.5; color: var(--text-2); }
+  .sw { display: flex; align-items: center; gap: var(--sp-2); min-height: 44px; font: 500 var(--fs-label) / 1 var(--font-mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-1); }
+  .sw.off { color: var(--text-3); }
+  .crow { --nj-face: var(--bg-2); --nj-edge: var(--line-strong); display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; gap: var(--sp-3); align-items: center; padding: 10px 12px; }
+  .crow .nm { font: 600 var(--fs-meta) / 1.25 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-1); }
+  .crow .role { font-size: var(--fs-row); color: var(--text-2); }
+  .crow .acts { display: flex; gap: 6px; }
+  .lockline { display: flex; gap: var(--sp-2); align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line-strong); background: var(--bg-2); font-size: var(--fs-meta); line-height: 1.5; color: var(--text-1); }
+  .lockline svg { flex: none; margin-top: 2px; color: var(--hud-text); }
+  .err { display: flex; gap: 6px; align-items: flex-start; font-size: var(--fs-meta); line-height: 1.45; color: var(--danger-text); }
+  .err svg { flex: none; margin-top: 2px; }
+  .nj-field.bad { border-color: color-mix(in srgb, var(--status-down) 70%, transparent); }
+  .counter { justify-self: end; font: 500 var(--fs-meta) / 1 var(--font-mono); color: var(--text-2); }
+  .counter.over { color: var(--danger-text); }
+  .empty { display: grid; justify-items: start; gap: var(--sp-2); padding: var(--sp-4); border: 1px dashed var(--line-strong); }
+  .empty .h { font: 600 var(--fs-meta) / 1.25 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-1); }
+  .empty p { margin: 0; font-size: var(--fs-meta); line-height: 1.5; color: var(--text-2); }
+  .portrait { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: var(--sp-3); align-items: start; }
+  .portrait img { width: 120px; height: 160px; object-fit: cover; border: 1px solid var(--line-strong); background: var(--bg-2); }
+  .portrait .col { display: grid; gap: var(--sp-2); justify-items: start; }
+  .form { display: grid; gap: var(--sp-3); }
+  textarea.nj-field { min-height: 96px; }
+  .def { display: grid; gap: var(--sp-2); }
+  .dim { opacity: 0.55; pointer-events: none; }
+  .foot { display: flex; gap: var(--sp-2); justify-content: flex-end; }
+  @media (max-width: 800px) {
+    .board { grid-template-columns: minmax(0, 1fr); padding: var(--sp-3); }
+    .pack { grid-template-columns: minmax(0, 1fr) auto; }
+    .pack .faces { grid-column: 1 / -1; }
+    .crow { grid-template-columns: 48px minmax(0, 1fr); }
+    .crow .acts { grid-column: 1 / -1; }
+    .crow .acts .bg { flex: 1; }
+    .portrait { grid-template-columns: 96px minmax(0, 1fr); }
+    .portrait img { width: 96px; height: 128px; }
+    .foot .bg, .foot .bp { flex: 1; }
+  }
+</style>
+</head>
+<body>
+<div class="board">
+
+  <!-- 1 · managed -->
+  <div class="state">
+    <span class="tag"><b>1</b> · Managed by a brand pack (read-only)</span>
+    <p class="why">An installed pack sets <code>managed = true</code>: every contact route answers 409, so the page offers nothing it would refuse.</p>
+    <section class="section nj-frame">
+      <h2>Contacts</h2>
+      <div class="lockline"><i data-i="lock" class="sm"></i><span>Contacts are managed by <b>northwind-ops</b>, the brand pack your administrator installed. Ask them to change who HQ can speak as.</span></div>
+      <div class="pack" style="margin-top: var(--sp-3)">
+        <span class="faces"><img src="../../../web/public/hq/europe-woman.jpg" alt=""><span class="more">+12</span></span>
+        <span><div class="name">BattleLab Generals</div><p>Turned off by the brand pack.</p></span>
+        <span class="sw off"><button class="nj-switch" role="switch" aria-checked="false" aria-disabled="true" aria-label="BattleLab Generals"></button>Off</span>
+      </div>
+      <div class="crow nj-plate" style="margin-top: var(--sp-3)">
+        <img class="face" src="sample-photo-mia.svg" alt="">
+        <span class="who"><div class="nm">Mia Keller</div><div class="role">Operations assistant</div></span>
+        <span class="acts"></span>
+      </div>
+    </section>
+  </div>
+
+  <!-- 2 · validation error -->
+  <div class="state">
+    <span class="tag"><b>2</b> · New contact: validation error</span>
+    <p class="why">The server validates the whole roster before it saves. Errors sit on their field; Create stays available and re-checks.</p>
+    <section class="section nj-frame">
+      <h2>New contact</h2>
+      <div class="form">
+        <label class="fld"><span class="nj-label">Name</span><input class="nj-field bad" value="" aria-invalid="true">
+          <span class="err"><i data-i="x" class="sm"></i>A contact needs a name (1–48 characters).</span></label>
+        <label class="fld"><span class="nj-label">Personality</span>
+          <textarea class="nj-field bad" aria-invalid="true">You are {name}, a calm and capable assistant for {user}. You are friendly, direct and precise. … (pasted handbook text continues)</textarea>
+          <span class="counter over">2,143 / 2,000</span>
+          <span class="err"><i data-i="x" class="sm"></i>Keep the personality to 2,000 characters. Long reference material belongs in project memory, not in the character.</span>
+        </label>
+        <div class="foot"><span class="bg nj-plate">Cancel</span><span class="bp nj-plate"><i data-i="plus" class="sm"></i>Create contact</span></div>
+      </div>
+    </section>
+  </div>
+
+  <!-- 3 · empty roster -->
+  <div class="state">
+    <span class="tag"><b>3</b> · Empty roster: Generals off, no contacts of your own</span>
+    <p class="why">An empty roster means HQ is <b>Off</b>: plain HQ, no persona, no portrait. Random and the default resolve to Off, never to a pick from an empty list.</p>
+    <section class="section nj-frame">
+      <h2>Contacts</h2>
+      <div class="pack">
+        <span class="faces"><img src="../../../web/public/hq/europe-woman.jpg" alt=""><span class="more">+12</span></span>
+        <span><div class="name">BattleLab Generals</div><p>13 Generals with portraits, voices and characters.</p></span>
+        <span class="sw off"><button class="nj-switch" role="switch" aria-checked="false" aria-label="BattleLab Generals"></button>Off</span>
+      </div>
+      <div class="empty" style="margin-top: var(--sp-3)">
+        <span class="h">No contacts yet</span>
+        <p>HQ answers as itself, without a face or a character. Create a contact to give it one, or turn the Generals back on.</p>
+        <span class="bp nj-plate"><i data-i="plus" class="sm"></i>New contact</span>
+      </div>
+      <div class="def dim" style="margin-top: var(--sp-3)">
+        <label class="fld"><span class="nj-label">Default contact</span>
+          <span class="sel"><select class="nj-field" disabled><option>Off</option></select><i data-i="chevron-down" class="sm"></i></span>
+        </label>
+      </div>
+    </section>
+  </div>
+
+  <!-- 4 · upload refused -->
+  <div class="state">
+    <span class="tag"><b>4</b> · Portrait upload refused</span>
+    <p class="why">Uploads are sniffed by their bytes, not their name. A refused file changes nothing: the previous portrait (here the placeholder) stays.</p>
+    <section class="section nj-frame">
+      <h2>Edit contact · Sam</h2>
+      <div class="portrait">
+        <img src="placeholder-portrait.svg" alt="No portrait yet">
+        <div class="col">
+          <span class="bg compact nj-plate"><i data-i="image" class="sm"></i>Upload image</span>
+          <span class="err"><i data-i="x" class="sm"></i><span><b>team-photo.heic</b> isn't a JPEG, PNG or WebP image. The portrait is unchanged.</span></span>
+          <span class="err"><i data-i="x" class="sm"></i><span><b>intro.mov</b> is 23 MB; a looping video can be at most 8 MB (MP4 or WebM).</span></span>
+          <span class="nj-hint">Image: JPEG, PNG or WebP, 3:4, up to 2 MB. Video optional: MP4 or WebM, muted loop, up to 8 MB.</span>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- 5 · removed default -->
+  <div class="state">
+    <span class="tag"><b>5</b> · The default contact was removed</span>
+    <p class="why">A default (or Random's pick) that is no longer in the roster resolves to <b>Off</b>, even while other contacts exist. It never silently becomes someone else.</p>
+    <section class="section nj-frame">
+      <h2>Contacts <span class="meta">1</span></h2>
+      <div class="crow nj-plate">
+        <img class="face" src="placeholder-portrait.svg" alt="">
+        <span class="who"><div class="nm">Sam</div><div class="role">Project coordinator</div></span>
+        <span class="acts"><span class="bg compact nj-plate"><i data-i="pencil" class="sm"></i>Edit</span><span class="bg bd compact nj-plate">Remove</span></span>
+      </div>
+      <div class="def" style="margin-top: var(--sp-3)">
+        <label class="fld"><span class="nj-label">Default contact</span>
+          <span class="sel"><select class="nj-field"><option>Off (the chosen contact was removed)</option></select><i data-i="chevron-down" class="sm"></i></span>
+        </label>
+        <p class="nj-hint">Mia Keller was removed, so HQ answers as itself until you choose someone: <b>Off</b>, <b>Random</b> or one contact.</p>
+      </div>
+    </section>
+  </div>
+
+</div>
+<script src="mock.js"></script>
+</body>
+</html>

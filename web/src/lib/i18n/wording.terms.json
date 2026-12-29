@@ -1,0 +1,4 @@
+{
+  "en": ["\\bCommanders?\\b", "\\bGenerals?\\b", "\\b[Dd]ecks?\\b", "\\b[Tt]actical\\b"],
+  "de": ["\\bCommanders?\\b", "\\bGener[aä]l", "\\bDecks?\\b", "\\b[Tt]aktisch"]
+}

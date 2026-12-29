@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en" data-brand="partner">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Make it yours · states (white-label mockup, #2551 W5)</title>
+<link rel="stylesheet" href="mock.css">
+<style>
+  .board { display: grid; grid-template-columns: repeat(auto-fill, minmax(580px, 1fr)); gap: var(--sp-4); padding: var(--sp-4); background: var(--bg-0); }
+  .state { display: grid; gap: var(--sp-2); align-content: start; }
+  .state > .tag { font: 600 var(--fs-label) / 1 var(--font-mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-2); }
+  .state > .tag b { color: var(--hud-text); font-weight: 600; }
+  .state .why { margin: 0; font-size: var(--fs-meta); line-height: 1.5; color: var(--text-2); }
+  .state .ob-card { max-width: none; }
+  .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
+  .fld { display: grid; gap: 6px; min-width: 0; }
+  .fld.wide { grid-column: 1 / -1; }
+  .src { padding: 10px 12px 12px; border-left: 2px solid var(--hud); background: var(--hud-tint); }
+  .err { display: flex; gap: 6px; align-items: flex-start; font-size: var(--fs-meta); line-height: 1.45; color: var(--danger-text); }
+  .err svg { flex: none; margin-top: 2px; }
+  .nj-field.bad { border-color: color-mix(in srgb, var(--status-down) 70%, transparent); }
+  .note { margin: 12px 0 0; font-size: var(--fs-meta); line-height: 1.5; color: var(--text-2); }
+  .lockline { display: flex; gap: var(--sp-2); align-items: flex-start; margin-top: 16px; padding: 10px 12px; border: 1px solid var(--line-strong); background: var(--bg-2); font-size: var(--fs-meta); line-height: 1.5; color: var(--text-1); }
+  .lockline svg { flex: none; margin-top: 2px; color: var(--hud-text); }
+  .ro { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; margin: 14px 0 0; font-size: var(--fs-row); }
+  .ro dt { font: 500 var(--fs-micro) / 1.9 var(--font-mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-3); }
+  .ro dd { margin: 0; color: var(--text-1); min-width: 0; overflow-wrap: anywhere; }
+  .ro img { height: 20px; vertical-align: middle; }
+  .where { display: inline-flex; gap: 6px; align-items: center; font: 400 var(--fs-meta) / 1.3 var(--font-mono); letter-spacing: 0.04em; color: var(--accent-text); text-decoration: underline; text-underline-offset: 3px; }
+  .pack { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--sp-3); align-items: center; margin-top: 16px; padding: 12px; border: 1px solid var(--line-strong); background: var(--bg-2); }
+  .faces { display: flex; gap: 4px; }
+  .faces img, .faces .f { width: 36px; height: 48px; object-fit: cover; display: block; border: 1px solid var(--line-strong); background: var(--surface-3); }
+  .pack .name { font: 600 var(--fs-meta) / 1.25 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-1); }
+  .pack p { margin: 4px 0 0; font-size: var(--fs-meta); line-height: 1.45; color: var(--text-2); }
+  .sw { display: flex; align-items: center; gap: var(--sp-2); min-height: 44px; font: 500 var(--fs-label) / 1 var(--font-mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-3); }
+  .crow { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; gap: var(--sp-3); align-items: center; margin-top: 8px; padding: 8px 12px; border: 1px solid var(--line-strong); background: var(--bg-2); }
+  .crow img { width: 36px; height: 48px; object-fit: cover; border: 1px solid var(--line-strong); }
+  .crow .nm { font: 600 var(--fs-meta) / 1.25 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-1); }
+  .crow .role { font-size: var(--fs-row); color: var(--text-2); }
+  .soon { margin-top: 16px; padding: 12px; border: 1px dashed var(--line-strong); display: grid; gap: 8px; }
+  .soon .h { display: flex; gap: 8px; align-items: center; font: 600 var(--fs-meta) / 1.25 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-1); }
+  .soon .h .nj-stamp { margin-left: auto; }
+  .soon p { margin: 0; font-size: var(--fs-row); line-height: 1.5; color: var(--text-2); }
+  .soon ul { margin: 0; padding-left: 18px; font-size: var(--fs-row); line-height: 1.6; color: var(--text-2); }
+  .sum { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap: 6px; }
+  .sum li { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 8px 12px; border: 1px solid var(--line); font-size: var(--fs-row); color: var(--text-1); }
+  .sum .st { font: 500 var(--fs-micro) / 1 var(--font-mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-3); }
+  .sum .st.ok { color: var(--ok-text); }
+  .sum svg { color: var(--text-3); }
+  .sum .okI { color: var(--ok-text); }
+  .acc { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: flex-end; margin-top: 16px; }
+  .accp { display: grid; gap: 4px; }
+  .acc .m { font: 500 var(--fs-micro) / 1.2 var(--font-mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-3); }
+  .pair { display: flex; gap: 8px; }
+  .pair .nj-field { width: 120px; }
+  .swc { width: 44px; height: 44px; border: 1px solid var(--line-strong); flex: none; }
+  .res { display: flex; gap: 6px; align-items: center; min-height: 44px; font-size: var(--fs-meta); color: var(--text-2); }
+  @media (max-width: 800px) {
+    .board { grid-template-columns: minmax(0, 1fr); padding: var(--sp-3); }
+    .fields { grid-template-columns: minmax(0, 1fr); }
+    .pack { grid-template-columns: minmax(0, 1fr) auto; }
+    .pack .faces { grid-column: 1 / -1; }
+    .accp { flex: 1 1 100%; }
+    .pair .nj-field { flex: 1; width: auto; }
+    .ob-foot .bp { flex: 1 0 100%; order: -1; }
+    .ob-foot .bg { flex: 1; }
+    .ob-foot .grow { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="board">
+
+  <!-- 1 · Name & logo, save refused: the draft stays, the step doesn't advance -->
+  <div class="state">
+    <span class="tag"><b>1</b> · Name &amp; logo · save refused</span>
+    <p class="why">Next saves the step. The server refused it (a rename needs Source). The draft stays, the error sits under its field and the step does not advance. Nothing earlier is rolled back.</p>
+    <div class="ob-card nj-frame">
+      <div class="ob-bar"><span class="ob-brand">BATTLE<b>LAB</b></span><span class="ob-tag">MAKE IT YOURS // STEP 2 OF 7</span><span class="ob-x"><i data-i="x"></i></span></div>
+      <div class="ob-pane">
+        <h2 class="ob-h2">Name &amp; logo</h2>
+        <p class="ob-desc">What the deck calls itself, and the logo in the top bar, the tab and shared links.</p>
+        <div class="fields">
+          <label class="fld"><span class="nj-label">Product name</span><input class="nj-field" value="Northwind Ops"></label>
+          <label class="fld"><span class="nj-label">Short name</span><input class="nj-field" value="Northwind"></label>
+          <label class="fld wide src"><span class="nj-label">Source code <span class="req">// required once renamed</span></span><input class="nj-field bad" value="" placeholder="https://"><span class="err" role="alert"><i data-i="x" class="sm"></i>Source code is required once the name is not BattleLab: the AGPL asks a renamed deck to link to the source it runs.</span></label>
+        </div>
+        <p class="note">Not saved yet. What you saved in earlier steps stays.</p>
+        <div class="ob-foot">
+          <span class="bg nj-plate">Skip</span><span class="grow"></span>
+          <span class="bg nj-plate"><i data-i="arrow-left" class="sm"></i>Back</span>
+          <span class="bp nj-plate">Next <i data-i="arrow-right" class="sm"></i></span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 2 · Managed: read-only guidance -->
+  <div class="state">
+    <span class="tag"><b>2</b> · Name &amp; logo · managed pack</span>
+    <p class="why">The brand comes from a pack the server manages, so a save would be refused. The step shows what the pack sets and where it changes; it saves nothing. A lock that appears mid-wizard (409) switches here.</p>
+    <div class="ob-card nj-frame">
+      <div class="ob-bar"><span class="ob-brand"><img data-lockup="auto" alt="Northwind Ops"></span><span class="ob-tag">MAKE IT YOURS // STEP 2 OF 7</span><span class="ob-x"><i data-i="x"></i></span></div>
+      <div class="ob-pane">
+        <h2 class="ob-h2">Name &amp; logo</h2>
+        <div class="lockline"><i data-i="lock" class="sm"></i><span>This deck's brand comes from the pack <b>northwind-ops</b>, which this server manages. Change it where the pack is built, then redeploy. Settings shows the same values read-only.</span></div>
+        <dl class="ro">
+          <dt>Name</dt><dd>Northwind Ops</dd>
+          <dt>Short name</dt><dd>Northwind</dd>
+          <dt>Source</dt><dd>https://git.northwind-ops.example/ops</dd>
+          <dt>Logo</dt><dd><img data-lockup="auto" alt="Northwind Ops lockup"></dd>
+        </dl>
+        <div class="ob-foot">
+          <span class="bg nj-plate">Later</span><span class="grow"></span>
+          <span class="bg nj-plate"><i data-i="arrow-left" class="sm"></i>Back</span>
+          <span class="bp nj-plate">Next <i data-i="arrow-right" class="sm"></i></span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3 · Colours with the live AA verdict -->
+  <div class="state">
+    <span class="tag"><b>3</b> · Colours · live verdict</span>
+    <p class="why">The server's own preview (debounced, the same call as Settings → Brand) gives the contrast verdict per mode before Next saves.</p>
+    <div class="ob-card nj-frame">
+      <div class="ob-bar"><span class="ob-brand"><img data-lockup="auto" alt="Northwind Ops"></span><span class="ob-tag">MAKE IT YOURS // STEP 3 OF 7</span><span class="ob-x"><i data-i="x"></i></span></div>
+      <div class="ob-pane">
+        <h2 class="ob-h2">Colours</h2>
+        <p class="ob-desc">One accent per mode. The NIGHTJAR design stays; the accent tints buttons, focus and the HUD lines.</p>
+        <div class="acc">
+          <span class="accp"><span class="m">Dark</span><span class="pair"><span class="swc" style="background: #2ec4b6"></span><input class="nj-field is-mono" value="#2ec4b6"></span></span>
+          <span class="accp"><span class="m">Light</span><span class="pair"><span class="swc" style="background: #0f8b80"></span><input class="nj-field is-mono" value="#0f8b80"></span></span>
+          <span class="res"><span class="nj-stamp is-ok">AA ✓</span>both modes</span>
+        </div>
+        <div class="ob-foot">
+          <span class="bg nj-plate">Skip</span><span class="grow"></span>
+          <span class="bg nj-plate"><i data-i="arrow-left" class="sm"></i>Back</span>
+          <span class="bp nj-plate">Next <i data-i="arrow-right" class="sm"></i></span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 4 · HQ contacts: the Settings editor, embedded -->
+  <div class="state">
+    <span class="tag"><b>4</b> · HQ contacts · the Settings editor</span>
+    <p class="why">The same editor as Settings → HQ → Contacts, embedded: the Generals package switch, your contacts and + New contact. Each change saves itself, as in Settings; Next only moves on.</p>
+    <div class="ob-card nj-frame">
+      <div class="ob-bar"><span class="ob-brand"><img data-lockup="auto" alt="Northwind Ops"></span><span class="ob-tag">MAKE IT YOURS // STEP 4 OF 7</span><span class="ob-x"><i data-i="x"></i></span></div>
+      <div class="ob-pane">
+        <h2 class="ob-h2">HQ contacts</h2>
+        <p class="ob-desc">Who answers you in HQ. Keep the Generals, add your own, or both.</p>
+        <div class="pack">
+          <span class="faces"><img src="../../../web/public/hq/europe-woman.jpg" alt=""><img src="../../../web/public/hq/africa-man.jpg" alt=""><img src="../../../web/public/hq/asia-woman.jpg" alt=""></span>
+          <span><span class="name">BattleLab Generals</span><p>BattleLab's military characters. Off: they leave the roster and HQ uses your contacts.</p></span>
+          <span class="sw"><button class="nj-switch" role="switch" aria-checked="false" aria-label="BattleLab Generals"></button>Off</span>
+        </div>
+        <div class="crow"><img src="sample-photo-mia.svg" alt=""><span><span class="nm">Sam</span><br><span class="role">Operations lead</span></span><span class="bg nj-plate"><i data-i="pencil" class="sm"></i>Edit</span></div>
+        <div class="ob-foot" style="margin-top: 12px"><span class="bg nj-plate"><i data-i="plus" class="sm"></i>New contact</span></div>
+        <div class="ob-foot">
+          <span class="bg nj-plate">Skip</span><span class="grow"></span>
+          <span class="bg nj-plate"><i data-i="arrow-left" class="sm"></i>Back</span>
+          <span class="bp nj-plate">Next <i data-i="arrow-right" class="sm"></i></span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 5 · Not yet available: Language before #2614 (Wording before W4 has the same shape) -->
+  <div class="state">
+    <span class="tag"><b>5</b> · Language · not available yet</span>
+    <p class="why">Before #2614 ships there is nothing to pick, so the step explains what will be configurable and where, and writes nothing. Wording before W4 has the same shape.</p>
+    <div class="ob-card nj-frame">
+      <div class="ob-bar"><span class="ob-brand"><img data-lockup="auto" alt="Northwind Ops"></span><span class="ob-tag">MAKE IT YOURS // STEP 6 OF 7</span><span class="ob-x"><i data-i="x"></i></span></div>
+      <div class="ob-pane">
+        <h2 class="ob-h2">Language</h2>
+        <div class="soon">
+          <span class="h"><i data-i="languages" class="sm"></i>Language<span class="nj-stamp">Coming</span></span>
+          <p>This version speaks English only. A coming update adds the language choice:</p>
+          <ul><li>the language of every screen, set once for this deck;</li><li>dates and numbers in that language's format.</li></ul>
+          <p>It will live in <span class="where">Settings → Appearance → Language</span>. Nothing to set here yet.</p>
+        </div>
+        <div class="ob-foot">
+          <span class="grow"></span>
+          <span class="bg nj-plate"><i data-i="arrow-left" class="sm"></i>Back</span>
+          <span class="bp nj-plate">Next <i data-i="arrow-right" class="sm"></i></span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 6 · Done: what was saved, what was skipped -->
+  <div class="state">
+    <span class="tag"><b>6</b> · Done</span>
+    <p class="why">What each step did, so a skipped step is visible. Done marks the wizard seen (as Later, × and Escape do); the operator menu replays it.</p>
+    <div class="ob-card nj-frame">
+      <div class="ob-bar"><span class="ob-brand"><img data-lockup="auto" alt="Northwind Ops"></span><span class="ob-tag">MAKE IT YOURS // STEP 7 OF 7</span><span class="ob-x"><i data-i="x"></i></span></div>
+      <div class="ob-pane">
+        <h2 class="ob-h2">It's yours</h2>
+        <p class="ob-desc">Other devices show the new brand on their next reload.</p>
+        <ul class="sum">
+          <li><i data-i="check" class="sm okI"></i><span>Name &amp; logo</span><span class="st ok">Saved</span></li>
+          <li><i data-i="check" class="sm okI"></i><span>Colours</span><span class="st ok">Saved</span></li>
+          <li><i data-i="arrow-right" class="sm"></i><span>HQ contacts</span><span class="st">Skipped</span></li>
+          <li><i data-i="arrow-right" class="sm"></i><span>Wording · Language</span><span class="st">Coming</span></li>
+        </ul>
+        <p class="note">Change any of it in Settings → Brand and Settings → HQ → Contacts, or replay this from the operator menu → Make it yours.</p>
+        <div class="ob-foot"><span class="grow"></span><span class="bp nj-plate">Done <i data-i="check" class="sm"></i></span></div>
+      </div>
+    </div>
+  </div>
+
+</div>
+<script src="mock.js"></script>
+</body>
+</html>

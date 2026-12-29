@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en" data-brand="stock">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>German sample screens (language support mockup)</title>
+<link rel="stylesheet" href="mock.css">
+<style>
+  .enroll { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 14px; align-items: start; margin-top: 14px; }
+  .qr { width: 104px; height: 104px; background: var(--qr-ground); padding: 6px; }
+  .qr svg { width: 100%; height: 100%; display: block; }
+  .codes { margin: 6px 0 0; font-size: var(--fs-label); color: var(--text-2); }
+  .codes code { display: block; margin-top: 2px; font: 400 var(--fs-meta) / 1.5 var(--font-mono); color: var(--text-1); overflow-wrap: anywhere; }
+  .inline { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .inline .nj-field { flex: 1 1 140px; width: auto; min-width: 0; }
+  @media (max-width: 800px) { .inline .bg { flex: 1 1 100%; } }
+  .note { display: flex; gap: 8px; align-items: flex-start; margin-top: 14px; font-size: var(--fs-meta); color: var(--text-2); line-height: 1.5; }
+  .note svg { color: var(--text-3); margin-top: 2px; }
+  .ob-row strong { font-size: var(--fs-row); }
+  /* The phone settings index (#956): grouped framed lists, 48px rows. */
+  .index { padding: 0 var(--sp-3) var(--sp-5); }
+  .ixg { display: block; margin: var(--sp-4) 4px 6px; font: 500 var(--fs-micro) / 1.2 var(--font-mono); letter-spacing: 0.18em; text-transform: uppercase; color: var(--text-3); }
+  .ixl { list-style: none; margin: 0; padding: 0; }
+  .ixl li { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 var(--sp-4); font-size: var(--fs-body); color: var(--text-1); border-bottom: 1px solid var(--line); }
+  .ixl li:last-child { border-bottom: 0; }
+  .ixl li span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .ixl li svg { color: var(--text-3); }
+  .ixl li .val { font-style: normal; font-size: var(--fs-row); color: var(--text-2); display: inline-flex; gap: 6px; align-items: center; }
+  .ixhead { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-3) 0; }
+  .ixhead h1 { margin: 0; font: 600 var(--fs-title) / 1.2 var(--font-display); letter-spacing: 0.14em; text-transform: uppercase; }
+  @media (max-width: 800px) {
+    .ob-foot .bp { flex: 1 0 100%; order: -1; }
+    .ob-foot .bg { flex: 1; }
+    .ob-foot .grow { display: none; }
+    .enroll { grid-template-columns: 88px minmax(0, 1fr); }
+    .qr { width: 88px; height: 88px; }
+  }
+</style>
+</head>
+<body>
+<div class="ob-scrim" data-view="security">
+  <div class="ob-card nj-frame">
+    <div class="ob-bar"><span class="ob-brand">BATTLE<b>LAB</b></span><span class="ob-tag" data-k="tag"></span><span class="chip-beta" data-de-only>DE · beta</span><span class="ob-x"><i data-i="x"></i></span></div>
+    <div class="ob-body">
+      <nav class="ob-rail" data-rail></nav>
+      <div class="ob-pane">
+        <h2 class="ob-h2" data-k="title"></h2>
+        <p class="ob-desc" data-k="desc"></p>
+        <p class="ob-copy" data-k="set"></p>
+        <div class="enroll">
+          <span class="qr"><svg viewBox="0 0 21 21" shape-rendering="crispEdges" data-qr></svg></span>
+          <div>
+            <p class="ob-copy" style="margin: 0" data-k="scan"></p>
+            <p class="codes"><span data-k="codes"></span><code>7f3k-q9wd  m2xa-4hpe  zt8c-61ru  b5ny-kv0s</code></p>
+            <div class="inline"><input class="nj-field is-mono" data-ph="code"><span class="bg nj-plate" data-k="confirm"></span></div>
+          </div>
+        </div>
+        <div class="ob-row nj-plate" style="margin-top: 14px"><i data-i="shield-check"></i><div><strong data-k="qrTitle"></strong><p class="ob-copy" style="margin: 4px 0 0" data-k="qrBody"></p></div></div>
+        <p class="note"><i data-i="lock" class="sm"></i><span data-k="later"></span></p>
+        <div class="ob-foot">
+          <span class="bg nj-plate" data-k="skip"></span>
+          <span class="grow"></span>
+          <span class="bg nj-plate"><i data-i="arrow-left" class="sm"></i><span data-k="back"></span></span>
+          <span class="bp nj-plate"><span data-k="next"></span><i data-i="arrow-right" class="sm"></i></span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="app" data-view="index">
+  <header data-topbar="settings"></header>
+  <div class="ixhead"><h1>Einstellungen</h1><span class="chip-beta" style="margin-left:auto">DE · beta</span></div>
+  <div class="index" data-index></div>
+  <footer data-footer></footer>
+</div>
+<script>
+  (function () {
+    const q = new URLSearchParams(location.search);
+    const de = q.get("lang") === "de";
+    const S = de ? {
+      tag: "EINRICHTUNG // SCHRITT 2 VON 10",
+      title: "Deck absichern",
+      desc: "Dieses Deck startet Agenten ohne Berechtigungsabfragen – schütze es wie einen SSH-Zugang.",
+      set: "Dein Passwort ist gesetzt. Richte die Zwei-Faktor-Anmeldung (TOTP) als zweite Sicherheitsebene ein – optional und jederzeit in den Einstellungen änderbar.",
+      scan: "Scanne den Code mit deiner Authentifizierungs-App und gib zur Bestätigung einen sechsstelligen Code ein.",
+      codes: "Wiederherstellungscodes (einmalig sicher aufbewahren):",
+      code: "Sechsstelliger Code", confirm: "Zwei-Faktor-Anmeldung einrichten",
+      qrTitle: "QR-Anmeldung auf dem Smartphone",
+      qrBody: "Melde dich auf weiteren Geräten an, indem du einen QR-Code scannst. Einrichtbar unter Einstellungen → Sicherheit.",
+      later: "Sitzungsverwaltung, Zugriffsschlüssel und Anmeldeprotokoll findest du unter Einstellungen → Sicherheit.",
+      skip: "Überspringen", back: "Zurück", next: "Weiter",
+      rail: ["Willkommen", "Deck absichern", "Agenten", "Dein System", "KI einrichten", "HQ-Kontakt", "HQ verbinden", "Erstes Projekt", "Rundgang", "Start"],
+      railHead: "EINRICHTUNG",
+    } : {
+      tag: "SETUP // STEP 2 OF 10",
+      title: "Secure your deck",
+      desc: "This deck launches agents with permission bypass — guard it like SSH.",
+      set: "Your password is set. Add two-factor authentication (TOTP) for a second layer — optional, and changeable anytime in Settings.",
+      scan: "Scan with your authenticator, then enter a six-digit code to confirm.",
+      codes: "Recovery codes (save these once):",
+      code: "Six-digit code", confirm: "Set up two-factor sign-in",
+      qrTitle: "QR sign-in on your phone",
+      qrBody: "Sign in on more devices by scanning a QR code. Set it up in Settings → Security.",
+      later: "Sign-in sessions, access keys and the sign-in log live in Settings → Security.",
+      skip: "Skip", back: "Back", next: "Next",
+      rail: ["Welcome", "Secure your deck", "Agents", "Your system", "Set up AI", "HQ contact", "Connect HQ", "First project", "Tour", "Launch"],
+      railHead: "SETUP",
+    };
+    if (!de) document.querySelectorAll("[data-de-only]").forEach((el) => el.remove());
+    document.querySelectorAll("[data-k]").forEach((el) => (el.textContent = S[el.dataset.k]));
+    document.querySelectorAll("[data-ph]").forEach((el) => (el.placeholder = S[el.dataset.ph]));
+    document.querySelectorAll("[data-rail]").forEach((el) => {
+      el.innerHTML = `<span class="ob-railHead">${S.railHead}</span>` + S.rail.map((l, i) =>
+        `<span class="ob-step ${i === 1 ? "cur" : i < 1 ? "done" : ""}"><span class="ob-dot">${i < 1 ? '<i data-i="check" class="sm"></i>' : i + 1}</span>${l}</span>`).join("");
+    });
+    /* A decorative QR-like pattern (not a real code). */
+    const qr = document.querySelector("[data-qr]");
+    if (qr) {
+      let r = "", seed = 7;
+      const rnd = () => ((seed = (seed * 9301 + 49297) % 233280) / 233280);
+      const finder = (x, y) => `<rect x="${x}" y="${y}" width="7" height="7"/><rect x="${x + 1}" y="${y + 1}" width="5" height="5" fill="var(--qr-ground)"/><rect x="${x + 2}" y="${y + 2}" width="3" height="3"/>`;
+      for (let y = 0; y < 21; y++) for (let x = 0; x < 21; x++) {
+        const inF = (x < 8 && y < 8) || (x > 12 && y < 8) || (x < 8 && y > 12);
+        if (!inF && rnd() > 0.52) r += `<rect x="${x}" y="${y}" width="1" height="1"/>`;
+      }
+      qr.innerHTML = `<g fill="#0d0e10">${r}${finder(0, 0)}${finder(14, 0)}${finder(0, 14)}</g>`;
+    }
+    const ix = document.querySelector("[data-index]");
+    if (ix) {
+      const G = [
+        ["Allgemein", ["Profil", "Sitzungsvorgaben"]],
+        ["Darstellung", ["Oberfläche", "Sprache", "Terminal-Sitzungen", "API-Sitzungen"]],
+        ["KI", ["Endpunkt & Modell", "Sitzungsprüfung", "Automatisch sortieren", "Sitzungsgruppen", "HQ", "Prompts", "Aktivität"]],
+        ["Agenten", ["Alle Agenten", "Standardwerte"]],
+        ["System", ["Sicherheit", "Freigaben", "Gegenstellen", "Artefakte", "Aktualisierungen", "Nutzungsanalyse", "Host", "Ressourcen", "Wartung"]],
+      ];
+      ix.innerHTML = G.map(([g, items]) => `<span class="ixg">${g}</span><ul class="ixl nj-frame-quiet">${items.map((l) => `<li><span>${l}</span>${l === "Sprache" ? '<em class="val">Deutsch <span class="chip-beta">beta</span></em>' : ""}<i data-i="chevron-right" class="sm"></i></li>`).join("")}</ul>`).join("");
+    }
+  })();
+</script>
+<script src="mock.js"></script>
+</body>
+</html>

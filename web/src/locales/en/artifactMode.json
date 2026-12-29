@@ -1,0 +1,9 @@
+{
+  "off.label": "Off",
+  "off.text": "The agent does not get the tool.",
+  "private.label": "Private",
+  "private.text": "The agent can publish. Links are private to you; only you can share them publicly.",
+  "public.label": "Public",
+  "public.text": "As Private, and the agent can also share publicly itself (artifact_share_public). In any other mode the server refuses that request.",
+  "toolLabel": "Artifacts tool"
+}

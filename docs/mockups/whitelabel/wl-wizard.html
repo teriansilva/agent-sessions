@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en" data-brand="stock">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Make it yours wizard (white-label mockup, #2551)</title>
+<link rel="stylesheet" href="mock.css">
+<style>
+  .where { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap: 8px; }
+  .where li { --nj-face: var(--bg-2); --nj-edge: var(--line-strong); display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 10px 12px; border: 1px solid transparent; font-size: var(--fs-row); color: var(--text-1); }
+  .where svg { color: var(--hud-text); }
+  .path { font: 400 var(--fs-meta) / 1.3 var(--font-mono); letter-spacing: 0.04em; color: var(--text-2); white-space: nowrap; }
+  .later { font-size: var(--fs-meta); color: var(--text-2); margin: 14px 0 0; }
+  .choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
+  .choice { display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid var(--line-strong); background: var(--bg-2); min-width: 0; }
+  .choice[aria-checked="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+  .choice .hd { display: flex; align-items: center; gap: 8px; }
+  .choice .ttl { font: 600 var(--fs-meta) / 1.25 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-1); }
+  .choice .sel { margin-left: auto; font: 600 var(--fs-micro) / 1 var(--font-mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--accent-text); }
+  .choice .what { font-size: var(--fs-row); color: var(--text-2); }
+  .radio { width: 16px; height: 16px; border-radius: 50%; border: 1px solid var(--line-strong); flex: none; display: inline-flex; align-items: center; justify-content: center; }
+  .choice[aria-checked="true"] .radio { border-color: var(--accent); }
+  .choice[aria-checked="true"] .radio::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+  .sample { padding: 10px 12px; background: var(--surface-3); border-left: 2px solid var(--hud-dim); display: grid; gap: 4px; }
+  .sample .k { font: 500 var(--fs-micro) / 1.2 var(--font-mono); letter-spacing: 0.18em; text-transform: uppercase; color: var(--text-3); }
+  .sample .big { font: 600 var(--fs-title) / 1.3 var(--font-display); letter-spacing: 0.04em; color: var(--text-1); }
+  .sample .ln { font-size: var(--fs-row); color: var(--text-2); }
+  .swaps { margin: 0; padding: 0; list-style: none; display: grid; gap: 2px; font: 400 var(--fs-meta) / 1.5 var(--font-mono); color: var(--text-2); }
+  .swaps b { color: var(--text-1); font-weight: 500; }
+  @media (max-width: 800px) {
+    .where li { grid-template-columns: 20px minmax(0, 1fr); }
+    .where .path { grid-column: 2; white-space: normal; }
+    .choices { grid-template-columns: minmax(0, 1fr); }
+    .ob-foot .bp { flex: 1 0 100%; order: -1; }
+    .ob-foot .bg { flex: 1; }
+    .ob-foot .grow { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="ob-scrim">
+  <div class="ob-card nj-frame">
+    <div class="ob-bar">
+      <span class="ob-brand" data-view="welcome">BATTLE<b>LAB</b></span>
+      <span class="ob-brand" data-view="wording"><img data-lockup="auto" alt="Northwind Ops"></span>
+      <span class="ob-tag" data-view="welcome">MAKE IT YOURS // STEP 1 OF 7</span>
+      <span class="ob-tag" data-view="wording">MAKE IT YOURS // STEP 5 OF 7</span>
+      <span class="ob-x"><i data-i="x"></i></span>
+    </div>
+    <div class="ob-body">
+      <nav class="ob-rail">
+        <span class="ob-railHead">MAKE IT YOURS</span>
+        <span class="ob-step" data-st="1"><span class="ob-dot">1</span>Welcome</span>
+        <span class="ob-step" data-st="2"><span class="ob-dot">2</span>Name &amp; logo</span>
+        <span class="ob-step" data-st="3"><span class="ob-dot">3</span>Colours</span>
+        <span class="ob-step" data-st="4"><span class="ob-dot">4</span>HQ contacts</span>
+        <span class="ob-step" data-st="5"><span class="ob-dot">5</span>Wording</span>
+        <span class="ob-step" data-st="6"><span class="ob-dot">6</span>Language</span>
+        <span class="ob-step" data-st="7"><span class="ob-dot">7</span>Done</span>
+      </nav>
+
+      <div class="ob-pane" data-view="welcome">
+        <h2 class="ob-h2">Make BattleLab yours</h2>
+        <p class="ob-desc">This is the white-label edition. Give it your name, logo and colours, your own HQ contacts and the wording that suits your team. The NIGHTJAR design stays as it is.</p>
+        <ul class="where">
+          <li class="nj-plate"><i data-i="image"></i><span>Name, logo, colours and links</span><span class="path">Settings → Brand</span></li>
+          <li class="nj-plate"><i data-i="user"></i><span>HQ contacts, with or without the Generals</span><span class="path">Settings → HQ → Contacts</span></li>
+          <li class="nj-plate"><i data-i="pencil"></i><span>Wording: command style or neutral</span><span class="path">Settings → Brand → Wording</span></li>
+          <li class="nj-plate"><i data-i="languages"></i><span>Language, dates and numbers</span><span class="path">Settings → Appearance → Language</span></li>
+        </ul>
+        <p class="later">Every step can be skipped. Replay this any time from the operator menu → Make it yours.</p>
+        <div class="ob-foot">
+          <span class="bg nj-plate">Later</span>
+          <span class="grow"></span>
+          <span class="bp nj-plate">Start <i data-i="arrow-right" class="sm"></i></span>
+        </div>
+      </div>
+
+      <div class="ob-pane" data-view="wording">
+        <h2 class="ob-h2">Wording</h2>
+        <p class="ob-desc">How the deck talks to you. Only words change: every screen, action and rule stays the same.</p>
+        <div class="choices" role="radiogroup">
+          <div class="choice" role="radio" aria-checked="false">
+            <span class="hd"><span class="radio"></span><span class="ttl">BattleLab · command style</span></span>
+            <span class="what">Commander, Generals, missions.</span>
+            <span class="sample"><span class="k">Before</span><span class="big">Welcome, Commander.</span><span class="ln">General Hale has 2 reports for you.</span></span>
+          </div>
+          <div class="choice" role="radio" aria-checked="true">
+            <span class="hd"><span class="radio"></span><span class="ttl">Neutral</span><span class="sel">✓ Selected</span></span>
+            <span class="what">Your name, contacts, plain wording.</span>
+            <span class="sample"><span class="k">After</span><span class="big">Welcome, Mia.</span><span class="ln">Sam has 2 updates for you.</span></span>
+          </div>
+        </div>
+        <div class="ob-row nj-plate" style="margin-top: 12px">
+          <ul class="swaps"><li><b>Commander</b> → your first name (Mia)</li><li><b>General</b> → contact · <b>report</b> → update</li><li><b>Deck</b> → Northwind Ops</li></ul>
+        </div>
+        <p class="later">Change it later in Settings → Brand → Wording.</p>
+        <div class="ob-foot">
+          <span class="bg nj-plate">Skip</span>
+          <span class="grow"></span>
+          <span class="bg nj-plate"><i data-i="arrow-left" class="sm"></i>Back</span>
+          <span class="bp nj-plate">Next <i data-i="arrow-right" class="sm"></i></span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+  (function () {
+    const cur = new URLSearchParams(location.search).get("view") === "wording" ? 5 : 1;
+    document.querySelectorAll("[data-st]").forEach((el) => {
+      const n = +el.dataset.st;
+      if (n === cur) el.classList.add("cur");
+      if (n < cur) { el.classList.add("done"); el.querySelector(".ob-dot").innerHTML = '<i data-i="check" class="sm"></i>'; }
+    });
+  })();
+</script>
+<script src="mock.js"></script>
+</body>
+</html>

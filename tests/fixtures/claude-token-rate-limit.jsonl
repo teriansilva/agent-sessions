@@ -1,0 +1,4 @@
+{"type":"system","subtype":"init","cwd":"/tmp/probe","session_id":"00000000-0000-4000-8000-000000000001","tools":[],"mcp_servers":[],"model":"claude-haiku-4-5-20251001","permissionMode":"default","apiKeySource":"none"}
+{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1797462000,"rateLimitType":"seven_day","overageStatus":"rejected","overageDisabledReason":"org_level_disabled","isUsingOverage":false,"unifiedWindows":{"seven_day":{"utilization":0.42,"resetsAt":1797462000,"status":"allowed"}}},"uuid":"00000000-0000-4000-8000-000000000002","session_id":"00000000-0000-4000-8000-000000000001"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"ok"}]},"session_id":"00000000-0000-4000-8000-000000000001"}
+{"type":"result","subtype":"success","is_error":false,"num_turns":1,"total_cost_usd":0.00064249,"session_id":"00000000-0000-4000-8000-000000000001"}

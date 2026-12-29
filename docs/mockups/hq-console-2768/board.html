@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HQ console mode mockups (#2768)</title>
+<link rel="stylesheet" href="../../../web/src/tokens.css">
+<style>
+*{box-sizing:border-box}
+:root{--font-mono:"Liberation Mono",monospace}
+body{margin:0;padding:24px;background:var(--bg-0);color:var(--text-1);font:14px/1.5 "Liberation Sans",sans-serif}
+h1{font:700 18px var(--font-mono);margin:0 0 4px}
+.sub{margin:0 0 20px;color:var(--text-2);font-size:13px;max-width:1100px}
+.board{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;align-items:start}
+.label{margin:0 0 8px;color:var(--text-2);font:11px var(--font-mono);letter-spacing:.08em}
+.frame{border:1px solid var(--border);background:var(--bg-1);min-width:0}
+.mhead{padding:12px 16px;border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.mhead b{font:600 15px "Liberation Sans",sans-serif}
+.body{padding:14px 16px 16px;display:flex;flex-direction:column;gap:12px}
+.sec{font:600 10px/1.4 var(--font-mono);letter-spacing:.18em;text-transform:uppercase;color:var(--hud-text);margin-top:4px}
+.lead{margin:0;font-size:13px;color:var(--text-2)}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:6px 16px;border:1px solid var(--border);background:color-mix(in srgb,var(--text-1) 5%,var(--bg-1));font:600 11px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-2);white-space:nowrap}
+.modes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.mode{min-height:44px;display:flex;flex-direction:column;gap:4px;padding:10px 12px;border:1px solid var(--line-strong);background:var(--bg-2);text-align:left}
+.mode b{font:600 14px "Liberation Sans",sans-serif;display:flex;gap:8px;align-items:center}
+.mode b::before{content:"";width:14px;height:14px;border:1px solid var(--line-strong);border-radius:50%;flex:none}
+.mode.on{border-color:var(--accent)}
+.mode.on b::before{background:var(--accent);border-color:var(--accent);box-shadow:inset 0 0 0 3px var(--bg-2)}
+.mode span{font-size:12px;color:var(--text-2)}
+.box{border:1px solid var(--line);background:var(--bg-2);padding:10px 12px;font-size:13px;display:flex;flex-direction:column;gap:6px}
+.box ul{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:2px}
+.k{font:600 10px var(--font-mono);letter-spacing:.14em;text-transform:uppercase;color:var(--text-2)}
+.adv{display:flex;align-items:center;min-height:44px;font:600 11px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-2);border-top:1px solid var(--line)}
+.adv::before{content:"▸";margin-right:8px}
+.presets{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.preset{min-height:44px;padding:8px 10px;border:1px solid var(--line-strong);background:var(--bg-2);font-size:12px;display:flex;flex-direction:column;gap:2px}
+.preset b{font-size:13px}
+.preset.on{border-color:var(--accent)}
+.rowc{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding:8px 12px;background:var(--bg-2);border:1px solid var(--line)}
+.rowc .n{font-size:13px;font-weight:600}
+.seg{display:flex;border:1px solid var(--line-strong)}
+.seg span{min-height:44px;min-width:56px;display:flex;align-items:center;justify-content:center;font:600 11px var(--font-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--text-2)}
+.seg span.on{background:var(--accent);color:var(--on-accent)}
+/* conversation */
+.say{align-self:flex-start;max-width:92%;background:var(--bg-2);border:1px solid var(--line);padding:8px 10px;font-size:13px}
+.say.me{align-self:flex-end;border-color:var(--line-strong)}
+.say.hq{border-left:2px solid var(--accent)}
+.act{display:flex;align-items:center;gap:10px;min-height:44px;padding:0 0 0 10px;border:1px solid var(--line);background:var(--bg-1);font-size:13px;min-width:0}
+.act .ic{color:var(--ok-text);font:700 13px var(--font-mono);flex:none}
+.act .t{min-width:0;flex:1 1 auto;overflow-wrap:anywhere;padding:6px 0}
+.act .t small{color:var(--text-2);font:11px var(--font-mono);margin-left:6px;white-space:nowrap}
+.act .btn{border-width:0 0 0 1px;flex:none}
+.act.undone{color:var(--text-2)}
+.act.undone .ic{color:var(--text-2)}
+.act.fail .ic{color:var(--warn-text)}
+.mobile{padding:12px}
+.mobile .board{grid-template-columns:minmax(0,1fr)}
+.mobile .modes,.mobile .presets{grid-template-columns:minmax(0,1fr)}
+</style>
+<script>
+const q = new URLSearchParams(location.search);
+document.documentElement.dataset.theme = q.get('theme') || 'dark';
+addEventListener('DOMContentLoaded', () => { if (q.get('mobile')) document.body.classList.add('mobile'); });
+</script>
+</head>
+<body>
+<h1>HQ does it: console mode (#2768, #2494 N1–N7)</h1>
+<p class="sub">Left: Settings → AI → HQ → Authority. The mode comes first. "HQ does it" hides the presets and the grid; "Advanced" shows them exactly as today. Right: a conversation in console mode. A finished action is one line, with Undo where the action has one. No cards, no confirm taps. When HQ cannot pick something itself, it asks in words.</p>
+<div class="board">
+ <div>
+  <p class="label">SETTINGS · AUTHORITY · HQ DOES IT</p>
+  <div class="frame">
+   <div class="mhead"><b>Authority</b></div>
+   <div class="body">
+    <p class="lead">How HQ works with what you ask.</p>
+    <div class="modes" role="radiogroup">
+     <div class="mode on" role="radio" aria-checked="true"><b>HQ does it</b><span>Like a console agent. HQ does what you ask directly: sessions, projects, missions, files, the shell, messages. No cards and no taps. When it is unsure, it asks you in words.</span></div>
+     <div class="mode" role="radio" aria-checked="false"><b>Advanced</b><span>Choose per kind of change whether HQ asks first: Ask first, Standard, Full control or your own mix.</span></div>
+    </div>
+    <div class="box">
+     <span class="k">Always in place</span>
+     <ul>
+      <li>HQ can never change its own settings: this page, its instructions, its pause.</li>
+      <li>Secrets by reference only. HQ never reads a value; it asks you to enter one.</li>
+      <li>Stop ends what HQ is doing, at once.</li>
+      <li>Every action is in Recent acts below and in its conversation.</li>
+     </ul>
+    </div>
+    <div class="adv">Locked · always yours</div>
+    <div class="sec">Recent acts</div>
+    <div class="act"><span class="ic">✓</span><span class="t">Rename project · web <small>Done · typed · Dec 18, 22:10</small></span></div>
+   </div>
+  </div>
+  <p class="label" style="margin-top:20px">SETTINGS · AUTHORITY · ADVANCED (AS TODAY)</p>
+  <div class="frame">
+   <div class="mhead"><b>Authority</b></div>
+   <div class="body">
+    <div class="modes">
+     <div class="mode" role="radio" aria-checked="false"><b>HQ does it</b><span>Like a console agent. No cards and no taps.</span></div>
+     <div class="mode on" role="radio" aria-checked="true"><b>Advanced</b><span>Choose per kind of change whether HQ asks first.</span></div>
+    </div>
+    <div class="presets">
+     <div class="preset"><b>Ask first</b>Every change is a card.</div>
+     <div class="preset on"><b>Standard</b>Reversible changes act.</div>
+     <div class="preset"><b>Full control</b>Every class acts.</div>
+    </div>
+    <div class="rowc"><span class="n">Reversible changes</span><div class="seg"><span>Ask</span><span class="on">Act</span></div></div>
+    <div class="rowc"><span class="n">Starts or sends</span><div class="seg"><span class="on">Ask</span><span>Act</span></div></div>
+    <p class="lead">… the other rows, the untrusted-text switches and "Always a card", unchanged.</p>
+   </div>
+  </div>
+ </div>
+ <div>
+  <p class="label">HQ CONVERSATION · HQ DOES IT</p>
+  <div class="frame">
+   <div class="mhead"><b>HQ</b></div>
+   <div class="body">
+    <div class="say me">Rename the web project to storefront, archive the two idle sessions in it, and start a session there that adds Polish.</div>
+    <div class="act"><span class="ic">✓</span><span class="t">Renamed project web to “storefront”</span><span class="btn">Undo</span></div>
+    <div class="act"><span class="ic">✓</span><span class="t">Archived “old login spike”</span><span class="btn">Undo</span></div>
+    <div class="act undone"><span class="ic">↺</span><span class="t">Archived “nightly sweep” <small>Undone</small></span></div>
+    <div class="act"><span class="ic">✓</span><span class="t">Started an API session in storefront <small>Open</small></span></div>
+    <div class="say hq">Done. storefront is renamed, both idle sessions are archived, and the new session is working on Polish.</div>
+    <div class="say me">Also store the deploy token for it.</div>
+    <div class="say hq">I can’t read or type a secret’s value. Paste it under Library → Secrets as “deploy token” for storefront, and I’ll bind it to the session.</div>
+    <div class="act fail"><span class="ic">!</span><span class="t">Sort sessions into projects: auto-sort is off. Nothing changed.</span></div>
+   </div>
+  </div>
+ </div>
+</div>
+</body>
+</html>

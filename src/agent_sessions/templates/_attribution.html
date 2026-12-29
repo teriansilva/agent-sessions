@@ -1,0 +1,5 @@
+{#- The attribution a renamed deck always carries under the card of every sign-in page (#2551 goal 10:
+    AGPL-3.0 §13, TRADEMARK.md). Nothing on the stock deck, so its pages render as before. -#}
+{% set b = brand() %}{% set lang = page_lang(request) %}{% if b.renamed %}
+  <p class="page-attrib" data-testid="page-based-on">{{ t(lang, "server.attrib.basedOn", product=b.name, upstream=b.public().attribution.upstream) }} · <a href="{{ b.links.source_url }}" target="_blank" rel="noopener noreferrer">{{ t(lang, "server.attrib.source") }}</a></p>
+{% endif %}

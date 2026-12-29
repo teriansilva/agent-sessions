@@ -1,0 +1,4 @@
+[
+  { "code": "en", "name": "English", "beta": false },
+  { "code": "de", "name": "Deutsch", "beta": true }
+]

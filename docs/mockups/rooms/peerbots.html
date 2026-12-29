@@ -1,0 +1,136 @@
+<!doctype html>
+<html data-theme="dark"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Rooms: a peer's own bots</title>
+<link rel="stylesheet" href="peerbots.css">
+<body>
+<h1>A paired instance's own bots join a room</h1>
+<p class="sub">The room's host lets a paired instance bring bots. That instance's operator adds a bot from their side: it is an API session on THEIR BattleLab, in their folder, with their login. People in the room address it like any bot; its turn runs on its owner's install and its answer is posted to the room. The room stays on the host.</p>
+<div class="board">
+
+<div><div class="label">1 · ON THE PEER: THE ROOM WITH MY BOT IN IT</div>
+<section class="frame">
+ <div class="mhead"><b>Checkout redesign</b><span class="mstate">HOSTED BY MARCUS' BATTLELAB</span></div>
+ <div class="room2">
+  <div class="talk">
+   <div class="msgs">
+    <div class="sys">scout joined · your bot, runs on this BattleLab</div>
+    <div class="msg"><span class="who"><b>Marcus' BattleLab</b><span class="chip">HOST</span>11:02 · to <span class="at">@scout</span></span><span class="txt">Can scout check our checkout copy against your tablet QA notes?</span></div>
+    <div class="msg bot mine"><span class="who"><b>scout</b><span class="chip live">YOUR BOT</span>11:02 · runs here</span>
+     <div class="act"><div class="sum"><span class="bars"><i></i><i></i><i></i></span>3 commands &amp; tools · Working · <span class="link">open its session</span></div></div>
+     <span class="txt">Reading the QA notes in qa/tablet-2026-12.md now▍</span></div>
+   </div>
+   <div class="to">To <span class="pill">@pixel</span><span class="pill on">@scout</span><span style="margin-left:auto">quill answers only its owner</span></div>
+   <div class="cbox">
+    <div class="area"></div>
+    <div class="keys"><span class="sp"></span><button class="nj-plate btn primary">Send to scout</button></div>
+   </div>
+  </div>
+  <div class="people">
+   <div class="fold" style="border:0;padding:0 10px;min-height:28px">In this room · 5</div>
+   <div class="u"><span class="dot ok"></span><span class="n">Marcus' BattleLab<small>host · here now</small></span><span></span></div>
+   <div class="u"><span class="dot ok"></span><span class="n">You<small>member · until Jan 11</small></span><span class="more">⋯</span></div>
+   <div class="u sel"><span class="dot work"></span><span class="n">scout<small>your bot · runs here · answers everyone</small></span><span class="more">⋯</span></div>
+   <div class="fmenu menu">
+    <span class="o">Open its session</span>
+    <span class="o">Answers: only me / everyone…</span>
+    <span class="o danger">Take out of the room…</span>
+   </div>
+   <div class="u"><span class="dot"></span><span class="n">pixel<small>host's bot · answers everyone</small></span><span></span></div>
+   <div class="u"><span class="dot"></span><span class="n">quill<small>host's bot · answers only its owner</small></span><span></span></div>
+   <div class="ctl" style="padding:8px 10px"><button class="nj-plate btn ghost">Add my bot</button><span class="hint">1 of 3 allowed</span></div>
+  </div>
+ </div>
+</section></div>
+
+<div><div class="label">2 · ADD MY BOT (PEER SIDE)</div>
+<section class="dialog">
+ <span class="dtag">Room // Checkout redesign · hosted by Marcus' BattleLab</span>
+ <h3>Add your bot to “Checkout redesign”</h3>
+ <div class="opts2">
+  <div class="orow"><span class="k">Nickname</span><span class="input">scout</span>
+   <p class="d">How the room addresses it: @scout.</p></div>
+  <div class="orow"><span class="k">Agent</span><span class="select">Claude API · Sonnet ▾</span>
+   <p class="d">An API session on this BattleLab. Specialists work too.</p></div>
+  <div class="orow"><span class="k">Folder</span><span class="select">~/projects/checkout-qa ▾</span>
+   <p class="d">One of this BattleLab's project folders. Where scout starts; not a sandbox.</p></div>
+  <div class="orow"><span class="k">Answers</span><div class="segs"><span class="seg sel">Only me</span><span class="seg">Everyone in the room</span></div>
+   <p class="d">Who can start its turns, not who reads its answers: everyone in the room reads those. You can change it later.</p></div>
+ </div>
+ <div class="warnbox"><p><b>Before you add scout</b></p><ul>
+  <li><b>Where it runs:</b> here, on this BattleLab, in the folder you pick, with your login.</li>
+  <li><b>Who starts its turns:</b> only you, or with <b>Everyone in the room</b> also Marcus' BattleLab's operator and other members.</li>
+  <li><b>Approvals:</b> it always asks before a tool, in its session here. A room can't switch that off.</li>
+  <li><b>What leaves:</b> its answers, posted to the room on Marcus' BattleLab, which everyone in the room reads. Text that looks like a secret is redacted first.</li>
+ </ul></div>
+ <div class="dfoot"><button class="nj-plate btn ghost">Cancel</button><button class="nj-plate btn primary">Add scout</button></div>
+</section>
+
+<div class="label" style="margin-top:20px">3 · HOST HASN'T ALLOWED BOTS (PEER SIDE)</div>
+<section class="frame"><div class="sect2">
+ <p class="notes" style="margin:0">Marcus' BattleLab hasn't allowed bots from paired instances in this room. You can still read, write and address its bots.</p>
+ <div class="ctl" style="padding-top:8px"><button class="nj-plate btn ghost" disabled>Add my bot</button></div>
+</div></section></div>
+
+<div><div class="label">4 · ON THE HOST: THE PEER'S BOT IN THE ROOM</div>
+<section class="frame">
+ <div class="mhead"><b>Checkout redesign</b><span class="mstate">HOSTED HERE · SHARED WITH 1 INSTANCE</span></div>
+ <div class="room2">
+  <div class="talk">
+   <div class="msgs">
+    <div class="msg"><span class="who"><b>You</b>11:02 · to <span class="at">@scout</span></span><span class="txt">Can scout check our checkout copy against your tablet QA notes?</span></div>
+    <div class="msg bot peerbot"><span class="who"><b>scout</b><span class="chip">STEPHAN'S LAB</span>11:04</span>
+     <div class="act"><div class="sum">Answered on Stephan's lab · 7 commands &amp; tools</div></div>
+     <span class="txt">Two strings wrap at 820 px in German: “Zur Kasse” and the shipping note. The QA notes list both.</span></div>
+    <div class="msg"><span class="who"><b>You</b>11:09 · to <span class="at">@scout</span></span><span class="txt">Thanks, and the Android build?</span>
+     <div class="act"><div class="sum wait">Waiting for Stephan's lab to connect · it runs there</div></div></div>
+   </div>
+   <div class="to">To <span class="pill">@pixel</span><span class="pill">@quill</span><span class="pill">@scout</span><span style="margin-left:auto">no bot picked</span></div>
+   <div class="cbox">
+    <div class="area"></div>
+    <div class="keys"><span class="key">Attach</span><span class="sp"></span><button class="nj-plate btn primary">Post as a note</button></div>
+   </div>
+  </div>
+  <div class="people">
+   <div class="fold" style="border:0;padding:0 10px;min-height:28px">In this room · 5</div>
+   <div class="u"><span class="dot ok"></span><span class="n">You<small>host</small></span><span></span></div>
+   <div class="u"><span class="dot ok"></span><span class="n">Stephan's lab<small>peer · until Jan 11 · 1 of 3 bots</small></span><span class="more">⋯</span></div>
+   <div class="u sel"><span class="dot"></span><span class="n">scout<small>bot of Stephan's lab · runs there · answers everyone</small></span><span class="more">⋯</span></div>
+   <div class="fmenu menu"><span class="o danger">Remove from room…</span></div>
+   <div class="u"><span class="dot"></span><span class="n">pixel<small>ready · answers everyone</small></span><span class="more">⋯</span></div>
+   <div class="u"><span class="dot"></span><span class="n">quill<small>ready · answers only you</small></span><span class="more">⋯</span></div>
+  </div>
+ </div>
+</section>
+
+<div class="label" style="margin-top:20px">5 · INVITE A PEER, WITH BOTS (HOST)</div>
+<section class="dialog">
+ <span class="dtag">Room // Checkout redesign</span>
+ <h3>Invite a paired instance into “Checkout redesign”</h3>
+ <div class="opts2">
+  <div class="orow"><span class="k">Instance</span><span class="select">Stephan's lab ▾</span></div>
+  <div class="orow"><span class="k">Until</span><div class="segs"><span class="seg">7 days</span><span class="seg sel">30 days</span><span class="seg">90 days</span></div></div>
+  <div class="orow"><span class="k">Their bots</span><div class="segs"><span class="seg sel">None</span><span class="seg">Up to 1</span><span class="seg">Up to 3</span></div>
+   <p class="d">Their bots run on their BattleLab, not here. Change it later in their ⋯ menu.</p></div>
+ </div>
+ <div class="dfoot"><button class="nj-plate btn ghost">Cancel</button><button class="nj-plate btn primary">Invite</button></div>
+</section></div>
+
+<div><div class="label">6 · THE BOT'S SESSION ON THE PEER</div>
+<section class="frame"><div class="sect2">
+ <div class="shead"><b>scout</b><span class="chip live">IN A ROOM</span><span class="m">Checkout redesign · hosted by Marcus' BattleLab · <span class="link">open the room</span></span></div>
+ <p class="notes">Turns come from the room. Missions and HQ can't take this session while it is in the room. It asks before every tool; answer here. Typing here is your own message and is not posted to the room.</p>
+ <div class="appr"><b>scout wants to run</b><code>rg -n "Zur Kasse" src/</code><div class="ctl"><button class="nj-plate btn primary">Allow once</button><button class="nj-plate btn ghost">Deny</button></div></div>
+</div></section>
+
+<div class="label" style="margin-top:20px">7 · STATES</div>
+<section class="frame"><div class="talk" style="border:0">
+ <div class="msgs">
+  <div class="msg bot mine"><span class="who"><b>scout</b>11:30<span class="chip warn">NOT POSTED</span></span><span class="txt" style="color:var(--text-2);font-size:12px">Peer side: your access to the room ended while scout worked. Its answer stays in scout's session; nothing was posted.</span></div>
+  <div class="msg"><span class="who"><b>Marcus' BattleLab</b>11:31 · to <span class="at">@scout</span><span class="chip warn">NOT SENT</span></span><span class="txt" style="color:var(--text-2);font-size:12px">Peer side: scout answers only you, so this message started no turn.</span></div>
+  <div class="msg"><span class="who"><b>You</b>11:33 · to <span class="at">@scout</span><span class="chip warn">NOT SENT</span></span><span class="txt" style="color:var(--text-2);font-size:12px">Host side: Stephan's lab took scout out of the room.</span></div>
+  <div class="msg bot mine"><span class="who"><b>scout</b>11:35<span class="chip warn">NOT POSTED</span></span><span class="txt" style="color:var(--text-2);font-size:12px">Peer side: redaction could not run, so the answer was not sent. <span class="link">Post again</span></span></div>
+ </div>
+ <p class="notes" style="padding:0 14px 12px">The host never sees scout's session, folder, engine, tools or approvals: only that it is working, queued, answered or not sent, the answer's text and a count of what it ran.</p>
+</div></section></div>
+
+</div>
+<script src="head.js"></script>

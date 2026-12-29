@@ -1,0 +1,275 @@
+/* Settings → AI → HQ → Contacts (#2634 W3): the Generals package, the brand's own contacts and
+ * the New/Edit form. Nightjar tokens only; the shared field, hint and button styles come from
+ * Settings.module.css. */
+.editor,
+.form {
+  display: grid;
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-5);
+}
+.loading {
+  min-height: 120px;
+}
+.lockline {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: 0;
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--line-strong);
+  background: var(--bg-2);
+  color: var(--text-2);
+  font-size: var(--fs-row);
+}
+.subhead {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  margin: var(--sp-3) 0 0;
+  font: 600 var(--fs-micro) / 1.2 var(--font-mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+.count,
+.meta {
+  font: 500 var(--fs-micro) / 1.2 var(--font-mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+/* The Generals package: its name and what it is, then the switch. */
+.pack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--sp-3);
+  align-items: center;
+  padding: var(--sp-3);
+  border: 1px solid var(--line-strong);
+  background: var(--bg-2);
+}
+.packText {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.packName {
+  font-size: var(--fs-row);
+  color: var(--text-1);
+}
+.packSwitch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 44px;
+  padding-inline: var(--sp-1);
+  color: var(--text-2);
+  font-size: var(--fs-row);
+  cursor: pointer;
+}
+
+/* The brand's contacts: face, who, actions. */
+.list {
+  display: grid;
+  gap: var(--sp-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.row {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) auto;
+  gap: var(--sp-3);
+  align-items: center;
+  padding: var(--sp-2);
+  border: 1px solid var(--line-strong);
+  background: var(--bg-2);
+}
+.face {
+  width: 48px;
+  height: 64px;
+  object-fit: cover;
+  border: 1px solid var(--line);
+}
+.who {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.name {
+  font-size: var(--fs-row);
+  color: var(--text-1);
+  overflow-wrap: anywhere;
+}
+.role {
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.voice {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 400 var(--fs-meta) / 1.4 var(--font-mono);
+  color: var(--text-3);
+  overflow-wrap: anywhere;
+}
+.acts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.mv {
+  min-width: 44px;
+  justify-content: center;
+  padding-inline: 0;
+}
+.mv[aria-disabled="true"] {
+  opacity: 0.4;
+  cursor: default;
+}
+.empty {
+  margin: 0;
+  padding: var(--sp-3);
+  border: 1px dashed var(--line-strong);
+  color: var(--text-2);
+  font-size: var(--fs-row);
+}
+.newrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-3);
+}
+
+/* New / Edit contact: the face and its uploads beside the fields. */
+.formGrid {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: var(--sp-5);
+  align-items: start;
+}
+.media {
+  display: grid;
+  gap: var(--sp-2);
+  align-content: start;
+}
+.bigFace {
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  height: auto;
+  object-fit: cover;
+  border: 1px solid var(--line-strong);
+}
+.upload {
+  position: relative;
+  justify-content: center;
+  cursor: pointer;
+}
+.upload:focus-within {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+.hiddenInput {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 var(--sp-3);
+}
+.field {
+  max-width: none;
+}
+.wide {
+  grid-column: 1 / -1;
+}
+.counter {
+  justify-self: end;
+  font: 400 var(--fs-meta) / 1.4 var(--font-mono);
+  color: var(--text-3);
+}
+.personality {
+  min-height: 140px;
+  resize: vertical;
+  font: inherit;
+  line-height: 1.5;
+}
+/* Cancel and Save stay on screen at the viewport's bottom while the form scrolls. Sticky insets
+ * count from the scroller's content box, so the bar steps over the Settings scroller's bottom
+ * padding (--sp-6) to sit flush on the edge, as Settings → Brand's save bar does. */
+.formActs {
+  position: sticky;
+  bottom: calc(-1 * var(--sp-6));
+  z-index: var(--z-raised);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+  padding: var(--sp-3) 0;
+  border-top: 1px solid var(--hud);
+  background: var(--bg-1);
+}
+
+@media (max-width: 800px) {
+  .row {
+    grid-template-columns: 48px minmax(0, 1fr);
+  }
+  .acts {
+    grid-column: 1 / -1;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+  }
+  /* The pencil alone on a phone; "Edit <name>" stays the accessible name. */
+  .word {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .acts > .mv,
+  .acts > button:has(.word) {
+    min-width: 44px;
+    justify-content: center;
+    padding-inline: 0;
+  }
+  .formGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .media {
+    grid-template-columns: 96px minmax(0, 1fr);
+  }
+  .media > :not(.bigFace) {
+    grid-column: 2;
+  }
+  /* The hints run full width under the face and its buttons, not down a narrow column. */
+  .media > p:not(.bigFace) {
+    grid-column: 1 / -1;
+  }
+  .bigFace {
+    grid-row: 1 / span 4;
+  }
+  /* On a phone, Name and Role come first, then the face and its uploads, then the rest: the
+   * first screen is the contact's identity, not a column of media buttons. */
+  .formGrid {
+    gap: 0;
+  }
+  .fields {
+    display: contents;
+  }
+  .fields > :nth-child(-n + 2) {
+    order: -1;
+  }
+  .media {
+    margin-bottom: var(--sp-4);
+  }
+}

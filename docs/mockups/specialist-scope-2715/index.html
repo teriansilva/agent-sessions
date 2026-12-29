@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Specialist scope (#2715)</title>
+<link rel="stylesheet" href="../../../web/src/tokens.css" /><link rel="stylesheet" href="mock.css" />
+<script>const q=new URLSearchParams(location.search);document.documentElement.dataset.theme=q.get('theme')||'dark';</script>
+</head><body><main class="stage">
+<template id="editor">
+<div class="editor">
+  <h2 class="boardHead">Library // specialists // Reviewer <span class="chip">Scoped</span></h2>
+  <section class="section" aria-labelledby="sp-scope">
+    <h2 id="sp-scope">Scope</h2>
+    <p class="hint">Which MCP servers and which of its agent's built-in tools this specialist gets, applied when it starts. An allowed MCP server keeps all of its own operations: the scope picks servers, it doesn't limit what a server does.</p>
+    <label class="toggle"><input type="checkbox" checked /> Limit MCP servers</label>
+    <div class="grid">
+      <label class="srv"><input type="checkbox" checked /><span><code>forgejo</code><small>Library · enabled in this project</small></span></label>
+      <label class="srv"><input type="checkbox" /><span><code>azure-devops</code><small>Library</small></span></label>
+      <label class="srv"><input type="checkbox" checked /><span><code>battlelab_hq</code><small>BattleLab · report to HQ</small></span></label>
+      <label class="srv"><input type="checkbox" /><span><code>battlelab_memory</code><small>BattleLab · project memory</small></span></label>
+      <label class="srv"><input type="checkbox" /><span><code>battlelab_shelf</code><small>BattleLab · mission deliveries</small></span></label>
+      <label class="srv"><input type="checkbox" /><span><code>battlelab_artifacts</code><small>BattleLab · publish files</small></span></label>
+    </div>
+    <p class="hint">Its own skills always load. Every server not ticked is off, the agent's own configured servers included. Ticking a server never enables it for a project.</p>
+    <label class="toggle"><input type="checkbox" checked /> Limit built-in tools</label>
+    <div class="mode" role="radiogroup" aria-label="How the list reads">
+      <label class="on"><input type="radio" name="m" checked /> Allow only the ticked</label>
+      <label><input type="radio" name="m" /> Block the ticked</label>
+    </div>
+    <div class="grid">
+      <label class="cls"><input type="checkbox" /><span>Shell<small>Run commands</small></span></label>
+      <label class="cls"><input type="checkbox" checked /><span>Read files<small>Read, search</small></span></label>
+      <label class="cls"><input type="checkbox" /><span>Write files<small>Edit, write, worktrees</small></span></label>
+      <label class="cls"><input type="checkbox" /><span>Web<small>Fetch, search</small></span></label>
+      <label class="cls"><input type="checkbox" /><span>Subagents<small>Tasks, agents, schedules</small></span></label>
+    </div>
+    <p class="sumline">MCP servers: <code>battlelab_hq</code>, <code>forgejo</code> · built-in tools: read files · unavailable: shell, write files, web, subagents</p>
+  </section>
+</div>
+</template>
+<template id="refused">
+<div class="editor">
+  <section class="section"><h2>Scope</h2>
+  <p class="warn" role="alert">Codex can't enforce a scope: choose an agent that can (Claude Code, Claude API), or remove the scope.</p>
+  </section>
+</div>
+</template>
+<template id="states">
+<div class="editor">
+  <section class="section"><h2>Scope</h2>
+    <label class="toggle"><input type="checkbox" /> Limit MCP servers</label>
+    <label class="toggle"><input type="checkbox" /> Limit built-in tools</label>
+    <p class="sumline">Unrestricted: every MCP server enabled for its project and every built-in tool its agent offers</p>
+  </section>
+  <section class="section"><h2>Scope</h2>
+    <label class="toggle"><input type="checkbox" checked /> Limit MCP servers</label>
+    <p class="hint">None ticked.</p>
+    <p class="sumline">No MCP servers: only its own skills · every built-in tool</p>
+  </section>
+  <section class="section"><h2>Card</h2>
+    <div class="cls" style="justify-content:space-between"><span><b>Reviewer</b><small>Claude API · opus · v3</small></span><span class="chip">Scoped</span></div>
+  </section>
+</div>
+</template>
+<template id="rail">
+<div class="rail">
+  <div class="railHead"><span>Scope</span><span>Reviewer · v3</span></div>
+  <ul class="rows">
+    <li class="row"><span class="k">MCP servers</span><span class="name">battlelab_hq, forgejo</span></li>
+    <li class="row"><span class="k">Built-in tools</span><span>Read files</span></li>
+    <li class="row"><span class="k">Unavailable built-in tools</span><span>Shell, write files, web, subagents</span></li>
+  </ul>
+  <div class="railHead"><span>MCP servers</span><span>Calls</span></div>
+  <ul class="rows">
+    <li class="row"><span class="led"></span><span class="name">battlelab_skills</span><span class="word">Connected</span><span>2</span></li>
+    <li class="row"><span class="led"></span><span class="name">battlelab_hq</span><span class="word">Connected</span><span>1</span></li>
+    <li class="row"><span class="led"></span><span class="name">forgejo</span><span class="word">Connected</span><span>7</span></li>
+  </ul>
+</div>
+</template>
+<script>
+const b=q.get('board')||'editor';
+document.querySelector('.stage').innerHTML='<p class="note">#2715 mockup · '+b+' · '+document.documentElement.dataset.theme+'</p>'+document.getElementById(b).innerHTML;
+</script>
+</main></body></html>

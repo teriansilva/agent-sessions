@@ -1,0 +1,28 @@
+# The bundled mailbox connector (#2869): the folders the Commander ticks, read-only, over IMAP.
+# Offered only while `kinds.MAIL_APPROVED`. Every value is a member of a set in
+# connectors/kinds.py; an unknown field anywhere refuses it.
+contract = 1
+
+[identity]
+id = "imap"
+label = "Mailbox"
+publisher = "battlelab"
+version = "1"
+category = "mail"
+
+[adapter]
+kind = "imap"
+
+[origin]
+mode = "operator"
+
+[auth]
+kind = "basic"
+scheme = "Basic"
+scopes = ["app-password"]
+
+[capabilities]
+read = ["mail_folders", "messages", "attachments"]
+
+[docs]
+setup = "Enter your provider's IMAP server as imaps://host (port 993) or imap://host (port 143, STARTTLS), the account you sign in with, and an app password made for BattleLab so you can revoke it on its own. The password opens the whole mailbox, so BattleLab reads only the folders you tick. Best: make a folder for HQ and a mail rule that moves the right mail there."

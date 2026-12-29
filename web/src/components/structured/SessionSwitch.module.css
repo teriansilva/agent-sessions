@@ -1,0 +1,118 @@
+/* Properties → Session → Run on (#2588): the session's account, model and reasoning effort, and
+ * the one Switch… action. The selects are the new-session form's (44px, square, the theme's
+ * colour-scheme); status colour only on state. */
+.head {
+  margin: var(--sp-3) 0 var(--sp-2);
+}
+.fields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+/* The micro mono label, as the Properties rows' and the new-session form's. */
+.label {
+  font: 600 var(--fs-micro) / 1.2 var(--font-mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+.field select {
+  min-height: 44px;
+  width: 100%;
+  min-width: 0;
+  padding: 0 var(--sp-3);
+  border: 1px solid var(--border);
+  border-radius: 0;
+  background: var(--bg-2);
+  color: var(--text-1);
+  font-family: var(--font-mono);
+  font-size: var(--fs-row);
+  color-scheme: inherit;
+  cursor: pointer;
+  transition: border-color var(--t-fast) var(--ease-out);
+}
+.field select:hover:not(:disabled) {
+  border-color: var(--hud-dim);
+}
+.field select:focus-visible {
+  border-color: var(--hud);
+  outline: 2px solid var(--accent-text);
+  outline-offset: -3px;
+}
+.field select:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+/* A client that offers no switch: the value it runs on, and why, in the row's text. */
+.fixed {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 32px;
+  justify-content: center;
+  font-size: var(--fs-meta);
+  line-height: 1.4;
+  color: var(--text-1);
+  overflow-wrap: anywhere;
+}
+.why {
+  color: var(--text-2);
+}
+.status {
+  margin-left: var(--sp-2);
+  color: var(--text-2);
+}
+.note {
+  margin: var(--sp-2) 0 0;
+  font-size: var(--fs-meta);
+  line-height: 1.4;
+  color: var(--text-2);
+}
+.error {
+  margin: var(--sp-2) 0 0;
+  font-size: var(--fs-meta);
+  line-height: 1.4;
+  color: var(--danger-text);
+}
+.done {
+  margin: var(--sp-2) 0 0;
+  font-size: var(--fs-meta);
+  line-height: 1.4;
+  color: var(--text-1);
+}
+.switch {
+  width: 100%;
+  min-height: 44px;
+  margin-top: var(--sp-2);
+  justify-content: center;
+}
+.confirm {
+  margin-top: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--hud-dim);
+  border-left: 3px solid var(--hud);
+  background: var(--bg-2);
+  font-size: var(--fs-meta);
+  line-height: 1.45;
+  color: var(--text-1);
+}
+.confirm p {
+  margin: 0 0 var(--sp-2);
+  overflow-wrap: anywhere;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+.actions > button {
+  flex: 1 1 120px;
+  min-height: 44px;
+  justify-content: center;
+}

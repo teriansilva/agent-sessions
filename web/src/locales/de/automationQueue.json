@@ -1,0 +1,22 @@
+{
+  "queued": "Wartet auf einen freien Platz",
+  "tryAgain": "Wartet auf einen neuen Versuch",
+  "kept": "Aufbewahrt, bis die Automation wieder läuft",
+  "waitSince": "{wait} · seit {time}",
+  "line": "{wait} · seit {time} · {place} in der Warteschlange",
+  "outcome": "{wait} · {place} in der Warteschlange",
+  "notice.paused": "Das Ereignis kam, während die Automation pausiert war oder auf deine Freigabe wartete. Es wird aufbewahrt und startet von selbst, wenn die Automation wieder läuft; ein neueres Ereignis für dasselbe Element ersetzt es.",
+  "notice.retry": "Für dieses Ereignis hat noch nichts begonnen. Es startet von selbst.",
+  "notice.retryWhy": "Für dieses Ereignis hat noch nichts begonnen ({detail}). Es startet von selbst.",
+  "notice.concurrency": "der vorherige Lauf dieser Automation arbeitet noch",
+  "notice.storeUnread": "etwas, das sie zum Start braucht, konnte nicht gelesen werden",
+  "notice.full": "jeder Platz ist belegt",
+  "notice.slot": "{what}. Dieser Schritt startet von selbst, sobald ein Platz frei wird; nichts ist fehlgeschlagen.",
+  "notice.store": "{what}. Dieser Schritt startet von selbst, sobald das gelesen werden kann; nichts ist fehlgeschlagen.",
+  "header": "{n} in der Warteschlange · warten auf einen freien Platz",
+  "reserve.poolAll": "Hier können nur Automationen starten: der ganze Pool von {max} ist für sie reserviert.",
+  "reserve.sessionsAll": "Nur Automationen können Sitzungen starten: alle {max} sind für sie reserviert.",
+  "reserve.help": "Andere Starts können {free} von {max} nutzen; Automationen können jeden freien Platz nutzen.",
+  "reserve.overPool": "Die Reserve kann nicht größer sein als das Pool-Limit ({max}).",
+  "reserve.overSessions": "Die Reserve kann nicht größer sein als das Sitzungslimit ({max})."
+}

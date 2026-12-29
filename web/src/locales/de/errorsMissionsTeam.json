@@ -1,0 +1,7 @@
+{
+  "assemble.noStep": "kein Schritt ließ sich zuweisen; es wurde nichts geschrieben",
+  "assemble.nothingAssignable": "kein Schritt ließ sich zuweisen ({text}); es wurde nichts geschrieben",
+  "assemble.tooLarge": "dieser Plan braucht mehr als {budget} Suchschritte zum Zusammenstellen; es wurde nichts geschrieben. Weise einige Schritte von Hand zu und stelle dann den Rest zusammen",
+  "route.teamChanged": "das Team, das hier zusammengestellt würde, ist nicht das erwartete: Der Pool hat sich geändert; lies den Plan neu. Es wurde nichts geschrieben",
+  "route.teamChangedBecause": "das Team, das hier zusammengestellt würde, ist nicht das erwartete: Der Pool hat sich geändert ({reason}); lies den Plan neu. Es wurde nichts geschrieben"
+}

@@ -1,0 +1,15 @@
+{
+  "caption.reported": "vom Agenten gemeldet",
+  "caption.resets": "wird {when} zurückgesetzt",
+  "caption.plan": "Plan {plan}",
+  "caption.usedOf": "{used} von {limit} Tokens",
+  "caption.used": "{used} Tokens",
+  "caption.lastDays": "letzte {days} Tage",
+  "caption.setLimit": "setz ein Limit, um es zu verfolgen",
+  "caption.countedByYou": "von dir gezählt",
+  "caption.none": "dieser Agent meldet keine Nutzung – setz ein Limit und einen Zähler, um sie zu verfolgen",
+  "stale.notAsked": "noch nicht abgefragt",
+  "stale.minutesAgo": "vor {n} Min.",
+  "stale.hoursAgo": "vor {n} Std.",
+  "stale.lastGood": "letzte gültige Zahlen, {age} – {error}"
+}

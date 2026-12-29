@@ -1,0 +1,22 @@
+{
+  "queued": "Queued for a free slot",
+  "tryAgain": "Waiting to try again",
+  "kept": "Kept until the automation runs again",
+  "waitSince": "{wait} · since {time}",
+  "line": "{wait} · since {time} · {place} in line",
+  "outcome": "{wait} · {place} in line",
+  "notice.paused": "The event arrived while the automation was paused or waiting for your approval. It is kept and starts on its own when the automation runs again; a newer event for the same item replaces it.",
+  "notice.retry": "Nothing has started for this event yet. It starts on its own.",
+  "notice.retryWhy": "Nothing has started for this event yet ({detail}). It starts on its own.",
+  "notice.concurrency": "the previous run of this automation is still working",
+  "notice.storeUnread": "something it needs to start could not be read",
+  "notice.full": "every slot is taken",
+  "notice.slot": "{what}. This step starts on its own as soon as a slot frees; nothing has failed.",
+  "notice.store": "{what}. This step starts on its own once that can be read; nothing has failed.",
+  "header": "{n} queued · waiting for a free slot",
+  "reserve.poolAll": "Only automations can start here: the whole pool of {max} is reserved for them.",
+  "reserve.sessionsAll": "Only automations can start sessions: all {max} are reserved for them.",
+  "reserve.help": "Other starts can use {free} of {max}; automations can use any free slot.",
+  "reserve.overPool": "The reserve can't be more than the pool limit ({max}).",
+  "reserve.overSessions": "The reserve can't be more than the session limit ({max})."
+}

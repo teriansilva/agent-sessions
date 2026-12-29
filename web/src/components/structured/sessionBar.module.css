@@ -1,0 +1,75 @@
+/* A closable bar in an API session's pane: the memory warning and the taken-over line. On a phone
+ * it is ONE line, so the conversation keeps the screen: its short words show, the full sentence
+ * stays for screen readers. Every control keeps the 44px touch target. */
+.close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  min-height: 44px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.close:hover {
+  color: var(--text);
+}
+.close:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -3px;
+}
+.short {
+  display: none;
+}
+@media (max-width: 560px) {
+  .row.row {
+    flex-wrap: nowrap;
+    gap: 0 var(--sp-1);
+    padding-block: 0;
+    padding-right: 0;
+  }
+  .row.row > :first-child {
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .row b {
+    letter-spacing: 0.02em;
+  }
+  .long {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+  .short {
+    display: inline;
+  }
+  /* The bar's action reads as text, not as the screen's main button. */
+  .row .action.action {
+    --nj-face: transparent;
+    --nj-edge: transparent;
+    flex: none;
+    min-width: 44px;
+    min-height: 44px;
+    margin: 0;
+    padding: 0 var(--sp-2);
+    border: 0;
+    background: transparent;
+    color: var(--accent-text);
+    font-family: inherit;
+    font-size: var(--fs-meta);
+    font-weight: 600;
+    letter-spacing: 0;
+    text-transform: none;
+    white-space: nowrap;
+  }
+}

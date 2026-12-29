@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+"""Cut from a reviewed signed tag on the operator's machine. No CI signing key."""
+# Fixed build tools from the operator environment. Arguments are separate argv elements.
+# ruff: noqa: S603, S607
+
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import tomllib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+DESKTOP = ROOT / "desktop"
+NAMES = ("BattleLabApp.exe", "BattleLab.tar.gz")
+URL = "https://battlelabos.com/download/windows"
+CLI = "2.13.1"
+GATE = ("verify-release-tag", "release-signers", "release-trust.json")
+
+
+def require(condition, reason):
+    if not condition:
+        raise SystemExit(reason)
+
+
+def digest(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def preflight(version):
+    require(
+        re.fullmatch(r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)", version),
+        "Expected stable version X.Y.Z",
+    )
+    for package in ("app", "setup"):
+        found = tomllib.loads((DESKTOP / package / "Cargo.toml").read_text())["package"]["version"]
+        require(found == version, f"{package} version does not match the tag")
+    require(
+        (DESKTOP / "update.pub").read_text().strip(),
+        "No desktop public key enrolled. Dev builds only.",
+    )
+
+
+def verify_tag(tag, root=ROOT):
+    """Refuse a tag the reviewed release authority did not sign.
+
+    The verifier, the signers and the trust record come from the protected main on the forge,
+    never from this checkout: it is the tag's own tree, whose signer list the tag's author
+    supplied (the reasoning in deploy-prod.yml). Both refspecs name their destination, because a
+    tag checkout's configured refspec is narrow.
+    """
+    git = ["git", "-C", str(root)]
+    subprocess.run(
+        [
+            *git,
+            "fetch",
+            "-q",
+            "--force",
+            "origin",
+            f"refs/tags/{tag}:refs/tags/{tag}",
+            "refs/heads/main:refs/remotes/origin/main",
+        ],
+        check=True,
+    )
+    with tempfile.TemporaryDirectory(prefix="desktop-gate-") as work:
+        gate = [Path(work) / name for name in GATE]
+        for path in gate:
+            show = [*git, "show", f"refs/remotes/origin/main:scripts/{path.name}"]
+            path.write_bytes(subprocess.check_output(show))
+        verifier, signers, trust = map(str, gate)
+        verified = subprocess.run(
+            ["sh", verifier, tag, "--signers", signers, "--trust", trust], cwd=root, check=False
+        )
+        require(verified.returncode == 0, f"{tag} is not signed by a trusted release key")
+    require(
+        subprocess.check_output([*git, "rev-parse", "HEAD"])
+        == subprocess.check_output([*git, "rev-parse", f"refs/tags/{tag}^{{commit}}"]),
+        "Check out the signed tag",
+    )
+
+
+def require_newer(version, publish):
+    require(
+        publish.is_dir() and not (publish / version).exists(),
+        "Expected an unused version in the Windows download root",
+    )
+    feed = publish / "latest.json"
+    if feed.exists():
+        previous = json.loads(feed.read_text())["version"]
+        require(
+            tuple(map(int, previous.split("."))) < tuple(map(int, version.split("."))),
+            "Refusing an older or equal cut",
+        )
+
+
+def promote(version, staging, latest, publish):
+    """Install the version directory and point the feed at it, one cut at a time.
+
+    The lock is on the download root itself, so every cut into it shares it. The version check
+    that counts is this one: another cut may have published while this one was building.
+    """
+    root = os.open(publish, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(root, fcntl.LOCK_EX)
+        require_newer(version, publish)
+        staging.rename(publish / version)
+        latest.replace(publish / "latest.json")
+    finally:
+        os.close(root)
+
+
+def cut(version, inputs, publish):
+    # Only the standalone, pinned signer receives the signing environment.
+    keys = {k: os.environ.pop(k) for k in list(os.environ) if k.startswith("TAURI_SIGNING_")}
+    require(
+        keys.get("TAURI_SIGNING_PRIVATE_KEY") and keys.get("TAURI_SIGNING_PRIVATE_KEY_PASSWORD"),
+        "Load the desktop key and password from operator custody for this process only",
+    )
+    os.chdir(DESKTOP)
+    signer = shutil.which("cargo-tauri")
+    require(
+        signer
+        and subprocess.check_output([signer, "--version"], text=True).strip().split()[-1] == CLI,
+        f"Install the pinned tauri-cli {CLI}",
+    )
+    verify_tag("desktop-v" + version)
+    require(not subprocess.check_output(["git", "status", "--porcelain"]), "Use a clean checkout")
+    checks = (inputs / "SHA256SUMS").read_text().splitlines()
+    require(len(checks) == 2, "Expected exactly two release inputs")
+    require_newer(version, publish)  # Early, before the build. promote() decides.
+
+    def sign(path):
+        subprocess.run(
+            [signer, "signer", "sign", "--app-version", version, str(path)],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            env={**os.environ, **keys},
+        )
+        return Path(str(path) + ".sig").read_text().strip()
+
+    with tempfile.TemporaryDirectory(dir=publish, prefix=".desktop-") as work:
+        staging = Path(work) / version
+        staging.mkdir()
+        for name in NAMES:
+            source = inputs / name
+            require(source.is_file() and not source.is_symlink(), "Invalid input")
+            shutil.copyfile(source, staging / name)
+            require(f"{digest(staging / name)}  {name}" in checks, f"{name} checksum failed")
+        app, image = (staging / name for name in NAMES)
+        sig = sign(app)
+        options = dict(
+            BL_APP_SIG=sig,
+            BL_IMAGE_SIG=sign(image),
+            BL_SIGNED_CUT="1",
+            BL_APP_SHA=digest(app),
+            BL_IMAGE_SHA=digest(image),
+            BL_SIZES=f"{app.stat().st_size},{image.stat().st_size}",
+            # The BattleLab release the inputs bundle, decided for this same clean checkout the
+            # way desktop/build.sh decided it. Empty when the tag is not on a release commit.
+            BL_RELEASE=subprocess.check_output([DESKTOP / "release-version"], text=True).strip(),
+        )
+        target = "x86_64-pc-windows-msvc"
+        subprocess.run(
+            [
+                "../web/node_modules/.bin/vite",
+                "build",
+                "ui",
+                "--outDir",
+                "../build/ui",
+                "--emptyOutDir",
+            ],
+            check=True,
+        )
+        subprocess.run(
+            [
+                "cargo",
+                "xwin",
+                "build",
+                "--release",
+                "--locked",
+                "--target",
+                target,
+                "-p",
+                "battlelab-setup",
+            ],
+            check=True,
+            env={**os.environ, **options},
+        )
+        setup = staging / "BattleLabSetup.exe"
+        with setup.open("xb") as dst:
+            for file in (Path("target") / target / "release" / "battlelab-setup.exe", app, image):
+                with file.open("rb") as src:
+                    shutil.copyfileobj(src, dst)
+        sign(setup)
+        subprocess.run(
+            ["cargo", "run", "--locked", "--bin", "verify-desktop", "--", version, str(staging)],
+            check=True,
+        )
+        latest = {
+            "version": version,
+            "platforms": {
+                "windows-x86_64": {"url": f"{URL}/{version}/{app.name}", "signature": sig}
+            },
+            "setup": f"{URL}/{version}/{setup.name}",
+            "sha256": digest(setup),
+        }
+        tmp = Path(work) / "latest.json"
+        tmp.write_text(json.dumps(latest, indent=2) + "\n")
+        promote(version, staging, tmp, publish)
+        print(f"Published {version} to {publish}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--preflight", action="store_true")
+    parser.add_argument("version")
+    parser.add_argument("--inputs", type=Path)
+    parser.add_argument("--publish", type=Path)
+    args = parser.parse_args()
+    preflight(args.version)
+    if not args.preflight:
+        require(args.inputs and args.publish, "Specify --inputs and --publish")
+        cut(args.version, args.inputs.resolve(), args.publish.resolve())

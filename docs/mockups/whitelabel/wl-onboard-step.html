@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en" data-brand="stock">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Onboarding · Your brand step (white-label mockup, #2551)</title>
+<link rel="stylesheet" href="mock.css">
+<style>
+  .ob-pane .grid2 { margin-top: 16px; }
+  .logos { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .lg { display: grid; gap: 6px; padding: 8px; border: 1px solid var(--line-strong); background: var(--bg-2); min-width: 0; }
+  .lg .th { height: 48px; display: flex; align-items: center; justify-content: center; border: 1px solid var(--line); background: var(--bg-0); }
+  .lg .th img { max-height: 20px; max-width: 90%; }
+  .lg .th.sq img { max-height: 32px; }
+  .lg .k { font: 500 var(--fs-micro) / 1.2 var(--font-mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-2); }
+  .lg .ok { display: flex; align-items: center; gap: 4px; font: 400 var(--fs-meta) / 1.2 var(--font-mono); color: var(--ok-text); }
+  .lg.empty { border-style: dashed; }
+  .lg.empty .th { color: var(--text-3); font-size: var(--fs-meta); gap: 6px; }
+  .acc { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: flex-end; }
+  .accp { display: grid; gap: 4px; }
+  .pair { display: flex; gap: 8px; }
+  .pair .nj-field { width: 120px; }
+  .acc .m { font: 500 var(--fs-micro) / 1.2 var(--font-mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-3); }
+  .sw { width: 44px; height: 44px; border: 1px solid var(--line-strong); flex: none; }
+  .acc .res { display: flex; gap: 6px; align-items: center; min-height: 44px; font-size: var(--fs-meta); color: var(--text-2); }
+  .more { margin: 14px 0 0; font-size: var(--fs-row); color: var(--text-2); }
+  .more svg { vertical-align: -2px; margin-right: 4px; }
+  .more a { color: var(--accent-text); text-decoration: underline; text-underline-offset: 3px; }
+  .mt { margin-top: 14px; }
+  .src { padding: 10px 12px 12px; border-left: 2px solid var(--hud); background: var(--hud-tint); }
+  .lock { display: flex; gap: 6px; align-items: flex-start; font-size: var(--fs-meta); line-height: 1.45; color: var(--text-2); }
+  .lock svg { color: var(--text-3); margin-top: 2px; }
+  @media (max-width: 800px) {
+    .logos { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .accp { flex: 1 1 100%; }
+    .pair .nj-field { flex: 1; width: auto; }
+    .ob-foot .bp { flex: 1 0 100%; order: -1; }
+    .ob-foot .bg { flex: 1; }
+    .ob-foot .grow { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="ob-scrim">
+  <div class="ob-card nj-frame">
+    <div class="ob-bar">
+      <span class="ob-brand">BATTLE<b>LAB</b></span>
+      <span class="ob-tag">SETUP // STEP 2 OF 5</span>
+      <span class="ob-x"><i data-i="x"></i></span>
+    </div>
+    <div class="ob-body">
+      <nav class="ob-rail">
+        <span class="ob-railHead">SETUP</span>
+        <span class="ob-step done"><span class="ob-dot"><i data-i="check" class="sm"></i></span>Secure</span>
+        <span class="ob-step cur"><span class="ob-dot">2</span>Your brand<span class="new">NEW</span></span>
+        <span class="ob-step"><span class="ob-dot">3</span>Agents</span>
+        <span class="ob-step"><span class="ob-dot">4</span>AI</span>
+        <span class="ob-step"><span class="ob-dot">5</span>First workflow</span>
+      </nav>
+      <div class="ob-pane">
+        <h2 class="ob-h2">Your brand</h2>
+        <p class="ob-desc">Name this deck and give it your logo and colour. White-label edition only; you can skip this and change everything later. A new name needs a source link.</p>
+        <div class="grid2">
+          <label class="fld"><span class="nj-label">Product name</span><input class="nj-field" value="Northwind Ops"></label>
+          <label class="fld"><span class="nj-label">Short name</span><input class="nj-field" value="Northwind"></label>
+        </div>
+        <div class="fld mt src"><span class="nj-label">Source code <span class="req">// required once renamed</span></span><input class="nj-field" value="https://git.northwind-ops.example/ops"><span class="lock"><i data-i="lock" class="sm"></i>AGPL: a renamed deck links to the source it runs, with your changes. This link always shows.</span></div>
+        <div class="fld mt"><span class="nj-label">Logo <span class="opt">// SVG or PNG, ≤256 KB</span></span>
+          <div class="logos">
+            <div class="lg"><span class="th" data-theme-scope="dark"><img src="nw-lockup-dark.svg" alt=""></span><span class="k">Dark ground</span><span class="ok"><i data-i="check" class="sm"></i>4 KB</span></div>
+            <div class="lg"><span class="th" data-theme-scope="light"><img src="nw-lockup-light.svg" alt=""></span><span class="k">Light ground</span><span class="ok"><i data-i="check" class="sm"></i>4 KB</span></div>
+            <div class="lg empty"><span class="th"><i data-i="upload" class="sm"></i>Upload</span><span class="k">Square mark</span><span class="nj-hint">Made from the lockup if empty.</span></div>
+          </div>
+        </div>
+        <div class="fld mt"><span class="nj-label">Accent colour</span>
+          <div class="acc">
+            <span class="accp"><span class="m">Dark</span><span class="pair"><span class="sw" style="background: #2ec4b6"></span><input class="nj-field is-mono" value="#2ec4b6"></span></span>
+            <span class="accp"><span class="m">Light</span><span class="pair"><span class="sw" style="background: #0f8b80"></span><input class="nj-field is-mono" value="#0f8b80"></span></span>
+            <span class="res"><span class="nj-stamp is-ok">AA ✓</span>both modes</span>
+          </div>
+        </div>
+        <p class="more"><i data-i="settings" class="sm"></i>More in <a>Settings → Brand</a>: tagline, links, link preview, wording.</p>
+        <div class="ob-foot">
+          <span class="bg nj-plate">Skip</span>
+          <span class="grow"></span>
+          <span class="bg nj-plate"><i data-i="arrow-left" class="sm"></i>Back</span>
+          <span class="bp nj-plate">Next <i data-i="arrow-right" class="sm"></i></span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="mock.js"></script>
+</body>
+</html>

@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en" data-brand="partner">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HQ · New contact (white-label mockup, #2551)</title>
+<link rel="stylesheet" href="mock.css">
+<style>
+  html, body { height: 100%; overflow: hidden; }
+  .behind { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; }
+  .scrim { position: fixed; inset: 0; background: var(--scrim); display: flex; align-items: center; justify-content: center; padding: var(--sp-5); }
+  /* HudDialog: the panel chrome on one element, fixed width (no stretching). */
+  .dlg { --nj-face: var(--bg-1); --nj-edge: color-mix(in srgb, var(--hud) 70%, transparent); width: 840px; max-width: 100%; box-shadow: var(--shadow-dialog); }
+  .dlg-head { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-3) var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--line); }
+  .dlg-head .t { font: 600 var(--fs-title) / 1.2 var(--font-display); letter-spacing: 0.14em; text-transform: uppercase; }
+  .dlg-head .x { margin-left: auto; }
+  .dlg-body { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: var(--sp-5); padding: var(--sp-4); }
+  .portrait { display: grid; gap: var(--sp-2); align-content: start; }
+  .portrait { min-width: 0; }
+  .portrait img { width: 210px; aspect-ratio: 3 / 4; display: block; border: 1px solid var(--line-strong); }
+  .portrait .bg { width: 100%; }
+  .form { display: grid; gap: var(--sp-3); min-width: 0; }
+  textarea.nj-field { min-height: 132px; line-height: 1.5; font-size: var(--fs-row); }
+  .tok { font-family: var(--font-mono); color: var(--hud-text); }
+  .voice { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr); gap: var(--sp-3); align-items: start; }
+  .speed { display: grid; gap: 6px; }
+  .track { position: relative; height: 44px; display: flex; align-items: center; }
+  .track .g { flex: 1; display: flex; gap: 2px; }
+  .track .g i { flex: 1; height: 8px; background: var(--hud); }
+  .track .g i.e { background: var(--line-strong); }
+  .track .v { margin-left: var(--sp-2); font: 600 var(--fs-meta) / 1 var(--font-mono); color: var(--text-1); }
+  .play { display: inline-flex; align-items: center; gap: 6px; }
+  .dlg-foot { display: flex; gap: var(--sp-2); justify-content: flex-end; padding: var(--sp-3) var(--sp-4); border-top: 1px solid var(--line); }
+  .callsign { padding: 0; }
+  .disclose { display: flex; gap: 6px; align-items: flex-start; color: var(--text-1); }
+  .disclose svg { color: var(--hud-text); margin-top: 2px; }
+  @media (max-width: 800px) {
+    .scrim { align-items: flex-end; padding: 0; }
+    /* The sheet is a column: head and actions stay put, only the body scrolls (a short phone). */
+    .dlg { width: 100%; max-height: 94dvh; display: flex; flex-direction: column; }
+    .dlg-head, .dlg-foot { flex: none; }
+    .dlg-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); padding: var(--sp-3); }
+    .dlg-foot { position: sticky; bottom: 0; background: var(--bg-1); }
+    .portrait { grid-template-columns: 96px minmax(0, 1fr); align-items: start; }
+    .portrait img { width: 96px; grid-row: span 3; }
+    .voice { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .voice > :first-child { grid-column: 1 / -1; }
+    .dlg-foot .bg { flex: 1; }
+    .dlg-foot .bp { flex: 1.7; padding: 6px 10px; white-space: nowrap; }
+    .portrait .disclose { grid-column: 1 / -1; }
+  }
+</style>
+</head>
+<body>
+<iframe class="behind" id="behind" tabindex="-1" aria-hidden="true"></iframe>
+<div class="scrim">
+  <div class="dlg nj-frame" role="dialog" aria-label="New contact">
+    <div class="dlg-head">
+      <span class="nj-callsign"><span class="nj-notch"></span><span class="nj-title">HQ</span>// <span class="nj-value">NEW CONTACT</span></span>
+      <span class="bg bi compact nj-plate x"><i data-i="x"></i></span>
+    </div>
+    <div class="dlg-body">
+      <div class="portrait">
+        <img src="placeholder-portrait.svg" alt="No portrait yet">
+        <span class="bg compact nj-plate"><i data-i="image" class="sm"></i>Upload image</span>
+        <span class="bg compact nj-plate"><i data-i="video" class="sm"></i>Upload looping video</span>
+        <span class="nj-hint">Image: JPEG, PNG or WebP, 3:4, ≤2 MB. Video optional: MP4 or WebM, muted loop, ≤8 MB.</span>
+        <span class="nj-hint disclose"><i data-i="eye" class="sm"></i>Shown wherever this contact speaks, including shared rooms and public links.</span>
+      </div>
+      <div class="form">
+        <div class="grid2">
+          <label class="fld"><span class="nj-label">Name</span><input class="nj-field" value="Sam"></label>
+          <label class="fld"><span class="nj-label">Role</span><input class="nj-field" value="Project coordinator"><span class="nj-hint">Shown under the name in the gallery.</span></label>
+        </div>
+        <label class="fld"><span class="nj-label">Personality</span>
+          <textarea class="nj-field">You are {name}, a calm and capable assistant for {user}. You are friendly, direct and precise. You say what you know, what you infer and what you are unsure of. You keep answers short unless asked for detail, and you never invent facts, people or results.</textarea>
+          <span class="nj-hint">This text is the contact's character. Facts, tools and approvals always follow HQ's own rules. <span class="tok">{name}</span> and <span class="tok">{user}</span> are filled in for you.</span>
+        </label>
+        <div class="voice">
+          <label class="fld"><span class="nj-label">Voice</span>
+            <span class="sel"><select class="nj-field"><option>Florian · de-DE</option></select><i data-i="chevron-down" class="sm"></i></span>
+            <span class="nj-hint">From your speech server. Without one: Woman / Man fallback.</span>
+          </label>
+          <label class="fld"><span class="nj-label">Speaking style</span>
+            <span class="sel"><select class="nj-field"><option>Calm</option></select><i data-i="chevron-down" class="sm"></i></span>
+            <span class="nj-hint">Neutral · Calm · Cheerful · Serious</span>
+          </label>
+          <div class="fld speed"><span class="nj-label">Speed</span>
+            <div class="track"><span class="g"><i></i><i></i><i></i><i></i><i></i><i class="e"></i><i class="e"></i><i class="e"></i><i class="e"></i></span><span class="v">1.1×</span></div>
+          </div>
+        </div>
+        <span class="play bg compact nj-plate" style="justify-self: start"><i data-i="volume-2" class="sm"></i>Hear a sample</span>
+      </div>
+    </div>
+    <div class="dlg-foot">
+      <span class="bg nj-plate">Cancel</span>
+      <span class="bp nj-plate"><i data-i="plus" class="sm"></i>Create contact</span>
+    </div>
+  </div>
+</div>
+<script>document.getElementById("behind").src = "wl-contacts.html" + location.search;</script>
+<script src="mock.js"></script>
+</body>
+</html>

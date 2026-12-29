@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>New project on one screen</title>
+<link rel="stylesheet" href="../../../web/src/tokens.css">
+<link rel="stylesheet" href="mock.css">
+<script>
+const q = new URLSearchParams(location.search);
+document.documentElement.dataset.theme = q.get("theme") || "dark";
+addEventListener("DOMContentLoaded", () => { if (q.get("mobile")) document.body.classList.add("mobile"); });
+</script>
+</head>
+<body>
+<h1>WORKFLOWS P3 — NEW PROJECT ON ONE SCREEN, THEN A WORKFLOW</h1>
+<p class="sub">New project goes from eight steps to one screen (name and folder) followed by the workflow picker. Colour, session defaults and the default-project switch are folded under More options and stay on the project’s page; a playbook is attached on the project’s Playbook tab.</p>
+<div class="board">
+<section>
+<p class="label">1 · THE ONE SCREEN (name and folder; everything else has a default)</p>
+<div class="frame"><div class="mhead"><b>New project</b></div><div class="rail"><span class="cur"><i>1</i><b>Project</b></span><span class=""><i>2</i><b>Workflow</b></span></div><div class="body">
+<label class="q"><span>Project name</span><span class="in">Payments API</span></label>
+<div class="q"><span>Folder</span><div class="seg"><span class="on">New folder</span><span>Existing folder</span><span>Clone a repository</span></div></div>
+<div class="q"><span>Parent folder</span><div class="row"><span class="in mono">~/BattleLab</span><span class="btn">Change…</span></div></div>
+<label class="q"><span>Folder name</span><span class="in mono">payments-api</span></label>
+<p class="lead"><code>~/BattleLab/payments-api</code> · created when you create the project</p>
+<div class="adv">More options: colour, session defaults, default project</div>
+<div class="acts"><span class="btn quiet l">Cancel</span><span class="btn primary">Create project</span></div></div></div>
+</section>
+<section>
+<p class="label">2 · MORE OPTIONS OPEN (all optional; the same controls as on the project’s page)</p>
+<div class="frame"><div class="mhead"><b>New project</b></div><div class="rail"><span class="cur"><i>1</i><b>Project</b></span><span class=""><i>2</i><b>Workflow</b></span></div><div class="body">
+<div class="adv open">More options: colour, session defaults, default project</div>
+<div class="q"><span>Colour</span><div class="row"><span class="in"><span class="dot"></span>&nbsp; Teal, picked for you</span><span class="btn">Change…</span></div></div>
+<div class="q"><span>New sessions start with</span><span class="in sel">Global default (Claude Code, API)</span></div>
+<div class="opt box"><i></i><span>Make this my default project for new sessions</span></div>
+<p class="lead">A playbook is attached afterwards, on the project’s Playbook tab.</p>
+<div class="acts"><span class="btn quiet l">Cancel</span><span class="btn primary">Create project</span></div></div></div>
+</section>
+<section>
+<p class="label">3 · THEN THE PICKER (only workflows that fit this folder; skipping is one tap)</p>
+<div class="frame"><div class="mhead"><b>New project</b></div><div class="rail"><span class="done"><i>✓</i><b>Project</b></span><span class="cur"><i>2</i><b>Workflow</b></span></div><div class="body">
+<h2>Add a workflow to Payments API</h2><p class="lead"><span class="dot"></span> <b>Payments API</b> is created and starts sessions in <code>~/BattleLab/payments-api</code>. A workflow does one job here on a schedule.</p>
+<div class="cards"><div class="card"><h3>Keep a report up to date</h3><p>Researches a topic on the web on a schedule and updates one report with sources.</p><div class="meta"><span class="tag">Session</span>Ready to set up</div></div><div class="card"><h3>Watch a price</h3><p>Checks products or pages, keeps the price history and marks price drops in its report.</p><div class="meta"><span class="tag">Session</span>Ready to set up</div></div></div>
+<div class="acts"><span class="btn l">Open the project</span><span class="btn">Start a session</span></div></div></div>
+</section>
+<section>
+<p class="label">4 · A PICKED WORKFLOW (the Workflows setup form; it runs in the project’s folder)</p>
+<div class="frame"><div class="mhead"><b>New project</b></div><div class="rail"><span class="done"><i>✓</i><b>Project</b></span><span class="cur"><i>2</i><b>Workflow</b></span></div><div class="body">
+<h2>Watch a price</h2>
+<label class="q"><span>What should I watch?</span><small>Product pages or search terms, one per line.</small><span class="in">Stripe Terminal reader S700</span></label>
+<label class="q"><span>How often?</span><span class="in sel">Every day at 08:00</span></label>
+<label class="q"><span>Which price drop should the report mark?</span><span class="in sel">5 percent or more</span></label>
+<div class="sec">What it will do</div>
+<ul class="does"><li>Create no project. Use the folder ~/BattleLab/payments-api.</li><li>Keep this workflow’s own files in workflows/watch-a-price-71c0e2aa/ inside it.</li><li>Start a session: Claude Code (API), in that folder. Every day at 08:00.</li><li>The session asks before it uses a tool. Permission bypass: off.</li><li>A tool you allow can reach files outside this folder.</li><li>At most 4 runs a day. It pauses after 3 failures in a row. A run is stopped after 30 minutes. Tokens per run are not limited.</li><li>Run once now, then on its schedule.</li></ul>
+<div class="acts"><span class="btn l">Other workflows</span><span class="btn primary">Set up and run now</span></div></div></div>
+</section>
+<section>
+<p class="label">5 · PICKER STATES — loading, nothing fits, a folder workflows may not use, something missing, a refused install, couldn’t load</p>
+<div class="frame"><div class="mhead"><b>New project</b></div><div class="rail"><span class="done"><i>✓</i><b>Project</b></span><span class="cur"><i>2</i><b>Workflow</b></span></div><div class="body">
+<div class="sec">While loading</div><div class="skel">Loading the workflows…</div>
+<div class="sec">Nothing fits this folder</div>
+<div class="empty"><b>No workflow fits this folder yet</b><span class="lead">The project is created. You can add a workflow later under Library → Workflows.</span></div>
+<div class="sec">Workflows may not use this folder</div>
+<div class="need"><b>That folder is outside your project folders</b><span>A workflow can only be set up in a folder inside your project folders. The project is created either way.</span><div class="acts"><span class="btn">Choose a projects folder</span><span class="btn">Check again</span></div></div>
+<div class="sec">Something is missing</div>
+<div class="need"><b>Needs an API agent that can start unattended</b><span>No signed-in agent can run a workflow yet. The project is created either way.</span><div class="acts"><span class="btn">Open Settings → Agents</span></div></div>
+<div class="sec">The setup’s answer was lost, then an answer was changed</div>
+<div class="bad"><b>This setup was already started with other answers; start a new one</b><span>A setup that was already started is listed under Workflows, where it can be finished or removed. Starting a new one here leaves it as it is.</span><div class="acts"><span class="btn">Start a new setup</span></div></div>
+<div class="sec">Couldn’t load</div>
+<div class="bad"><b>Couldn’t load the workflows</b><span>The server did not answer. The project is created.</span><div class="acts"><span class="btn">Retry</span></div></div>
+<div class="acts"><span class="btn l">Open the project</span><span class="btn">Start a session</span></div></div></div>
+</section>
+<section>
+<p class="label">6 · CLONE A REPOSITORY (same screen; the clone runs at Create, its playbooks are offered after)</p>
+<div class="frame"><div class="mhead"><b>New project</b></div><div class="rail"><span class="cur"><i>1</i><b>Project</b></span><span class=""><i>2</i><b>Workflow</b></span></div><div class="body">
+<label class="q"><span>Project name</span><span class="in">Payments API</span></label>
+<div class="q"><span>Folder</span><div class="seg"><span>New folder</span><span>Existing folder</span><span class="on">Clone a repository</span></div></div>
+<label class="q"><span>Repository address</span><span class="in mono">https://git.example.com/acme/payments-api.git</span></label>
+<div class="q"><span>Sign-in</span><div class="seg"><span class="on">None</span><span>Access token</span><span>SSH key</span></div></div>
+<p class="lead"><code>~/BattleLab/payments-api</code> · cloned when you create the project</p>
+<div class="adv">More options: colour, session defaults, default project</div>
+<div class="acts"><span class="btn quiet l">Cancel</span><span class="btn primary">Clone and create project</span></div></div></div>
+</section>
+</div></body></html>

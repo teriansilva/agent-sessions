@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HQ as home: mockup</title>
+<link rel="stylesheet" href="../../../web/src/tokens.css">
+<link rel="stylesheet" href="../../../web/src/theme/fonts.css">
+<style>
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--ground,var(--bg-0));color:var(--text-1);font:14px/1.45 Inter,"Liberation Sans",sans-serif;display:flex;flex-direction:column;overflow:hidden}
+button,a,input{font:inherit;color:inherit;text-decoration:none;background:none;border:0;padding:0;text-align:left}
+svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.cut{clip-path:polygon(8px 0,100% 0,100% calc(100% - 8px),calc(100% - 8px) 100%,0 100%,0 8px)}
+.disp{font-family:var(--font-display);letter-spacing:.06em;text-transform:uppercase}
+.mono{font-family:var(--font-mono)}
+/* top bar */
+.top{height:52px;flex:none;display:flex;align-items:center;gap:8px;padding:0 16px;background:var(--bg-1);border-bottom:1px solid var(--hud-dim)}
+.brand{display:flex;align-items:center;gap:10px;margin-right:8px;min-height:44px}
+.brand img{height:28px}.brand img.w{height:16px}
+.brand b{font:700 17px var(--font-display);letter-spacing:.06em}
+.tab{height:44px;padding:0 14px;display:flex;align-items:center;gap:8px;font:600 12px var(--font-display);letter-spacing:.14em;text-transform:uppercase;color:var(--text-2);background:var(--bg-2)}
+.tab.on{background:var(--accent);color:var(--on-accent)}
+.tab svg{width:13px}
+.corner{margin-left:auto;display:flex;gap:4px;align-items:center}
+.ic{width:44px;height:44px;display:flex;align-items:center;justify-content:center;color:var(--text-2);flex:none}
+.ic.plate{background:var(--bg-2);color:var(--text-1)}
+/* An outlined plate: the edge follows the cut corners, as Nightjar controls draw it. */
+.edge{background:var(--line-strong);padding:1px;display:flex}.edge>*{flex:1;background:var(--bg-1)}
+.op{height:36px;padding:0 12px;display:flex;align-items:center;background:var(--bg-2);font:600 11px var(--font-display);letter-spacing:.14em;color:var(--text-2)}
+/* body */
+.main{flex:1;min-height:0;display:flex;position:relative}
+.strip{width:60px;flex:none;border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;gap:8px;padding:8px 0}
+.rail{width:280px;flex:none;border-right:1px solid var(--line);background:var(--bg-1);display:flex;flex-direction:column;padding:8px}
+.rail .rh{display:flex;align-items:center;gap:4px}
+.rail .rh span{flex:1;padding-left:8px;font:600 13px var(--font-display);letter-spacing:.14em;text-transform:uppercase}
+.rail .edge{margin:8px 0}
+.rail .nw{display:flex;gap:8px;align-items:center;min-height:44px;padding:0 12px;color:var(--text-1)}
+.rail .sr{display:flex;gap:8px;align-items:center;min-height:44px;padding:0 12px;background:var(--bg-2);color:var(--text-2);margin-bottom:8px}
+.rail .g{padding:10px 12px 4px;font:600 11px var(--font-mono);color:var(--text-2)}
+.rail .r{min-height:44px;padding:4px 12px;display:flex;flex-direction:column;justify-content:center;min-width:0}
+.rail .r b{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rail .r small{font-size:12px;color:var(--text-2)}
+.rail .r small i{font-style:normal;color:var(--hud-text)}
+.home{flex:1;min-width:0;display:flex;flex-direction:column;overflow:auto}
+/* The composer is anchored from the top, never centred: late sections grow downwards. */
+.mid{flex:1;display:flex;flex-direction:column;width:100%;max-width:760px;margin:0 auto;padding:max(24px,11vh) 24px 40px;gap:20px}
+.hello{display:flex;align-items:center;gap:16px}
+.hello img,.sil{width:52px;height:64px;object-fit:cover;object-position:top}
+.sil{background:var(--bg-2);display:flex;align-items:center;justify-content:center;color:var(--text-2)}
+.sil svg{width:30px;height:30px}
+h1{margin:0;font:600 24px/1.2 var(--font-display);letter-spacing:.02em}
+.hello p{margin:2px 0 0;color:var(--text-2)}
+.box{background:var(--line-strong);padding:1px}
+.box.f{background:var(--hud)}
+.box>div{background:var(--bg-2);padding:14px 14px 8px}
+.ta{min-height:64px;font-size:16px;color:var(--text-2)}
+.foot{display:flex;align-items:center;gap:4px}
+.model{min-height:44px;display:flex;align-items:center;gap:8px;padding:0 10px;color:var(--text-2);font-size:13px;min-width:0}
+.model b{font-weight:500;color:var(--text-1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sp{flex:1}
+.call{min-height:44px;display:flex;align-items:center;gap:8px;padding:0 12px;color:var(--text-1)}
+.send{min-height:44px;display:flex;align-items:center;gap:8px;padding:0 18px;background:var(--accent);color:var(--on-accent);font:700 13px var(--font-display);letter-spacing:.12em;text-transform:uppercase}
+.send.off{background:var(--border);color:var(--text-2)}
+.lab{font-size:12px;color:var(--text-2);margin:0 0 2px;display:flex;align-items:center;min-height:28px}
+.lab a{margin-left:auto;min-height:44px;margin-block:-8px;display:flex;align-items:center;color:var(--accent-text)}
+.need .row{display:flex;align-items:center;gap:12px;min-height:48px;border-top:1px solid var(--line)}
+.led{width:7px;height:7px;border-radius:50%;background:var(--status-degraded);flex:none}
+.row .t{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .t span{color:var(--text-2)}
+.row .o{min-height:44px;display:flex;align-items:center;padding:0 4px 0 12px;color:var(--accent-text)}
+.sug .s{width:100%;min-height:44px;padding:8px 0;display:flex;gap:12px;align-items:center;border-top:1px solid var(--line);color:var(--text-1)}
+.sug .s svg{color:var(--text-2);width:15px}
+.sug .s div{min-width:0}
+.sug .s small{display:block;color:var(--text-2);font-size:12px}
+.use{flex:none;display:flex;flex-wrap:wrap;justify-content:center;gap:0 22px;padding:0 16px;color:var(--text-2);font-size:12px}
+.use a{min-height:44px;display:flex;align-items:center;gap:6px}
+.use b{font-weight:500;color:var(--text-1)}
+.use .low,.use .low b{color:var(--warn-text)}
+.cls{height:28px;flex:none;background:var(--bg-1);border-top:1px solid var(--line);display:flex;align-items:center;padding:0 16px;gap:18px;font:10px var(--font-mono);letter-spacing:.08em;color:var(--text-2)}
+.setup{display:flex;flex-direction:column;gap:12px}
+.setup p{margin:0;color:var(--text-2)}
+.setup .a{display:flex;gap:8px;flex-wrap:wrap}
+.btn2{min-height:44px;display:flex;align-items:center;padding:0 16px;border:1px solid var(--line-strong)}
+.menu{position:absolute;top:-2px;left:var(--mx,208px);width:240px;background:var(--bg-2);border:1px solid var(--hud-dim);box-shadow:var(--shadow-menu);z-index:9;padding:4px}
+.menu a{display:flex;gap:12px;align-items:center;min-height:44px;padding:0 12px}
+.menu a.on{background:var(--hud-tint);color:var(--hud-text)}
+.menu a em{margin-left:auto;font-style:normal;color:var(--text-2)}
+.menu hr{border:0;border-top:1px solid var(--line);margin:4px 0}
+.thread{flex:1;width:100%;max-width:760px;margin:0 auto;padding:24px;display:flex;flex-direction:column;gap:18px}
+.thread .me{align-self:flex-end;max-width:80%;background:var(--bg-2);padding:10px 14px}
+.thread .hq{display:flex;gap:12px}.thread .hq img{width:30px;height:38px;object-fit:cover;object-position:top}
+.thread .dock{margin-top:auto}
+.scrim{position:absolute;inset:0;background:var(--scrim)}
+@media(max-width:800px){
+ .top{padding:0 6px;gap:2px}.brand{margin:0 4px}.brand .w,.brand b,.op{display:none}
+ .corner{gap:2px}.ic{width:36px}
+ .strip{display:none}.cls{display:none}
+ .mid{padding:max(16px,7vh) 16px 20px;gap:16px}
+ .menu{position:fixed;inset:auto 0 0 0;width:auto;padding:8px 8px 16px}
+ .menu .sec{display:grid;grid-template-columns:1fr 1fr}
+ .menu .sec .hd{grid-column:1/-1}
+ .lf{display:flex;align-items:center}.use{justify-content:flex-start;gap:0 12px;border-top:1px solid var(--line)}
+ .rail{position:absolute;inset:0 48px 0 0;width:auto;z-index:3}
+ .call span{display:none}
+ .row .t{white-space:normal;padding:8px 0}
+ .thread{padding:16px}
+}
+@media(max-width:360px){.send{padding:0 14px;font-size:0;gap:0}}
+</style>
+<script>
+const q=new URLSearchParams(location.search),v=q.get('view')||'home',m=innerWidth<=800;
+const wl=v==='whitelabel';document.documentElement.dataset.theme=q.get('theme')||'dark';
+if(wl){const r=document.documentElement.style;r.setProperty('--accent','#0f766e');r.setProperty('--on-accent','#fff');r.setProperty('--accent-text','#0f766e');r.setProperty('--hud','#0f766e');r.setProperty('--hud-text','#0f766e')}
+const I=(p)=>`<svg viewBox="0 0 24 24" aria-hidden="true">${p}</svg>`;
+const i={chev:I('<path d="m6 9 6 6 6-6"/>'),panel:I('<rect x="3" y="4" width="18" height="16"/><path d="M9 4v16"/>'),plus:I('<path d="M12 5v14M5 12h14"/>'),chat:I('<path d="M4 5h16v11H9l-5 4z"/>'),bell:I('<path d="M6 9a6 6 0 0 1 12 0c0 7 2 7 2 8H4c0-1 2-1 2-8M10 21h4"/>'),clip:I('<path d="m20 11-8.5 8.5a5 5 0 0 1-7-7L13 4a3.3 3.3 0 0 1 4.700 4.700l-8.500 8.500a1.600 1.600 0 0 1-2.300-2.300L14.500 7.500"/>'),phone:I('<path d="M5 4h4l2 5-2.500 1.500a11 11 0 0 0 5 5L15 13l5 2v4a1 1 0 0 1-1 1A16 16 0 0 1 4 5a1 1 0 0 1 1-1"/>'),send:I('<path d="m4 12 16-8-6 16-3-6z"/>'),search:I('<circle cx="11" cy="11" r="6"/><path d="m20 20-4.500-4.500"/>'),idea:I('<path d="M5 12h13M13 6l6 6-6 6"/>'),grid:I('<path d="M4 4h7v7H4zM13 4h7v4h-7zM13 11h7v9h-7zM4 14h7v6H4z"/>'),tgt:I('<circle cx="12" cy="12" r="7"/><path d="M12 2v6M12 16v6M2 12h6M16 12h6"/>'),fold:I('<path d="M3 6h6l2 2h10v11H3z"/>'),man:I('<circle cx="12" cy="8" r="4"/><path d="M4 21c0-5 3-8 8-8s8 3 8 8"/>')};
+const face=wl?`<div class="sil cut">${i.man}</div>`:`<img class="cut" src="../../../web/public/hq/us-man.jpg" alt="">`;
+const top_=()=>`<header class="top"><a class="brand">${wl?'<img src="../../whitelabel/example-pack/kit/mark.svg" alt=""><b>Northwind Ops</b>':'<img src="../../../web/src/brand/'+(q.get('theme')==='light'?'mark-dark':'mark-amber')+'.svg" alt=""><img class="w" src="../../../web/src/brand/wordmark-on-'+(q.get('theme')==='light'?'light':'dark')+'.svg" alt="">'}</a>
+${m?`<a class="ic plate cut" title="Conversations">${i.panel}</a><a class="tab on cut">HQ ${i.chev}</a>`:['HQ','Sessions','Workflows','Library'].map((x,n)=>`<a class="tab cut ${n?'':'on'}">${x} ${i.chev}</a>`).join('')}
+<div class="corner"><a class="ic" title="HQ">${i.chat}</a><a class="ic" title="Notifications">${i.bell}</a><a class="op cut">${wl?'DANA':'MARCUS'}</a>${m?`<a class="ic" title="Account">${i.man}</a>`:''}</div></header>`;
+const strip=`<div class="strip"><a class="ic plate cut" title="Show conversations">${i.panel}</a><a class="ic plate cut" title="New conversation">${i.plus}</a></div>`;
+const R=(t,s)=>`<a class="r"><b>${t}</b><small>${s}</small></a>`;
+const rail=`<aside class="rail"><div class="rh"><span>Conversations</span><a class="ic plate cut" title="Hide conversations">${i.panel}</a></div><div class="edge cut"><a class="nw cut">${i.plus} New conversation</a></div><a class="sr cut">${i.search} Search conversations</a><div class="g">Today</div>${R('Looking for ways to help','<i>Started by HQ</i> · 14:12')}${R('Release notes for atlas-cli 2.4','11:40')}${R('Why does the cart test flake?','09:05')}<div class="g">Yesterday</div>${R('Plan the billing migration','Telegram · 18:22')}${R('Which specialists review pull requests?','16:10')}<div class="g">Earlier</div>${R('Set up the docs site','19 Dec')}</aside>`;
+const composer=(ph,off)=>`<div class="box f cut"><div class="cut"><div class="ta">${ph}</div><div class="foot"><a class="ic" title="Attach files">${i.clip}</a><a class="model" title="HQ's model. Open Settings"><b>${wl?'gpt-5-mini':'deepseek-chat'}</b></a><span class="sp"></span><a class="call">${i.phone}<span>Call</span></a><a class="send cut ${off?'off':''}" title="Send">${i.send} Send</a></div></div></div>`;
+const need=`<section class="need"><div class="lab">2 sessions need you <a>See all</a></div><div class="row"><i class="led"></i><div class="t">Migrate billing webhooks <span>· wants approval for the staging run</span></div><a class="o">Review</a></div><div class="row"><i class="led"></i><div class="t">Flaky cart test <span>· asks which of two fixes to keep</span></div><a class="o">Review</a></div></section>`;
+const S=(t,w)=>`<button class="s">${i.idea}<div>${t}${w?`<small>${w}</small>`:''}</div></button>`;
+const sug=(own)=>`<section class="sug"><div class="lab">${own?'HQ suggests':'Try asking'} <a>Other ideas</a></div>${own?S('Look into why the infra deploy failed twice today','Two sessions in infra ended on the same runner error')+S('Draft the release notes for atlas-cli 2.4','Its last open mission finished an hour ago')+S('What did I work on yesterday?'):S('What are my agents busy with right now?')+S('How far along are my missions, and what are they waiting on?')+S('How do I pair Home Free with my phone?')}</section>`;
+const fail=`<section class="need"><div class="lab" role="status">Couldn’t read what needs you <a>Retry</a></div></section>`;
+const use=`<div class="use" aria-label="Quota left">${m?'<span class="lf">Left</span>':''}${[['claude',62],['codex',18],['gemini',91],['kimi',74]].map(([n,p])=>`<a class="${p<25?'low':''}">${n} <b>${p}%${m?'':' left'}</b>${p<25&&!m?' · resets Sun':''}</a>`).join('')}</div>`;
+const cls=`<footer class="cls"><span>CPU 23%</span><span>RAM 61%</span><span>HQ // CTX 18.2K · TODAY 412K TOK</span></footer>`;
+const hello=`<div class="hello">${face}<div><h1>${wl?'Welcome, Dana.':q.get('noname')?'Welcome, Commander.':'Welcome, Marcus.'}</h1></div></div>`;
+let mid;
+if(v==='setup')mid=`<div class="mid">${hello}<div class="setup"><p>HQ answers once it has an AI model. Your agents work without it.</p><div class="a"><a class="send cut">Set up HQ</a><a class="btn2">Start a session</a></div></div></div>`;
+else if(v==='thread')mid=`<div class="thread"><div class="me cut">What are my agents busy with right now?</div><div class="hq">${face.replace('class="cut"','')}<div>Four are working. Claude is load-testing the public API, opencode is redrawing the checkout colours, and two are on tests.<br><br>Codex is waiting for you: it wants to run the billing migration on staging.</div></div><div class="dock">${composer('Ask HQ, or tell it what to do',1)}</div></div>`;
+else mid=`<div class="mid">${hello}${composer('Ask HQ, or tell it what to do',1)}${v==='quiet'||wl?'':v==='fail'?fail:need}${sug(v==='own')}</div>`;
+const M=(ic,t,on,e)=>`<a class="${on?'on':''}">${ic} ${t}${e?`<em>${e}</em>`:''}</a>`;
+const menu=`<div class="menu">${M(i.chat,'Home',1)}${M(i.tgt,'Missions')}${M(i.bell,'Notifications',0,3)}${M(i.fold,'Projects')}${M(i.grid,'Dashboard')}</div>`;
+const sheet=`<div class="scrim"></div><div class="menu"><div class="lab" style="padding:0 12px">Go to</div><div class="sec"><span class="hd">${M(i.chat,'HQ',1)}</span>${M(i.tgt,'Missions')}${M(i.bell,'Notifications',0,3)}${M(i.fold,'Projects')}${M(i.grid,'Dashboard')}</div><hr>${M(i.panel,'Sessions')}${M(i.idea,'Workflows')}${M(i.fold,'Library')}</div>`;
+addEventListener('DOMContentLoaded',()=>{document.body.innerHTML=top_()+`<div class="main">${v==='rail'?(m?'':rail):strip}<div class="home">${mid}${v==='thread'?'':use}</div>${v==='rail'&&m?`<div class="scrim"></div>${rail}`:''}${v==='menu'?(m?sheet:menu):''}</div>`+cls;
+ if(v==='menu'&&!m)document.querySelector('.menu').style.setProperty('--mx',document.querySelector('.tab').getBoundingClientRect().left+'px')});
+</script>
+</head><body></body></html>

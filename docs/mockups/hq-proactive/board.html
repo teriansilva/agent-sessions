@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HQ looks for ways to help: mockups</title>
+<link rel="stylesheet" href="../../../web/src/tokens.css">
+<style>
+*{box-sizing:border-box}
+:root{--font-mono:"Liberation Mono",monospace}
+body{margin:0;padding:24px;background:var(--bg-0);color:var(--text-1);font:14px/1.5 "Liberation Sans",sans-serif}
+h1{font:700 18px var(--font-mono);margin:0 0 4px}
+.sub{margin:0 0 20px;color:var(--text-2);font-size:13px;max-width:1100px}
+.board{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;align-items:start}
+.label{margin:0 0 8px;color:var(--text-2);font:11px var(--font-mono);letter-spacing:.08em}
+.frame{border:1px solid var(--border);background:var(--bg-1);min-width:0}
+.mhead{padding:12px 16px;border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.mhead b{font:600 15px "Liberation Sans",sans-serif}
+.mhead .sp{margin-left:auto}
+.tag{font:600 10px var(--font-mono);letter-spacing:.14em;color:var(--hud-text);border:1px solid var(--hud-dim);padding:2px 6px;text-transform:uppercase;white-space:nowrap}
+.tag.mut{color:var(--text-2);border-color:var(--line-strong)}
+.body{padding:14px 16px 16px;display:flex;flex-direction:column;gap:12px}
+.sec{font:600 10px/1.4 var(--font-mono);letter-spacing:.18em;text-transform:uppercase;color:var(--hud-text);margin-top:4px}
+.lead{margin:0;font-size:13px;color:var(--text-2)}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:6px 16px;border:1px solid var(--border);background:color-mix(in srgb,var(--text-1) 5%,var(--bg-1));font:600 11px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-2);white-space:nowrap}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:700}
+.acts{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;align-items:center}
+.acts .l{margin-right:auto;font-size:12px;color:var(--text-2)}
+a.lnk{display:inline-flex;align-items:center;min-height:44px;color:var(--accent-text);text-decoration:underline;font-size:12px}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{min-height:44px;display:inline-flex;align-items:center;padding:0 12px;border:1px solid var(--line-strong);font:600 11px var(--font-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--text-2)}
+.chip.on{border-color:var(--accent);color:var(--accent-text)}
+.q{display:flex;flex-direction:column;gap:4px}
+.q > span{font-size:13px;color:var(--text-1)}
+.q small{font-size:12px;color:var(--text-2)}
+.in{min-height:44px;display:flex;align-items:center;padding:8px 10px;background:var(--bg-2);border:1px solid var(--line-strong);font-size:13px;min-width:0}
+.in.sel::after{content:"▾";margin-left:auto;color:var(--text-2)}
+.sw{display:flex;align-items:center;gap:12px;min-height:44px;padding:8px 12px;border:1px solid var(--line-strong);background:var(--bg-2)}
+.sw .t{display:flex;flex-direction:column;gap:2px;font-size:13px;min-width:0}
+.sw .t small{color:var(--text-2);font-size:12px}
+.tog{margin-left:auto;flex:none;width:52px;height:44px;display:flex;align-items:center}
+.tog i{width:44px;height:24px;border:1px solid var(--line-strong);background:var(--bg-1);position:relative;display:block}
+.tog i::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;background:var(--text-2)}
+.tog.on i{background:var(--accent);border-color:var(--accent)}.tog.on i::after{left:23px;background:var(--on-accent)}
+.lim{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.reads{margin:0;padding:10px 12px 10px 28px;border:1px solid var(--line);background:var(--bg-2);font-size:13px;display:flex;flex-direction:column;gap:4px}
+.sysn{font:11px var(--font-mono);color:var(--text-2);border:1px dashed var(--line-strong);padding:6px 10px}
+.say{align-self:flex-start;max-width:92%;background:var(--bg-2);border:1px solid var(--line);padding:8px 10px;font-size:13px}
+.say.hq{border-left:2px solid var(--accent)}
+.say.me{align-self:flex-end;max-width:70%;border-left:0;border-right:2px solid var(--line)}
+.say ul{margin:4px 0 0;padding-left:18px;display:flex;flex-direction:column;gap:2px}
+.cardx{border:1px solid var(--line-strong);background:var(--bg-2);padding:10px 12px;display:flex;flex-direction:column;gap:6px;font-size:13px}
+.cardx .k{font:600 10px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--hud-text)}
+.cardx .why{font-size:12px;color:var(--text-2)}
+.runs{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.run{background:var(--bg-2);border:1px solid var(--line);padding:8px 10px;display:flex;flex-direction:column;gap:4px;min-width:0;font-size:13px}
+.run .t{font:11px var(--font-mono);color:var(--text-2)}
+.bell{border:1px solid var(--line-strong);background:var(--bg-2);padding:10px 12px;display:flex;flex-direction:column;gap:6px;font-size:13px}
+.bell .k{font:600 10px var(--font-mono);letter-spacing:.12em;color:var(--hud-text)}
+.push{border:1px solid var(--line);background:var(--bg-1);padding:8px 10px;font-size:12px;color:var(--text-2)}
+.log{display:grid;grid-template-columns:auto auto minmax(0,1fr);gap:4px 12px;font-size:13px;align-items:baseline;border:1px solid var(--line);background:var(--bg-2);padding:8px 12px}
+.log .t{font:11px var(--font-mono);color:var(--text-2)}
+.log .s{justify-self:start;font:600 10px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-2);border:1px solid var(--line-strong);padding:1px 5px}
+.log .s.sg{color:var(--hud-text);border-color:var(--hud-dim)}
+.done{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;font-size:13px;border:1px solid var(--line);background:var(--bg-2);padding:8px 10px}
+.done .s{font:600 10px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--ok-text);border:1px solid currentColor;padding:1px 5px}
+.raw{font:12px var(--font-mono);background:var(--bg-1);border:1px solid var(--line);padding:6px 8px;white-space:pre-wrap;overflow-wrap:anywhere}
+.need{border:1px solid var(--status-degraded);padding:10px 12px;display:flex;flex-direction:column;gap:6px;font-size:13px}
+.need b{font:600 10px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--warn-text)}
+.mobile{padding:12px}
+.mobile .board{grid-template-columns:minmax(0,1fr)}
+.mobile .lim{grid-template-columns:minmax(0,1fr)}
+.mobile .acts .btn{flex:1 1 auto}
+.mobile .log{grid-template-columns:auto minmax(0,1fr)}
+.mobile .log .x{grid-column:1/-1}
+</style>
+<script>
+const q = new URLSearchParams(location.search);
+document.documentElement.dataset.theme = q.get('theme') || 'dark';
+addEventListener('DOMContentLoaded', () => { if (q.get('mobile')) document.body.classList.add('mobile'); });
+</script>
+</head>
+<body>
+<h1>HQ LOOKS FOR WAYS TO HELP: the switch, a proactive turn, telling you, the acts log</h1>
+<p class="sub">A second switch in Settings → AI → HQ → On its own, under "HQ acts on its own". Off by default. When on, HQ wakes when something happens, or at a "next look" it sets itself, notices what nobody told it to watch, and does it directly under your Authority setting: no cards, no confirm taps. When it is unsure, it asks you in plain words.</p>
+<div class="board">
+
+<section><p class="label">1 · SETTINGS → AI → HQ → ON ITS OWN (the second switch)</p>
+<div class="frame"><div class="mhead"><b>HQ looks for ways to help</b><span class="tag mut">Off</span></div><div class="body">
+<p class="lead">HQ keeps an eye on BattleLab without being told what to watch. When it finds something it can do, it does it, the same way it would if you had asked: start a session to look into it, file it into a project, set a follow-up, send what needs sending.</p>
+<div class="sw"><div class="t"><b>HQ looks for ways to help</b><small>Off. Turning it on is your consent. Changing your password turns it off.</small></div><span class="tog" role="switch" aria-checked="false"><i></i></span></div>
+<div class="sec">What wakes it</div>
+<ul class="reads"><li>A notification, or a session that finished or asks for you</li><li>A follow-up that falls due</li><li>A next look HQ sets itself, with its reason</li></ul>
+<div class="lim"><label class="q"><span>Let things settle for</span><div class="in sel">10 minutes</div><small>Events within this time wake HQ once.</small></label><label class="q"><span>Look again after a quiet</span><div class="in sel">4 hours</div><small>When HQ sets no next look itself.</small></label></div>
+<label class="q"><span>Next look</span><div class="in">Today 18:00 · "see whether the infra deploy check finished"</div></label>
+<p class="lead">It acts under your Authority setting. When it is unsure, it asks you in plain words. It can never change its own settings.</p>
+<div class="acts"><span class="l">Last woke 14:12 · 3 things done today</span><span class="btn">Pause now</span></div>
+</div></div></section>
+
+<section><p class="label">2 · A PROACTIVE TURN IN ITS CONVERSATION</p>
+<div class="frame"><div class="mhead"><b>Looking for ways to help</b><span class="tag">Started by HQ</span><span class="sp"></span><a class="lnk">Settings</a></div><div class="body">
+<div class="sysn">HQ woke at 14:12 · a session in infra finished · a notification from Rental house</div>
+<div class="say hq">The infra deploy failed on the runner again, so I started a session to find out why. The tenant's deposit is due Thursday; I set a follow-up and sent the tenant a reminder.</div>
+<div class="done"><span class="s">Done</span><span>Started an API session in infra: "Find why the deploy fails on the runner"</span><a class="lnk">Open</a></div>
+<div class="done"><span class="s">Done</span><span>Follow-up Thu 09:00: deposit instalment, Rental house</span><span class="tag mut">P14, when it lands</span></div>
+<div class="done"><span class="s">Done</span><span>Sent a mail to tenant@example.com: "Deposit instalment due Thursday"</span><a class="lnk">Open</a></div>
+<div class="sysn">Next look 18:00 · "see whether the infra deploy check finished"</div>
+</div></div></section>
+
+<section><p class="label">3 · TELLING YOU <span class="tag mut">R10, when Lane C lands it</span> (HQ decides when; batched; quiet hours hold the rest)</p>
+<div class="frame"><div class="mhead"><b>Notifications</b></div><div class="body">
+<div class="bell"><span class="k">HQ · LOOKING FOR WAYS TO HELP · 14:14</span><b>I started a check on the failing infra deploy, set a follow-up for the deposit and reminded the tenant.</b>
+<div class="acts"><a class="lnk">Open HQ</a></div></div>
+<div class="push"><b>BattleLab · HQ</b><br>Started a check on the infra deploy and reminded the tenant about the deposit.</div>
+<p class="lead">With R10 (Lane C): a blocking decision reaches you at once; the rest is batched, and quiet hours hold what isn't urgent. Until it lands, P16 uses P13's settle notice as it ships. HQ's words are checked for secrets before they leave.</p>
+</div></div></section>
+
+<section><p class="label">4 · THE ACTS LOG (Settings → AI → HQ → Authority → What HQ did)</p>
+<div class="frame"><div class="mhead"><b>What HQ did</b></div><div class="body">
+<div class="log"><span class="t">14:13</span><span class="s">Done</span><span class="x">Started a session in infra · Looking for ways to help</span></div>
+<div class="log"><span class="t">14:13</span><span class="s">Done</span><span class="x">Set a follow-up in Rental house (P14) · Looking for ways to help</span></div>
+<div class="log"><span class="t">14:13</span><span class="s">Done</span><span class="x">Sent a mail to tenant@example.com · Looking for ways to help</span></div>
+<p class="lead">Every act a proactive turn takes is logged with where it came from. Pause now stops a running turn at its next step.</p>
+</div></div></section>
+<section><p class="label">5 · OTHER STATES (first use, needs consent, paused)</p>
+<div class="frame"><div class="mhead"><b>HQ looks for ways to help</b></div><div class="body">
+<div class="sec">First use</div>
+<div class="sw"><div class="t"><b>HQ looks for ways to help</b><small>Off. HQ has never looked on its own. Turn it on and it first looks after the quiet period, or when something happens.</small></div><span class="tog" role="switch" aria-checked="false"><i></i></span></div>
+<div class="sec">Needs your consent again</div>
+<div class="need"><b>Paused: your password changed</b><span>HQ stopped looking on its own. Turn the switch on again to give your consent under the new password.</span><div class="acts"><span class="btn primary">Turn on again</span></div></div>
+<div class="sec">Paused</div>
+<div class="sw"><div class="t"><b>HQ looks for ways to help</b><small>Paused by "Pause now" at 15:02. The running turn stopped at its next step.</small></div><span class="tog" role="switch" aria-checked="false"><i></i></span></div>
+</div></div></section>
+
+<section><p class="label">6 · WHEN HQ IS UNSURE (it asks in plain words, then carries on)</p>
+<div class="frame"><div class="mhead"><b>Looking for ways to help</b><span class="tag">Started by HQ</span></div><div class="body">
+<div class="sysn">HQ woke at 16:40 · 3 new sessions in no project</div>
+<div class="say hq">Three new sessions look like rent paperwork. Should I file them into Rental house, or into Taxes 2026?</div>
+<div class="say me">Rental house.</div>
+<div class="done"><span class="s">Done</span><span>Moved 3 sessions into Rental house</span><a class="lnk">Undo</a></div>
+</div></div></section>
+</div>
+</body>
+</html>

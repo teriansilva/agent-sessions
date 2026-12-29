@@ -1,0 +1,148 @@
+<!doctype html>
+<!-- The "Where does it go?" card drawn here was replaced before merge by a plain question in the
+     conversation, with no buttons and no Remember box (#2494 comment 163551, N2). The project
+     settings panel is still current. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HQ routing mockups (#2494 P2)</title>
+<link rel="stylesheet" href="../../../web/src/tokens.css">
+<style>
+*{box-sizing:border-box}
+:root{--font-mono:"Liberation Mono",monospace}
+body{margin:0;padding:24px;background:var(--bg-0);color:var(--text-1);font:14px/1.5 "Liberation Sans",sans-serif}
+button,a,select,input,textarea{font-family:inherit;font-size:inherit;line-height:inherit;color:inherit}
+h1{font:700 18px var(--font-mono);margin:0 0 4px}
+.sub{margin:0 0 20px;color:var(--text-2);font-size:13px;max-width:1100px}
+.board{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;align-items:start}
+.label{margin:0 0 8px;color:var(--text-2);font:11px var(--font-mono);letter-spacing:.08em}
+.frame{border:1px solid var(--border);background:var(--bg-1);min-width:0}
+.mhead{padding:12px 16px;border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.mhead b{font:600 15px "Liberation Sans",sans-serif}
+.sw{width:12px;height:12px;display:inline-block;flex:none;background:var(--engine-teal)}
+.sw.b{background:var(--engine-amber)}
+.tag{font:600 10px var(--font-mono);letter-spacing:.14em;color:var(--hud-text);border:1px solid var(--hud-dim);padding:2px 6px;text-transform:uppercase;white-space:nowrap}
+.tag.mut{color:var(--text-2);border-color:var(--line-strong)}
+.mhead .sp{margin-left:auto}
+.body{padding:14px 16px 16px;display:flex;flex-direction:column;gap:12px}
+.sec{font:600 10px/1.4 var(--font-mono);letter-spacing:.18em;text-transform:uppercase;color:var(--hud-text);margin-top:4px}
+.lead{margin:0;font-size:13px;color:var(--text-2)}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:6px 16px;border:1px solid var(--border);background:color-mix(in srgb,var(--text-1) 5%,var(--bg-1));font:600 11px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-2);white-space:nowrap}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:700}
+.btn.sm{padding:6px 12px}
+.acts{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;align-items:center}
+.acts .l{margin-right:auto;font-size:12px;color:var(--text-2)}
+a.lnk{color:var(--accent-text);text-decoration:underline;font-size:12px}
+.area{min-height:96px;padding:10px;background:var(--bg-2);border:1px solid var(--line-strong);font-size:13px;width:100%;resize:none;display:block}
+.area.ph{color:var(--text-3)}
+.count{font:11px var(--font-mono);color:var(--text-2)}
+.learned{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.learned li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;align-items:center;padding:6px 6px 6px 12px;background:var(--bg-2);border:1px solid var(--line)}
+.learned b{font-weight:600;font-size:13px;overflow-wrap:anywhere}
+.learned span{grid-column:1;font:11px var(--font-mono);color:var(--text-2)}
+.learned .btn{grid-row:1/3;grid-column:2}
+.empty{border:1px dashed var(--line-strong);padding:14px;display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--text-2)}
+.empty b{color:var(--text-1);font-weight:600}
+.hint{font-size:12px;color:var(--text-2);margin:0}
+/* conversation */
+.thread{display:flex;flex-direction:column;gap:12px}
+.me{align-self:flex-end;max-width:88%;background:var(--bg-2);border:1px solid var(--line-strong);padding:8px 10px;font-size:13px;display:flex;flex-direction:column;gap:6px}
+.files{display:flex;gap:6px;flex-wrap:wrap}
+.file{display:inline-flex;gap:6px;align-items:center;padding:3px 8px;border:1px solid var(--line-strong);font:11px var(--font-mono);color:var(--text-1);max-width:100%;overflow-wrap:anywhere}
+.file i{font-style:normal;color:var(--text-2)}
+.hq{align-self:flex-start;max-width:92%;font-size:13px}
+.card{border:1px solid var(--line-strong);background:var(--bg-2);min-width:0}
+.card.wait{border-color:var(--accent)}
+.chead{display:flex;gap:8px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);font:600 10px var(--font-mono);letter-spacing:.14em;text-transform:uppercase;color:var(--hud-text)}
+.chead .st{margin-left:auto;color:var(--text-2)}
+.chead .st.ok{color:var(--ok-text)}
+.cbody{padding:10px 12px 12px;display:flex;flex-direction:column;gap:10px}
+.q{margin:0;font-size:14px;font-weight:600}
+.kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;margin:0;font-size:13px}
+.kv dt{font:600 10px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-2);padding-top:3px}
+.kv dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.opts{display:flex;gap:8px;flex-wrap:wrap}
+.opt{display:inline-flex;gap:8px;align-items:center;min-height:44px;padding:6px 14px;border:1px solid var(--line-strong);background:var(--bg-1);font-size:13px;font-weight:600;color:var(--text-1)}
+.opt.none{font-weight:400;color:var(--text-2)}
+.opt.on{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.opt[aria-disabled]{opacity:.55}
+.opt.on[aria-disabled]{opacity:1}
+.chk{display:flex;gap:10px;align-items:center;min-height:44px;font-size:13px}
+.box{width:20px;height:20px;border:1px solid var(--line-strong);background:var(--bg-1);display:inline-flex;align-items:center;justify-content:center;flex:none;font:700 13px var(--font-mono);color:var(--on-accent)}
+.box.on{background:var(--accent);border-color:var(--accent)}
+.note{font-size:12px;color:var(--text-2)}
+.done{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--ok-text)}
+.mobile{padding:12px}
+.mobile .board{grid-template-columns:minmax(0,1fr)}
+.mobile .opts{flex-direction:column}
+.mobile .opt{width:100%}
+.mobile .acts .btn{flex:1 1 auto}
+.mobile .me,.mobile .hq{max-width:100%}
+</style>
+<script>
+const q = new URLSearchParams(location.search);
+document.documentElement.dataset.theme = q.get('theme') || 'dark';
+addEventListener('DOMContentLoaded', () => { if (q.get('mobile')) document.body.classList.add('mobile'); });
+</script>
+</head>
+<body>
+<h1>HQ ROUTING — projects say what they handle; HQ asks once when unsure</h1>
+<p class="sub">Four states: a project that says what HQ sends it (with answers HQ learned), a project that says nothing yet, HQ's one question for a mixed batch, and the question answered with the file handed over.</p>
+<div class="board">
+
+<section><p class="label">1 · PROJECT → GENERAL: WHAT HQ SENDS HERE</p>
+<div class="frame"><div class="mhead"><span class="sw"></span><b>Rental house</b><span class="tag mut sp">General</span></div><div class="body">
+<div class="sec">What HQ sends here</div>
+<p class="lead">HQ reads this when you send it something without naming a project. Write it as you would tell a person.</p>
+<textarea class="area" aria-label="What HQ sends here">Receipts, bank exports, meter photos, contracts and letters for the rental house at Example Street 78. Anything about tenants, rent or the deposit.</textarea>
+<div class="acts"><span class="l count">151 / 500</span><span class="btn">Save</span></div>
+<div class="sec">Learned from your answers</div>
+<ul class="learned">
+<li><b>swb contracts</b><span>18 Dec · you picked this project on HQ's question</span><span class="btn sm">Forget</span></li>
+<li><b>water meter readings</b><span>12 Dec · you picked this project on HQ's question</span><span class="btn sm">Forget</span></li>
+</ul>
+<p class="hint">HQ sends similar items here without asking. Forget one and HQ asks you again next time.</p>
+</div></div></section>
+
+<section><p class="label">2 · A PROJECT THAT SAYS NOTHING YET (empty state)</p>
+<div class="frame"><div class="mhead"><span class="sw b"></span><b>Private papers</b><span class="tag mut sp">General</span></div><div class="body">
+<div class="sec">What HQ sends here</div>
+<p class="lead">HQ reads this when you send it something without naming a project. Write it as you would tell a person.</p>
+<textarea class="area ph" aria-label="What HQ sends here">For example: insurance letters, car papers and tax documents</textarea>
+<div class="acts"><span class="l count">0 / 500</span><span class="btn">Save</span></div>
+<div class="sec">Learned from your answers</div>
+<div class="empty"><b>Nothing learned yet</b><span>When HQ can't tell where something goes, it asks you once. If you pick this project and keep "Remember" on, your answer shows here.</span></div>
+</div></div></section>
+
+<section><p class="label">3 · HQ ROUTES WHAT FITS AND ASKS ONCE ABOUT THE REST</p>
+<div class="frame"><div class="mhead"><b>HQ</b><span class="tag mut sp">Conversation</span></div><div class="body thread">
+<div class="me">From this week
+<div class="files"><span class="file">kfz_beitrag_2027.pdf <i>88 KB</i></span><span class="file">swb_vertrag.png <i>412 KB</i></span></div></div>
+<div class="hq">The car insurance letter fits Private papers ("insurance letters"), so I started a session there with kfz_beitrag_2027.pdf. The swb contract could belong to two projects:</div>
+<div class="card wait"><div class="chead">Where does it go?<span class="st">Waiting for you</span></div><div class="cbody">
+<p class="q">Is the swb contract for the rental house or private?</p>
+<dl class="kv"><dt>About</dt><dd>swb contracts</dd><dt>Files</dt><dd>swb_vertrag.png</dd></dl>
+<div class="opts" role="group" aria-label="Projects"><span class="opt"><span class="sw"></span>Rental house</span><span class="opt"><span class="sw b"></span>Private papers</span><span class="opt none">None of these</span></div>
+<label class="chk"><span class="box on">✓</span>Remember: send swb contracts to the project I pick</label>
+<div class="note">The file goes along with your answer. You can also just send a new message.</div>
+</div></div>
+</div></div></section>
+
+<section><p class="label">4 · ANSWERED: REMEMBERED, AND THE FILE HANDED OVER</p>
+<div class="frame"><div class="mhead"><b>HQ</b><span class="tag mut sp">Conversation</span></div><div class="body thread">
+<div class="card"><div class="chead">Where does it go?<span class="st ok">Answered</span></div><div class="cbody">
+<p class="q">Is the swb contract for the rental house or private?</p>
+<div class="opts" role="group" aria-label="Projects"><span class="opt on" aria-disabled="true"><span class="sw"></span>Rental house</span><span class="opt" aria-disabled="true"><span class="sw b"></span>Private papers</span><span class="opt none" aria-disabled="true">None of these</span></div>
+<div class="done">✓ Remembered: swb contracts → Rental house · <a class="lnk">Change in project settings</a></div>
+</div></div>
+<div class="hq">Sent swb_vertrag.png to the Rental house session I started on Tuesday. It is filing it now; I'll tell you when it's done.</div>
+<div class="card"><div class="chead">Message<span class="st ok">Sent by HQ</span></div><div class="cbody">
+<dl class="kv"><dt>Session</dt><dd>Rental house · Claude (API)</dd><dt>Message</dt><dd>File the attached swb contract in the rental ledger and Nextcloud folder, then report the contract number and start date.</dd><dt>Files</dt><dd>swb_vertrag.png</dd></dl>
+<div class="acts"><span class="btn">Open session</span></div>
+</div></div>
+</div></div></section>
+
+</div>
+</body>
+</html>

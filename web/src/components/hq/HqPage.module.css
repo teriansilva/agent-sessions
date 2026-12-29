@@ -1,0 +1,293 @@
+/* HQ's page (#1776): the list (a strip until opened, #2850) beside the thread above the shell's
+ * 800px line, a drawer over it at or below. Built from the sidebar's own pieces and tokens — NIGHTJAR plates, the HUD rail on the
+ * conversation on screen, no radius and no gradient (docs/design.md, src/theme/cssGuard.test.ts). */
+
+.page {
+  display: grid;
+  /* The list is a strip until it is opened (#2850). */
+  grid-template-columns: 60px minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Open, it grows with a wide screen (#1873), so its titles read; the thread takes the rest. */
+.pageListOpen {
+  grid-template-columns: clamp(300px, 20vw, 420px) minmax(0, 1fr);
+}
+
+.frame {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+/* A view that is its own page (Notifications, #2146): it fills the frame; the console stays
+ * mounted and hidden beside it. */
+.solo {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* --- the list ----------------------------------------------------------------------------- */
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-height: 0;
+  padding: var(--sp-3);
+  overflow-y: auto;
+  border-right: 1px solid var(--line);
+  background: var(--bg-1);
+}
+
+.listHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+/* Every icon button of the list is a Nightjar plate at the 44px floor (operator, 2026-12-23). */
+.iconBtn {
+  composes: icon from "../ui/actionButton.module.css";
+  position: relative;
+  flex: none;
+}
+.strip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) 0;
+  border-right: 1px solid var(--line);
+}
+/* An unseen update in the closed list; the button's name says so too. */
+.stripDot {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 8px;
+  height: 8px;
+  background: var(--hud);
+}
+
+.scrim {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-map) + 2);
+  padding: 0;
+  border: 0;
+  background: var(--scrim);
+  cursor: pointer;
+}
+.drawer {
+  position: fixed;
+  top: var(--app-header-height, 52px);
+  bottom: 0;
+  left: 0;
+  z-index: calc(var(--z-map) + 3);
+  display: flex;
+  flex-direction: column;
+  width: min(86vw, 360px);
+  background: var(--bg-1);
+  box-shadow: var(--shadow-drawer);
+}
+.drawer .list {
+  flex: 1;
+  border-right: 0;
+}
+
+/* The callsign, as the sidebar's head draws it: a hazard notch, then HQ in display caps. */
+.title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--fs-title);
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  color: var(--hud-text);
+}
+.title::before {
+  content: "";
+  flex: none;
+  width: 22px;
+  height: 10px;
+  background: repeating-linear-gradient(-45deg, var(--hud) 0 3px, transparent 3px 6px);
+  opacity: 0.85;
+}
+
+.newBtn {
+  composes: ghost from "../ui/actionButton.module.css";
+  flex: none;
+  align-self: stretch;
+}
+
+.search {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex: none;
+  min-height: 44px;
+  padding: 0 var(--sp-3);
+  background: var(--bg-0);
+  color: var(--text-3);
+  /* The cut corners take a border with them, so the edge is a shadow the clip follows. */
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  clip-path: polygon(
+    var(--cut-sm) 0,
+    100% 0,
+    100% calc(100% - var(--cut-sm)),
+    calc(100% - var(--cut-sm)) 100%,
+    0 100%,
+    0 var(--cut-sm)
+  );
+}
+.search:focus-within {
+  box-shadow: inset 0 0 0 2px var(--hud);
+}
+.search input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 42px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text-1);
+  font: inherit;
+  font-size: var(--fs-meta);
+}
+
+.note,
+.empty {
+  margin: 0;
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+}
+.note {
+  padding: var(--sp-2) var(--sp-3);
+  border-left: 3px solid var(--status-degraded);
+  background: var(--bg-2);
+}
+
+.rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  min-height: 52px;
+  padding: var(--sp-1) var(--sp-3);
+  border-left: 3px solid transparent;
+  border-bottom: 1px solid var(--line);
+  color: var(--text-1);
+  text-decoration: none;
+  transition: background-color var(--t-fast) var(--ease-out);
+}
+.row:hover {
+  background: color-mix(in srgb, var(--hud) 10%, transparent);
+}
+.row:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -3px;
+}
+/* The conversation on screen: the HUD rail, as the operator's own turns carry it. */
+.rowCur {
+  border-left-color: var(--hud);
+  background: color-mix(in srgb, var(--hud) 8%, transparent);
+}
+.rowTitle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-meta);
+}
+.rowMeta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  color: var(--text-2);
+}
+/* A conversation HQ started itself (#2726): words, never a colour alone. */
+.rowStarted {
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+/* An unseen update from a followed session — the label says so too (`aria-label`). */
+.dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  background: var(--hud);
+}
+
+/* --- the thread ----------------------------------------------------------------------------- */
+
+.thread {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding-inline: var(--sp-3);
+}
+.thread[hidden] {
+  display: none;
+}
+
+.missing {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-3);
+  min-width: 0;
+  padding: var(--sp-5) var(--sp-3);
+  max-width: 560px;
+}
+.missingTitle {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--fs-title);
+  letter-spacing: 0.08em;
+  color: var(--text-1);
+}
+.missingText {
+  margin: 0;
+  font-size: var(--fs-body);
+  color: var(--text-2);
+}
+.backLink {
+  composes: ghost from "../ui/actionButton.module.css";
+}
+
+.group {
+  padding: var(--sp-2) var(--sp-3) 4px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+
+/* --- phone: one column, the list is a drawer ------------------------------------------------------------------- */
+
+@media (max-width: 800px) {
+  .page,
+  .pageListOpen {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
