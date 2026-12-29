@@ -135,8 +135,8 @@ automation action **Run a playbook** instead. Each pull request then gets one
    `review.state` *is present*. They never start a review; they make a mission that is already
    going look again sooner.
 5. **Enable it.** The consent shows the whole plan. Each pull request's mission then waits for
-   your approval on its card in Missions, unless unattended runs are released on your BattleLab
-   and you chose them.
+   your approval on its card in Missions, unless you chose **Unattended** for this
+   automation.
 
 One pull request has one mission going at a time. A push while it runs wakes it and starts no
 second one; *Runs per item, ever* caps how many missions one pull request can have in total. See

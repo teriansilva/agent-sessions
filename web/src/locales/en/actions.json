@@ -132,7 +132,7 @@
   "play.approvalWhat": "Each run prepares the mission, its plan and its team, then waits. No agent starts until you approve that mission’s plan on its card.",
   "play.unattendedTitle": "Agents start without asking you",
   "play.unattendedBody": "Each run approves this plan itself, under a standing consent that ends with this automation’s expiry (set one in the next step, at most {days} days ahead). Turning the automation off or changing it withdraws that consent. Its agents still never skip tool prompts, and nothing here merges.",
-  "play.unattendedHeld": "Unattended runs are not released on this {product} yet, so every run waits for your approval.",
+  "play.unattendedHeld": "Unattended runs are switched off on this {product}, so every run waits for your approval.",
   "play.closes": "Who closes each mission",
   "play.closeOperator": "You close it",
   "play.closeRoutine": "It closes itself",

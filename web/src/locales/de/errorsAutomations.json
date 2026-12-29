@@ -223,7 +223,7 @@
   "sortie.noProcedure": "das bereitgestellte Playbook hat keinen Ablauf {flowId}",
   "sortie.noSpecialistFits": "kein Spezialist in deinem Pool passt zu {steps}",
   "sortie.notChoosable": "{variable} ist keine wählbare Eingabe dieses Ablaufs",
-  "sortie.notReleased": "unbeaufsichtigte Playbook-Läufe sind auf diesem {product} noch nicht freigegeben (#1951): Wähle vorerst „Du gibst jeden Lauf frei“",
+  "sortie.notReleased": "unbeaufsichtigte Playbook-Läufe sind auf diesem {product} ausgeschaltet: Wähle „Du gibst jeden Lauf frei“",
   "sortie.numberPositive": "number: eine positive ganze Zahl erwartet",
   "sortie.numberWhole": "number: eine ganze Zahl erwartet",
   "sortie.onlyPullRequest": "nur ein Pull-Request wählt einen Branch",

@@ -244,9 +244,10 @@ def test_a_run_per_item_needs_a_webhook(world):
         routes._create(cfg)
 
 
-def test_unattended_is_refused_at_save_until_this_install_releases_it(world):
+def test_unattended_is_refused_at_save_where_the_install_switched_it_off(world, monkeypatch):
+    monkeypatch.setenv(sorties.RELEASE_ENV, "0")
     cfg = _config(_action(world["pid"], start="unattended"), expires_at=time.time() + 86400)
-    with pytest.raises(model.AutomationError, match="not released"):
+    with pytest.raises(model.AutomationError, match="switched off"):
         routes._create(cfg)
 
 
@@ -427,9 +428,11 @@ def test_a_run_per_item_without_a_delivery_is_refused(world):
 # ---- the run: unattended ------------------------------------------------------------------------
 
 
-def _unattended(world, **inputs) -> str:
+def _unattended(world, trigger: dict | None = None, **inputs) -> str:
     cfg = _config(
-        _action(world["pid"], start="unattended", **inputs), expires_at=time.time() + 7 * 86400
+        _action(world["pid"], start="unattended", **inputs),
+        trigger,
+        expires_at=time.time() + 7 * 86400,
     )
     return _made(cfg)
 
@@ -449,11 +452,37 @@ def test_an_unattended_run_starts_its_mission_under_the_automations_consent(worl
     assert sorties.automation_state(aid, consent["scope"]["automation"]["scope"]) == ("ok", "")
 
 
+@pytest.mark.parametrize(
+    ("value", "on"), [(None, True), ("1", True), ("0", False), ("", False), ("true", False)]
+)
+def test_unattended_is_on_unless_the_install_switched_it_off(monkeypatch, value, on):
+    if value is None:
+        monkeypatch.delenv(sorties.RELEASE_ENV, raising=False)
+    else:
+        monkeypatch.setenv(sorties.RELEASE_ENV, value)
+    assert sorties.unattended_released() is on
+
+
+def test_a_schedule_starts_an_unattended_mission_on_a_default_install(world, monkeypatch):
+    """No switch in the environment: a scheduled slot starts the mission under a consent."""
+    monkeypatch.delenv(sorties.RELEASE_ENV, raising=False)
+    aid = _unattended(
+        world,
+        {"kind": "schedule", "cadence": {"kind": "daily", "time": "07:00"}, "tz": "UTC"},
+    )
+    begun = store.begin_run(aid, trigger="schedule", slot="S1", fire_at=time.time())
+    assert begun["claimed"], begun
+    run = store.get_run(_execute(begun["run"])["run"]["id"])
+    assert run["outcome"] == "started" and "standing consent" in run["reason"]
+    mid = run["mission_id"]
+    assert sorties.authority(mid, missions.approval(mid)["id"])[0] == "consent"
+
+
 def test_the_release_switch_is_read_again_at_every_run(world, released, monkeypatch):
     aid = _unattended(world)
     monkeypatch.setenv(sorties.RELEASE_ENV, "0")
     res = _execute(_manual_run(aid))
-    assert res["run"]["outcome"] == "refused" and "not released" in res["run"]["reason"]
+    assert res["run"]["outcome"] == "refused" and "switched off" in res["run"]["reason"]
     assert missions.list_missions()["total"] == 0
 
 
@@ -864,7 +893,7 @@ def test_the_wizards_read_needs_a_login_and_lists_the_projects_procedures(api, a
     assert r.headers["cache-control"] == "no-store"
     body = r.json()
     review = next(p for p in body["procedures"] if p["flow_id"] == "review")
-    assert review["team"] == fx.TEAM and body["unattended"] is False
+    assert review["team"] == fx.TEAM and body["unattended"] is True
     assert client.get(url, params={"project_id": "p-nope"}).status_code == 404
 
 

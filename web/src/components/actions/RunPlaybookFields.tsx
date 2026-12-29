@@ -230,7 +230,7 @@ export function RunPlaybookFields({
 
       <div className={`${styles.field} ${styles.full}`}>
         <span className={styles.label}>{t("actions.play.approves")}</span>
-        {/* Offered only where it can be chosen: an install that has not released unattended runs
+        {/* Offered only where it can be chosen: an install that switched unattended runs off
             shows the one answer it has, and a saved unattended automation can still be set back. */}
         {(released || form.playStart === "unattended") && (
           <Seg<PlayStart>

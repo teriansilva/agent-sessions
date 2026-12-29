@@ -120,15 +120,15 @@ your pool would now give another team, the wizard says so and keeps the team you
 you press **Use the pool's team**.
 
 **Who approves each run.** Each run prepares the mission, its plan and its team, and then waits:
-no agent starts until you approve that mission's plan on its card in Missions. On a BattleLab
-where unattended runs are released you can choose **Unattended** instead. Then each run approves
+no agent starts until you approve that mission's plan on its card in Missions. You can
+choose **Unattended** instead. Then each run approves
 the plan itself, under a standing consent that ends with the automation's expiry, which you must
 set in step 4 to at most 30 days ahead. Turning the automation off, changing it, deleting it or
 letting it expire withdraws that consent: no further step starts. A session that is already
 running keeps running until you stop it.
 
-Unattended runs are off unless the server is started with
-`AGENT_SESSIONS_SORTIES_UNATTENDED=1`. Either way, a run's agents never skip tool prompts (a
+This works with a schedule as well as with a webhook. To rule out unattended runs on a whole
+install, start the server with `AGENT_SESSIONS_SORTIES_UNATTENDED=0`. Either way, a run's agents never skip tool prompts (a
 request that no saved rule allows waits for you), nothing a run does merges or deploys, and the
 playbook's operator steps stay yours.
 

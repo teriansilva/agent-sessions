@@ -1,5 +1,5 @@
 /** "Run a playbook" (#2221 P3) in a real browser, desktop and phone: the wizard's fields save the
- *  stored plugin shape; an install that has not released unattended runs offers only "you approve
+ *  stored plugin shape; an install that switched unattended runs off offers only "you approve
  *  each run"; a released one holds the Limits step until the run has an end; and the automation's
  *  page lists the items it ran for, with an interrupted one waiting for the operator. Every control
  *  holds 44 px, nothing clips, and the new text meets AA contrast in both themes. */
@@ -132,7 +132,7 @@ test("by hand: a project, a procedure and its team; every run waits for approval
   // The plan the consent will show, behind a fold that is a full target.
   await page.getByTestId("play-plan").locator("summary").click();
   await expect(page.getByTestId("play-plan")).toContainText("Fix: fixer v2 applies the findings");
-  // Not released here: no way to choose unattended, and the page says so.
+  // Switched off here: no way to choose unattended, and the page says so.
   await expect(page.getByTestId("play-start")).toHaveCount(0);
   await expect(page.getByTestId("play-start-what")).toContainText("No agent starts until you approve");
   await expect(page.getByTestId("play-unattended-held")).toBeVisible();

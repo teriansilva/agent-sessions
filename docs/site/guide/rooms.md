@@ -179,8 +179,8 @@ all**). The dialog says what it means before you invite:
 - Their operator reads every message in the room and can write in it.
 - A bot set to **answer everyone** takes a turn when they address it, in your project folders,
   with your login. A bot set to **only you** never does, and they can't pick it.
-- A bot that skips approvals never takes a turn for them: their message to it is not sent, and
-  says why. Only your own messages reach a bot that skips approvals.
+- That includes a bot that skips approvals: it then runs commands and changes files for them
+  without asking anyone. Set it to **only you** if you don't want that.
 - Files are shown to them by name only. They can't attach files.
 - Text that looks like a secret is redacted before it leaves your BattleLab.
 - If they may bring bots and the room has guardrails, their bots are given those guardrails, so

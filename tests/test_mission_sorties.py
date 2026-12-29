@@ -179,7 +179,7 @@ def test_equipment_that_cannot_be_read_is_not_a_drift(world, monkeypatch):
 
 def test_the_wizards_read_proposes_a_team_from_the_pool(world):
     got = sorties.procedures(world["project"].id)
-    assert got["playbook"]["id"] == fx.PB and got["unattended"] is False
+    assert got["playbook"]["id"] == fx.PB and got["unattended"] is True
     review = next(p for p in got["procedures"] if p["flow_id"] == "review")
     assert review["ready"] and review["team"] == fx.TEAM
     assert review["variables"] == {"work_branch": [fx.REPO]}
@@ -256,8 +256,9 @@ def test_a_plan_that_is_not_the_consented_one_approves_nothing(world, released):
 # ---- the launch: unattended ---------------------------------------------------------------------
 
 
-def test_unattended_is_refused_until_this_install_releases_it(world):
-    with pytest.raises(sorties.SortieError, match="not released"):
+def test_unattended_is_refused_where_the_install_switched_it_off(world, monkeypatch):
+    monkeypatch.setenv(sorties.RELEASE_ENV, "0")
+    with pytest.raises(sorties.SortieError, match="switched off"):
         _launch(world, "unattended")
     assert missions.list_missions()["total"] == 0, "refused before any mission exists"
 

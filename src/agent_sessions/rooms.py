@@ -2783,9 +2783,11 @@ def _guard(did: str, room: str, key: str):
     """The turn's authority: `admits` runs inside the session's write fence, where a removal
     commits, and the worker re-checks the tokens at its claim. ``attended`` only when the
     operator wrote the message that addresses the bot: it may go where their typed message may.
-    A message a person on a paired instance wrote (#2594) is not the operator's, so its turn is
-    unattended and a session that skips permission prompts refuses it. An author that can't be
-    read is not the operator either."""
+    A message a person on a paired instance wrote (#2594) is not the operator's: its turn is
+    unattended, and ``consented_bypass`` instead. The operator made this bot skip approvals and
+    let it answer everyone; that is the consent, and `admits` re-reads "answers everyone" and the
+    person's grant inside the fence. A visitor through a public link, and an author that can't be
+    read, get neither flag, so a session that skips permission prompts refuses them."""
     from . import session_input
     from .structured_types import ExecutionGuard
 
@@ -2827,7 +2829,11 @@ def _guard(did: str, room: str, key: str):
             ) from None
 
     return ExecutionGuard(
-        f"room:{room}", _in_process_only, admit=admit, attended=_operator_wrote(did)
+        f"room:{room}",
+        _in_process_only,
+        admit=admit,
+        attended=_operator_wrote(did),
+        consented_bypass=_peer_wrote(did),
     )
 
 
@@ -2845,6 +2851,15 @@ def _operator_wrote(did: str) -> bool:
     except RoomError:
         return False
     return r is not None and r["kind"] == OPERATOR
+
+
+def _peer_wrote(did: str) -> bool:
+    """Whether a person on a paired instance wrote the message dispatch ``did`` answers.
+    Unreadable is False."""
+    try:
+        return _author_access(did)[0] == PEER
+    except RoomError:
+        return False
 
 
 def _author_access(did: str) -> tuple[str | None, str | None, str | None]:

@@ -19,9 +19,9 @@ This module builds the two things that action needs and adds no launch path of i
 mission it just planned and compares them with the consented ones (the plan revision aside): any
 difference approves nothing and the automation asks for its approval again.
 
-**The release hold (#1951).** `unattended` is refused unless `AGENT_SESSIONS_SORTIES_UNATTENDED=1`
-(default off): #1951's operator-gated live check is still open, and an unattended sortie starts
-agents nobody tapped for.
+**The install's switch.** Unattended runs are available on every install (operator decision,
+2026-12-29). `AGENT_SESSIONS_SORTIES_UNATTENDED=0` turns them off for an install: `unattended` is
+then refused at save, at enable and at every run. Any value but `1` reads as off.
 
 **Tool prompts are unchanged.** A sortie's agents never skip permission prompts (#1613 D8): a
 request no saved rule allows waits in its session for the operator. The floor and the playbook's
@@ -51,8 +51,7 @@ log = logging.getLogger(__name__)
 
 RELEASE_ENV = "AGENT_SESSIONS_SORTIES_UNATTENDED"
 NOT_RELEASED = (
-    "unattended playbook runs are not released on this {product} yet (#1951): choose “you "
-    "approve each run” for now"
+    "unattended playbook runs are switched off on this {product}: choose “you approve each run”"
 )
 
 
@@ -88,9 +87,10 @@ class SortieError(Exception):
 
 
 def unattended_released() -> bool:
-    """Whether this install lets a sortie start without the operator's tap on its plan (#1951's
-    release hold). Read at save, at enable and at every run."""
-    return os.getenv(RELEASE_ENV, "0") == "1"
+    """Whether this install lets a sortie start without the operator's tap on its plan: yes unless
+    its switch says otherwise. Read at save, at enable and at every run. A value that is not `1`
+    (`0`, empty, a typo) is off: whoever set the switch meant to restrict."""
+    return os.getenv(RELEASE_ENV, "1") == "1"
 
 
 # ---- the item ------------------------------------------------------------------------------------

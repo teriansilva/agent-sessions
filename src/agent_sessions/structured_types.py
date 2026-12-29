@@ -42,9 +42,10 @@ class ExecutionGuard:
     attended: bool = False
     #: The operator APPROVED this unattended automation to skip permission prompts: the
     #: automation's consent receipt records ``bypass`` (#2405). Set only by
-    #: `mission_structured.automation_guard`, from the stored, consented action, never from a
-    #: request. It changes the same one thing ``attended`` does, for this automation's turns only;
-    #: a mission or the supervisor never carries it.
+    #: `mission_structured.automation_guard`, from the stored, consented action, and by
+    #: `rooms._guard` for a paired person's message to a bot the operator let answer everyone;
+    #: never from a request. It changes the same one thing ``attended`` does, for those turns
+    #: only; a mission or the supervisor never carries it.
     consented_bypass: bool = False
 
     def __post_init__(self) -> None:

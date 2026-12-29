@@ -223,7 +223,7 @@
   "sortie.noProcedure": "the deployed playbook has no procedure {flowId}",
   "sortie.noSpecialistFits": "no specialist in your pool fits {steps}",
   "sortie.notChoosable": "{variable} is not a choosable input of this procedure",
-  "sortie.notReleased": "unattended playbook runs are not released on this {product} yet (#1951): choose “you approve each run” for now",
+  "sortie.notReleased": "unattended playbook runs are switched off on this {product}: choose “you approve each run”",
   "sortie.numberPositive": "number: expected a positive whole number",
   "sortie.numberWhole": "number: expected a whole number",
   "sortie.onlyPullRequest": "only a pull request picks a branch",

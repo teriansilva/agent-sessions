@@ -132,7 +132,7 @@
   "play.approvalWhat": "Jeder Lauf bereitet die Mission, ihren Plan und ihr Team vor und wartet dann. Kein Agent startet, bevor du den Plan dieser Mission auf ihrer Karte freigibst.",
   "play.unattendedTitle": "Agenten starten, ohne dich zu fragen",
   "play.unattendedBody": "Jeder Lauf gibt diesen Plan selbst frei, unter einer dauerhaften Zustimmung, die mit dem Ablauf dieser Automation endet (leg ihn im nächsten Schritt fest, höchstens {days} Tage im Voraus). Ausschalten oder Ändern der Automation zieht diese Zustimmung zurück. Ihre Agenten überspringen trotzdem nie Tool-Abfragen, und hier wird nichts gemergt.",
-  "play.unattendedHeld": "Unbeaufsichtigte Läufe sind auf diesem {product} noch nicht freigeschaltet, deshalb wartet jeder Lauf auf deine Freigabe.",
+  "play.unattendedHeld": "Unbeaufsichtigte Läufe sind auf diesem {product} ausgeschaltet, deshalb wartet jeder Lauf auf deine Freigabe.",
   "play.closes": "Wer jede Mission abschließt",
   "play.closeOperator": "Du schließt sie ab",
   "play.closeRoutine": "Sie schließt sich selbst ab",

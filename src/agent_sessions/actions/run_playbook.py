@@ -9,8 +9,8 @@
   with #1951's own predicate. Exactly the procedure's agent steps, no alternates.
 * ``start`` — ``"approval"`` (the default): each run prepares its mission, plan and team, and the
   operator approves it on its card before any agent starts. ``"unattended"``: the run writes the
-  approval and a standing consent itself, from THIS automation's consent. Refused unless this
-  install released it (`mission_sorties.unattended_released`, #1951's hold) and the automation
+  approval and a standing consent itself, from THIS automation's consent. Refused when this
+  install switched it off (`mission_sorties.unattended_released`) or unless the automation
   has an expiry at most 30 days ahead.
 * ``item`` — ``"pull_request"`` or ``"issue"``: each run is about one item, named by the typed
   values ``from_delivery`` maps (``repo``: a choice of operator-approved repository addresses;
