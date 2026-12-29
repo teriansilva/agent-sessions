@@ -148,3 +148,118 @@ test("websites: a stale revision says so and offers Reload", async ({ page }) =>
   await section.getByRole("button", { name: "Reload" }).click();
   await expect(section.getByRole("alert")).toHaveCount(0);
 });
+
+// ---- the websites HQ may sign in to --------------------------------------------------------------
+
+const POWER = {
+  id: "a".repeat(32), name: "Power company", url: "https://power.example/login",
+  account: "ann@mail.example", also: ["https://id.power.example"], needs_password: false,
+};
+
+/** The server's list: writes are recorded, a password is never given back. */
+async function logins(page: Page, sites: object[] = [], over: object = {}) {
+  const writes: { method: string; path: string; body: Record<string, unknown> | null }[] = [];
+  let now = { approved: true, revision: 4, unreadable: false, sites, ...over };
+  await page.route("**/api/hq/websites/logins**", async (r) => {
+    const q = r.request();
+    if (q.method() === "GET") return r.fulfill({ json: now });
+    const url = new URL(q.url());
+    const body = q.postDataJSON() as Record<string, unknown> | null;
+    writes.push({ method: q.method(), path: url.pathname + url.search, body });
+    const id = url.pathname.split("/").at(-1);
+    const row = { ...POWER, ...body, id: q.method() === "POST" ? "b".repeat(32) : id } as Record<string, unknown>;
+    delete row.password;
+    delete row.revision;
+    const rest = now.sites.filter((s) => (s as typeof POWER).id !== id);
+    now = { ...now, revision: now.revision + 1, sites: q.method() === "DELETE" ? rest : [...rest, row] };
+    return r.fulfill({ json: now });
+  });
+  return writes;
+}
+
+test("websites: signing in is not offered, so nothing of it is shown", async ({ page }) => {
+  await websites(page, { enabled: true, state: "on", browser: browser({ state: "ready" }) });
+  await page.route("**/api/hq/websites/logins", (r) => r.fulfill({ json: { approved: false } }));
+  const asked = page.waitForResponse("**/api/hq/websites/logins");
+  const section = await open(page);
+  await asked;
+  await expect(section.getByTestId("hq-websites-switch")).toBeVisible();
+  await expect(page.getByTestId("hq-logins")).toHaveCount(0);
+});
+
+for (const theme of ["dark", "light"]) {
+  test(`websites: one is added, changed and removed · ${theme}`, async ({ page }, info) => {
+    await websites(page, { enabled: true, state: "on", browser: browser({ state: "ready" }) });
+    const writes = await logins(page, [POWER]);
+    const section = await open(page, theme);
+    const list = section.getByTestId("hq-logins");
+    await expect(list.getByTestId("hq-login")).toContainText("https://power.example/login · ann@mail.example");
+    await fits(page);
+    await section.screenshot({ path: info.outputPath(`hq-logins-${theme}.png`) });
+
+    await list.getByRole("button", { name: "Add a website" }).click();
+    const save = list.getByRole("button", { name: "Save" });
+    await list.getByLabel("Name").fill("Water supplier");
+    await list.getByLabel("Address of the sign-in page").fill("water.example/portal");
+    await list.getByLabel("Account").fill("ann");
+    await expect(list.getByTestId("hq-login-editor")).toContainText("only at water.example");
+    await expect(save).toBeDisabled();
+    const password = list.getByLabel("Password");
+    await expect(password).toHaveAttribute("type", "password");
+    await password.fill("made up 123");
+    await list.getByLabel("Other addresses").fill("id.water.example\nmy.water.example");
+    await fits(page);
+    await section.screenshot({ path: info.outputPath(`hq-logins-add-${theme}.png`) });
+    await save.click();
+    await expect(list.getByTestId("hq-login")).toHaveCount(2);
+    expect(writes[0]).toEqual({
+      method: "POST", path: "/api/hq/websites/logins",
+      body: {
+        revision: 4, name: "Water supplier", url: "water.example/portal", account: "ann",
+        password: "made up 123", also: ["id.water.example", "my.water.example"],
+      },
+    });
+
+    await list.getByRole("button", { name: "Change Power company" }).click();
+    await expect(password).toHaveValue("");
+    await expect(list.getByTestId("hq-login-editor")).toContainText("keep the saved password");
+    await list.getByLabel("Address of the sign-in page").fill("https://other.example/");
+    await expect(save, "another address needs the password again").toBeDisabled();
+    await list.getByLabel("Address of the sign-in page").fill("https://power.example/new");
+    await save.click();
+    await expect.poll(() => writes[1]?.body).toMatchObject({ revision: 5, password: null });
+
+    await list.getByRole("button", { name: "Remove Power company" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toContainText("Remove Power company?");
+    await dialog.getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(list.getByTestId("hq-login")).toHaveCount(1);
+    expect(writes[2]).toMatchObject({ method: "DELETE", path: `/api/hq/websites/logins/${POWER.id}?revision=6` });
+  });
+}
+
+test("websites: a refused, a stale and an unreadable list say so", async ({ page }) => {
+  await websites(page, { enabled: true, state: "on", browser: browser({ state: "ready" }) });
+  await logins(page, [{ ...POWER, needs_password: true }]);
+  let status = 422;
+  await page.route("**/api/hq/websites/logins/*", (r) =>
+    r.fulfill({ status, json: { detail: "the password needs at least 8 characters" } }),
+  );
+  const section = await open(page);
+  const list = section.getByTestId("hq-logins");
+  await expect(list.getByRole("alert")).toContainText("type it again");
+  await list.getByRole("button", { name: "Change Power company" }).click();
+  const save = list.getByRole("button", { name: "Save" });
+  await expect(save, "nothing to keep").toBeDisabled();
+  await list.getByLabel("Password").fill("short");
+  await save.click();
+  await expect(list.getByTestId("hq-logins-error")).toContainText("at least 8 characters");
+  await expect(list.getByLabel("Password"), "what was typed stays").toHaveValue("short");
+  status = 409;
+  await save.click();
+  await expect(list.getByTestId("hq-logins-error")).toContainText("changed elsewhere");
+  await logins(page, [], { unreadable: true });
+  await list.getByRole("button", { name: "Reload" }).click();
+  await expect(list.getByRole("alert")).toContainText("could not be read");
+  await expect(list.getByRole("button", { name: "Add a website" })).toHaveCount(0);
+});

@@ -50,5 +50,20 @@
   "hqWebsites.badBody": "send the revision you read, and enabled as true or false",
   "hqWebsites.noLogin": "your login could not be read, so this can't be turned on",
   "hqWebsites.changed": "this was changed elsewhere; reload and choose again",
-  "hqWebsites.locked": "HQ can't change whether it opens websites; only you can, in Settings"
+  "hqWebsites.locked": "HQ can't change whether it opens websites; only you can, in Settings",
+  "hqWebsites.loginsLocked": "HQ can't change the websites it may sign in to; only you can, in Settings",
+  "hqWebsites.noLogins": "HQ can't sign in to websites in this version yet",
+  "hqWebsites.loginsUnread": "the saved websites could not be read",
+  "hqWebsites.loginBadBody": "send the revision you read, name, url, account, also and password",
+  "hqWebsites.loginName": "give the website a name, at most {max} characters",
+  "hqWebsites.loginAddress": "the address of the sign-in page must start with https:// and hold no login",
+  "hqWebsites.loginAccount": "the account is missing or too long",
+  "hqWebsites.loginAlso": "{address} is not an https address",
+  "hqWebsites.loginAlsoMany": "at most {max} other addresses per website",
+  "hqWebsites.loginPassword": "that password can't be saved",
+  "hqWebsites.loginPasswordShort": "the password needs at least {min} characters: a shorter one could not be recognised and taken out again if the website shows it",
+  "hqWebsites.loginPasswordNeeded": "type the password: it is only ever sent to the address it was saved for",
+  "hqWebsites.loginMany": "at most {max} websites can be saved",
+  "hqWebsites.loginGone": "that website is no longer saved",
+  "hqWebsites.loginKey": "the key for saved secrets can't be used, so nothing was saved"
 }

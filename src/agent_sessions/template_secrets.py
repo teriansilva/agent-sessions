@@ -39,6 +39,7 @@ import contextlib
 import errno
 import hashlib
 import hmac
+import html
 import json
 import logging
 import os
@@ -588,7 +589,7 @@ def _stored_values() -> frozenset[str]:
             sig = ("absent", current_kid())
         # The connector tokens (#1750) are stored secrets too: their store is part of the key. So
         # are the secret files' blobs (#1786): the JSON names a revision, the blob holds the bytes.
-        from . import memory_settings, vault_files
+        from . import hq_web_sites, memory_settings, vault_files
         from .federation import secret_delivery
 
         sig = (
@@ -598,6 +599,8 @@ def _stored_values() -> frozenset[str]:
             memory_settings.signature(),
             # Secrets a paired instance delivered here (#2500): sealed files of their own.
             secret_delivery.signature(),
+            # The passwords of the websites HQ may sign in to (#2909).
+            hq_web_sites.signature(),
         )
         with _lock:
             if _stored_cache is not None and _stored_cache[0] == sig:
@@ -607,6 +610,7 @@ def _stored_values() -> frozenset[str]:
             *connector_store.token_values_checked(),
             *memory_settings.secret_values_checked(),
             *secret_delivery.secret_values_checked(),
+            *hq_web_sites.secret_values_checked(),
         ]
         values = frozenset(v for v in _with_fragments(stored) if len(v) >= SECRET_MIN)
     except Exception as e:  # noqa: BLE001 — any failure to establish the set
@@ -637,7 +641,7 @@ def redaction_values_for_labels() -> list[str]:
     connector token and typed value whose plaintext is known — a secret file that cannot be read
     is skipped, because what it holds is unknowable and must not block the operator's repair (or
     an unrelated write). Uncached; never used for a send: the transport keeps `redaction_values`."""
-    from . import memory_settings, template_vars
+    from . import hq_web_sites, memory_settings, template_vars
     from .connectors import store as connector_store
     from .federation import secret_delivery
 
@@ -647,6 +651,7 @@ def redaction_values_for_labels() -> list[str]:
             *connector_store.token_values_checked(),
             *memory_settings.secret_values_checked(),
             *secret_delivery.secret_values_checked(lenient=True),
+            *hq_web_sites.secret_values_checked(),
         ]
     except Exception as e:  # noqa: BLE001 — any failure to establish the set
         raise RedactionUnavailable(
@@ -681,6 +686,10 @@ def _variants(secret: str) -> list[str]:
     out = [
         secret,
         json.dumps(secret)[1:-1],
+        json.dumps(secret, ensure_ascii=False)[1:-1],
+        html.escape(secret, quote=False),
+        html.escape(secret),
+        html.escape(secret).replace("&#x27;", "&#39;"),
         urllib.parse.quote(secret, safe=""),
         urllib.parse.quote_plus(secret, safe=""),
     ]
@@ -692,7 +701,8 @@ def _variants(secret: str) -> list[str]:
 
 
 def redact_text(text: str, secrets: list[str] | None = None) -> str:
-    """``text`` with every secret (raw, JSON-escaped, URL-encoded) replaced by ``[secret]``.
+    """``text`` with every secret replaced by ``[secret]``: as it is, and as JSON, HTML or an
+    address writes it.
 
     A secret interleaved with ANSI escape sequences (a coloured or cursor-positioned echo) is
     matched on the text with the sequences removed — and then only that stripped text is

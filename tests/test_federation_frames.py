@@ -607,7 +607,7 @@ def test_matching_refuses_a_grid_that_was_trimmed():
 def test_the_same_variants_as_redact_text_are_masked():
     secret = 'pa"ss w0rd/x'
     variants = template_secrets._variants(secret)
-    assert len(variants) == 4  # raw, JSON-escaped, URL-encoded, form-encoded
+    assert len(variants) == 5  # raw, JSON-escaped, HTML-escaped, URL-encoded, form-encoded
     for variant in variants:
         text = f"v={variant};"
         assert template_secrets.redact_text(text, [secret]) == "v=[secret];"

@@ -7917,7 +7917,7 @@ def tool_specs(via: str | None = None, *, proactive: bool = False) -> list[dict]
         and (t.name != ask_storage.TOOL or ask_storage.offered())
         and (t.name != ask_calendar.TOOL or ask_calendar.offered())
         and (t.name != ask_calendar.READ_TOOL or ask_calendar.reads())
-        and (t.name not in ask_web.TOOL_NAMES or ask_web.offered())
+        and (t.name not in ask_web.TOOL_NAMES or ask_web.offers(t.name))
         and (t.kind != "proactive" or (via == "initiative" and proactive))
     ]
 
@@ -9872,6 +9872,7 @@ async def _run_turn(turn: _Turn) -> list[dict]:
     ]
     question_at = len(convo) - 1
     turn.given = ask_web.texts(convo)
+    ask_web.take_up(turn)  # the browser that waited for this answer (#2909)
     asked_again = False
     empty_again = False
     note_again = False
@@ -11484,6 +11485,7 @@ async def stop_all() -> dict:
     A message sent after it is a new request and is not held back. Returns how many turns
     were being stopped and how many questions were withdrawn."""
     cids = request_stop_all()
+    await ask_web.stop_waiting()
     stopping: list[asyncio.Task] = []
     withdrawn = 0
     for cid in cids:

@@ -61,15 +61,21 @@ from . import (
 
 log = logging.getLogger(__name__)
 
-#: HQ opens websites. **Off until the Commander approves it in his own comment on #2909.** While it
-#: is False no tool is offered, every call refuses and nothing starts, whatever is installed.
+#: HQ opens public websites. While it is False no tool is offered, every call refuses and nothing
+#: starts, whatever is installed.
 APPROVED = True
+#: HQ signs in to websites the Commander saved (`hq_web_sites`). **Off until its own PR switches it
+#: on**: until then none can be saved, Settings shows nothing of it, no tool is offered, all refuse.
+SIGN_IN_APPROVED = False
 
 BWRAP = "/usr/bin/bwrap"
 BINARY = hq_browser_install.BINARY
 
 ERRAND_S = 300
 PAGE_S = 30.0
+#: How long only the saved origin is still reached after the page with the password on it was left:
+#: what that page sends as it goes arrives a moment later.
+LEAVE_S = 1.5
 #: How long a tab a page opened gets to say that it went on, before it is closed anyway.
 TAB_S = 1.0
 START_S = 30.0
@@ -114,6 +120,8 @@ SWITCHES = (
     "--disable-default-apps",
     "--disable-extensions",
     "--disable-sync",
+    # A page that was left is gone, and does not wait to be gone back to (`Errand._hold`).
+    "--disable-back-forward-cache",
     "--disable-breakpad",
     "--no-default-browser-check",
     "--no-first-run",
@@ -157,6 +165,11 @@ WHY = {
     "covered": "something on the page lies over that control, a cookie notice perhaps",
     "focus": "the page does not let that field be filled",
     "value": "that field does not take this value",
+    "held": "the saved password was on the page, and until the next page opens only the address it "
+    "was saved for is reached",
+    "site": "that saved website was changed or removed in Settings, so the sign-in there ended",
+    "form": "that form would send it somewhere else than to the address it was saved for, so it "
+    "was not filled in",
     "stuck": "the page keeps the browser busy and could not be read",
 }
 
@@ -194,14 +207,18 @@ class Control:
 @dataclass(frozen=True)
 class Step:
     """One thing to do with the page's control number ``n``, shown as ``control``. ``how``:
-    ``click``, ``type`` (``text``, then ``enter``) or ``choose`` (the option number ``option``)."""
+    ``click``, ``type`` (``text``, then ``enter``), ``choose`` (the option number ``option``) or
+    ``fill``: ``text`` is what was saved for the website at ``origin``, and only a page of that
+    origin gets it. ``secret``: it is the password. ``text`` is never in the step's own repr."""
 
     how: str
     n: int
     control: Control
-    text: str = ""
+    text: str = field(default="", repr=False)
     enter: bool = False
     option: int = 0
+    origin: str = ""
+    secret: bool = False
 
 
 @dataclass(frozen=True)
@@ -493,6 +510,8 @@ class _Opening:
     loaded: asyncio.Event = field(default_factory=asyncio.Event)
     #: Every input of a step went in.
     made: bool = False
+    #: Where the page went next while the password was on it (`Errand._hold`).
+    onward: str = ""
 
 
 #: The one errand of the app (D: one at a time).
@@ -664,6 +683,34 @@ _AIM = """function (n, kind, label, how, text, option) {
     return {why: "covered"};
   return {x, y};
 }"""
+#: Fills what was saved for a website into the control a step names, only on a page of the origin
+#: it was saved for, and a password only into a password field whose form sends it there. Set in one
+#: go, with the events typing ends with: a page can't move the cursor elsewhere in between.
+_FILL = """function (n, kind, label, value, origin, secret) {
+  const b = globalThis.battlelab, el = b && b.els[n - 1];
+  const now = el && el.isConnected && !el.disabled && b.face(el) && b.describe(el);
+  if (!now || now.kind !== kind || now.label !== label) return {why: "changed"};
+  if (location.origin !== origin || window.top !== window) return {why: "form"};
+  if (kind !== (secret ? "password" : "text")) return {why: "value"};
+  if (el.localName !== "input" || el.readOnly) return {why: "focus"};
+  const f = el.form;
+  if (secret && f) {
+    // By attribute: a field named "action" would hide the form's own.
+    const to = (node, name) =>
+      new URL(node.getAttribute(name) || location.href, document.baseURI).origin === origin;
+    const ways = [...document.querySelectorAll("button, input")].filter((e) => e.form === f);
+    try {
+      if (!to(f, "action")
+          || ways.some((e) => e.hasAttribute("formaction") && !to(e, "formaction")))
+        return {why: "form"};
+    } catch { return {why: "form"}; }
+  }
+  el.focus();
+  el.value = value;
+  if (el.value !== value) { el.value = ""; return {why: "value"}; }
+  for (const t of ["input", "change"]) el.dispatchEvent(new Event(t, {bubbles: true}));
+  return {done: true};
+}"""
 _LENGTH = "(document.body && document.body.innerText || '').length"
 
 
@@ -692,6 +739,9 @@ class Errand:
         self._closing: asyncio.Task | None = None
         self._deadline: asyncio.TimerHandle | None = None
         self.over = False  # its time is up
+        self.site = ""  # the saved website it signs in to (`ask_web`), and stays on
+        self._held = ""  # the origin of the page the saved password is on
+        self._leaving: asyncio.TimerHandle | None = None  # that page is gone, its hold not yet
         self._lock = asyncio.Lock()
 
     @property
@@ -803,11 +853,58 @@ class Errand:
              "filter": [{"type": "page"}]},
         )  # fmt: skip
         await self._page("Page.enable")
-        await self._page(
-            "Fetch.enable",
-            {"patterns": [{"resourceType": "Document", "requestStage": s}
-                          for s in ("Request", "Response")]},
-        )  # fmt: skip
+        await self._watch()
+
+    async def _watch(self) -> None:
+        """Which requests wait for :meth:`_paused`: documents, and while the password is on the page
+        every one the page makes."""
+        kinds = [{"resourceType": "Document"}, *([{}] if self._held else [])]
+        patterns = [
+            *({**k, "requestStage": "Request"} for k in kinds),
+            {"resourceType": "Document", "requestStage": "Response"},
+        ]
+        await self._page("Fetch.enable", {"patterns": patterns})
+
+    async def _hold(self, origin: str) -> None:
+        """The saved password is about to be on the page: until the page is replaced, nothing but
+        ``origin`` is reached. The proxy ends every other connection, whoever opened it (a frame, a
+        worker); requests of the page itself are stopped here, those it leaves behind included."""
+        self._stay()
+        self._held = origin
+        self.proxy.hold(urlsplit(origin).hostname)
+        try:
+            await self._watch()
+        except _Error:
+            raise Failed("stuck") from None  # and the hold stays
+
+    def _stay(self) -> None:
+        if self._leaving is not None:
+            self._leaving.cancel()
+            self._leaving = None
+
+    def _left(self) -> None:
+        """Another document took the place of the page the password is on. What the old one sends as
+        it goes is stopped like the rest, so the hold ends a little later."""
+        if self._held and self._leaving is None:
+            loop = asyncio.get_running_loop()
+            self._leaving = loop.call_later(LEAVE_S, self._release)
+
+    def _release(self) -> None:
+        """The page the password was on is gone, or never got it."""
+        self._stay()
+        if self._held:
+            self._held = ""
+            self.proxy.release()
+            self._task(self._quiet_watch())
+
+    async def _quiet_watch(self) -> None:
+        with contextlib.suppress(Failed, _Error):
+            await self._watch()
+
+    @property
+    def held(self) -> bool:
+        """Whether the page the saved password was filled into is still there, or only just left."""
+        return bool(self._held)
 
     async def _page(self, method: str, params: dict | None = None) -> dict:
         return await self._pipe.call(method, params, self._session)
@@ -822,6 +919,7 @@ class Errand:
     async def _close(self) -> None:
         global _ERRAND
         try:
+            self._stay()
             if self._deadline is not None:
                 self._deadline.cancel()
             if self._opening is not None:
@@ -852,6 +950,10 @@ class Errand:
             self._task(self._paused(p))
         elif method == "Page.loadEventFired" and self._opening is not None:
             self._opening.loaded.set()
+        elif method == "Page.frameNavigated":
+            # Only for a new document; a page that changes its own address stays the same one.
+            if (p.get("frame") or {}).get("id") == self._frame:
+                self._left()
         elif method == "Page.javascriptDialogOpening":
             # Nobody answers a page's question. Leaving a page is the one "yes".
             ok = p.get("type") == "beforeunload"
@@ -888,14 +990,24 @@ class Errand:
         top = p.get("frameId") == self._frame
         opening = self._opening
         try:
+            document = p.get("resourceType") == "Document"
+            if self._held and not (top and document) and not self._home(p["request"]["url"]):
+                await self._page(
+                    "Fetch.failRequest", {"requestId": rid, "errorReason": "BlockedByClient"}
+                )
+                return
+            if not document:
+                await self._page("Fetch.continueRequest", {"requestId": rid})
+                return
             if top and not answered:
                 why = await self._may_load(opening, p["request"])
                 if why is not None:
-                    if opening is not None and opening.failed is None:
+                    onward = opening is not None and opening.onward
+                    if opening is not None and opening.failed is None and not onward:
                         opening.failed = why
                         opening.loaded.set()
                     # Between two calls the open page stays: "aborted" shows no error page.
-                    reason = "Aborted" if opening is None else "BlockedByClient"
+                    reason = "Aborted" if opening is None or onward else "BlockedByClient"
                     await self._page("Fetch.failRequest", {"requestId": rid, "errorReason": reason})
                     return
             elif top and opening is not None and "responseStatusCode" in p:
@@ -909,6 +1021,18 @@ class Errand:
             await self._page("Fetch.continueRequest", {"requestId": rid})
         except (Failed, _Error):
             pass  # the request or the browser is gone
+
+    def _home(self, url: str) -> bool:
+        """Whether ``url`` is on the origin the password is held for."""
+        try:
+            p = urlsplit(url)
+            port = p.port or 443
+        except ValueError:
+            return False
+        if p.scheme in ("data", "blob"):
+            return True  # leads nowhere
+        host = (p.hostname or "").rstrip(".").lower()
+        return p.scheme == "https" and port == 443 and f"https://{host}" == self._held
 
     async def _may_load(self, opening: _Opening | None, request: dict) -> Failed | None:
         url = str(request.get("url") or "")
@@ -934,6 +1058,14 @@ class Errand:
         # The opening may have ended, or failed on another address, while the rule was asked.
         if not ok or self._opening is not opening or opening.failed or opening.file:
             return Failed("elsewhere", url)
+        if self._held and (request.get("method") == "GET" or not self._home(url)):
+            # What the page sends goes nowhere else (a redirect can pass a form on). A plain address
+            # waits: the page goes first, then the address is opened afresh (`_onward`).
+            if request.get("method") != "GET":
+                return Failed("held", url)
+            opening.onward = url
+            opening.loaded.set()
+            return Failed("held", url)
         if request.get("method") != "GET":
             opening.sent = opening.host
         return None
@@ -996,12 +1128,21 @@ class Errand:
             await asyncio.to_thread(admit)
             control = step.control
             got, why = None, None
+            there = self._held and self._leaving is None  # from an earlier step
+            if step.secret:
+                await self._hold(step.origin)  # before the page has it
             try:
                 # From here on only the page's own answer says that nothing was done: `_AIM` sets
                 # lists and dates itself, and the page may act on that before the answer is lost.
-                aim = await self._aim(
-                    step.n, control.kind, control.label, step.how, step.text, step.option
-                )
+                if step.how == "fill":
+                    aim = await self._aim(
+                        _FILL, step.n, control.kind, control.label, step.text, step.origin,
+                        step.secret,
+                    )  # fmt: skip
+                else:
+                    aim = await self._aim(
+                        _AIM, step.n, control.kind, control.label, step.how, step.text, step.option
+                    )
                 if "why" not in aim:
                     got = await self._timed(self._made(step, aim, opening))
             except Failed as e:
@@ -1011,6 +1152,8 @@ class Errand:
                 why = Failed("stuck")
             else:
                 if "why" in aim:
+                    if step.secret and not there:
+                        self._left()  # the page did not get it
                     raise Failed(aim["why"] if aim["why"] in WHY else "changed")
             return Outcome(got, why, opening.sent, tuple(opening.asked), opening.made)
 
@@ -1037,13 +1180,14 @@ class Errand:
         except TimeoutError:
             raise Failed("stuck") from None
 
-    async def _aim(self, *args) -> dict:
-        """`_AIM`'s answer. ``{"why"}``: nothing was done. Raises when there is no answer."""
+    async def _aim(self, script: str, *args) -> dict:
+        """The answer of `_AIM` or `_FILL`. ``{"why"}``: nothing was done. Raises when there is
+        none."""
         try:
             got = await asyncio.wait_for(
                 self._page(
                     "Runtime.callFunctionOn",
-                    {"functionDeclaration": _AIM, "executionContextId": self._world,
+                    {"functionDeclaration": script, "executionContextId": self._world,
                      "arguments": [{"value": a} for a in args], "returnByValue": True},
                 ),
                 10,
@@ -1087,7 +1231,24 @@ class Errand:
         if opening.hops:
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(opening.loaded.wait(), PAGE_S)
+        if opening.onward:
+            return await self._onward(opening)
         return await self._seen(opening)
+
+    async def _onward(self, opening: _Opening) -> Page | File:
+        """Go where the page with the password on it led, once that page is gone."""
+        url, opening.onward = opening.onward, ""
+        opening.loaded.clear()
+        await self._page("Page.navigate", {"url": "about:blank"})
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(opening.loaded.wait(), 5)
+        if self._held:
+            if self._leaving is None:
+                raise Failed("stuck")
+            await asyncio.sleep(LEAVE_S)
+            self._release()
+        opening.loaded.clear()
+        return await self._open(url, opening)
 
     async def _key(self, name: str, code: int, text: str = "") -> None:
         key = {"key": name, "code": name, "windowsVirtualKeyCode": code}
@@ -1105,6 +1266,8 @@ class Errand:
             await self._quiet("Page.stopLoading", {}, self._session)
             raise Failed("slow")
         self._raise(opening)
+        if opening.onward:
+            return await self._onward(opening)
         if opening.file is not None:
             self.url = opening.file.url
             return opening.file
@@ -1155,7 +1318,7 @@ class Errand:
         values, generated text and shadow trees included, before and after the picture is taken.
         What holds words no one can read here (:data:`_UNREAD`) is hidden in it. In doubt: None."""
         async with self._lock:
-            if self.closed or self._pipe is None or self._pipe.closed.is_set():
+            if self.closed or self._pipe is None or self._pipe.closed.is_set() or self._held:
                 return None
             try:
                 return await asyncio.wait_for(self._picture(clean), PICTURE_S)
@@ -1251,6 +1414,11 @@ def _file_name(url: str, headers: dict[str, str]) -> str:
         msg["Content-Disposition"] = headers.get("content-disposition", "")
         named = msg.get_filename() or ""
     return named or unquote(urlsplit(url).path.rsplit("/", 1)[-1]) or "file"
+
+
+def running() -> Errand | None:
+    """The app's one errand, if there is one."""
+    return _ERRAND
 
 
 async def close_running() -> None:

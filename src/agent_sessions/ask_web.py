@@ -18,7 +18,13 @@ one HQ names, and every one a website leads on to.
 takes it back.** It runs under the class *starts or sends* of the turn's grant, read again right
 before the input together with the switch, the pause and the limit below, and only after its line is
 in the log of what HQ did. A turn HQ started itself has no such step at all. No known secret is
-typed, and a password or payment field is never filled.
+typed, and HQ itself fills in no password or payment field.
+
+**Signing in** (`hq_browser.SIGN_IN_APPROVED`, off). ``web_site`` opens a website the Commander
+saved (`hq_web_sites`) in a browser of its own, which then stays on that website's addresses.
+``web_fill_login`` has the app fill in the saved account or password: HQ names the field and never
+gets the password. A turn HQ started itself does neither. When a turn ends on a question to the
+Commander, for a one-time code say, its browser waits for the answer (:func:`done`).
 
 **A login HQ only read stays here** (#2944 shows HQ the ones it finds). What HQ types and an address
 it writes itself are refused when they look like a login, or hold one that a text HQ was given in
@@ -50,6 +56,7 @@ from . import (
     hq_shell,
     hq_taint,
     hq_web_settings,
+    hq_web_sites,
     prompts,
     template_secrets,
     template_suggest,
@@ -58,7 +65,10 @@ from . import (
 log = logging.getLogger(__name__)
 
 OPEN, ACT, SAVE = "web_open", "web_act", "web_save"
-TOOL_NAMES = frozenset({OPEN, ACT, SAVE})
+#: Only where signing in is approved.
+SITE, FILL = "web_site", "web_fill_login"
+SIGN_IN = frozenset({SITE, FILL})
+TOOL_NAMES = frozenset({OPEN, ACT, SAVE}) | SIGN_IN
 #: The kind of ``web_act``: an effect the Commander's Authority block decides, as a message's.
 ACT_KIND, ACT_CLASS = "web", "starts"
 #: Steps one turn may make on websites: a backstop, far above what an errand of 5 minutes needs.
@@ -76,6 +86,10 @@ TYPE_MAX = 4_000
 FILES_MAX = 4
 #: Browsers one turn may start: more than one only when the browser itself broke.
 STARTS_MAX = 3
+#: Saved websites one turn may open, and how often it may fill in the password of one: a website
+#: locks an account that is tried too often.
+SITES_MAX = 5
+TRIES_MAX = 2
 
 SWITCHED_OFF = (
     "opening websites is switched off; only {user} can switch it on, in Settings → AI → HQ"
@@ -116,6 +130,12 @@ class Trip:
     pictures: int = 0
     #: The document the website delivered last, not kept yet.
     file: hq_browser.File | None = None
+    #: The saved website this browser is for, how many were opened, and the ones HQ was shown.
+    site: hq_web_sites.Site | None = None
+    opened: int = 0
+    sites: list[hq_web_sites.Site] = field(default_factory=list)
+    #: How often a password was filled in, by website.
+    tries: dict[str, int] = field(default_factory=dict)
     #: The files kept from websites in this turn, by their id: what filing may use (#2875).
     kept: set[str] = field(default_factory=set)
 
@@ -124,6 +144,15 @@ def offered() -> bool:
     """Whether HQ is offered the tools: approved, switched on (`hq_web_settings`), and this computer
     has a browser and can contain it. Blocking."""
     return hq_web_settings.on() and not hq_browser.missing()
+
+
+def offers(name: str) -> bool:
+    """Whether HQ is offered the tool ``name`` of these. Blocking."""
+    return offered() and (name not in SIGN_IN or hq_browser.SIGN_IN_APPROVED)
+
+
+#: The browser that waits for the Commander's answer, by conversation (:func:`done`). Memory only.
+_WAITING: dict[str, Trip] = {}
 
 
 def _refuse(why: str, code: str):
@@ -268,13 +297,19 @@ def _login_in(turn, raw: str, url: str) -> bool:
     return any(_is_login(form, logins) for s in pieces for form in (unquote(s), unquote_plus(s)))
 
 
-def _on_the_way(rule):
+def _on_the_way(rule, site: hq_web_sites.Site | None = None):
     """What `hq_browser` asks before every address of an opening, redirects and jumps included:
-    the Commander's switch, ``rule``, then the secrets, each as it is at that moment. Blocking."""
+    the Commander's switch, the saved website's own addresses (``site``), ``rule``, then the
+    secrets, each as it is at that moment. Blocking."""
 
     def may(url: str) -> bool:
         if not hq_web_settings.on():
             raise hq_browser.Failed("off")
+        if site is not None:
+            if not hq_browser.SIGN_IN_APPROVED or not hq_web_sites.current(site):
+                raise hq_browser.Failed("site")
+            if not site.has(url):
+                return False
         if not rule(url):
             return False
         if code := _held(url):
@@ -358,7 +393,10 @@ async def _page(turn, got: hq_browser.Page) -> tuple[dict, dict]:
     if trip.past[-1:] != [got.url]:
         trip.past.append(got.url)
     turn.progress({"type": "page", **shown_page(turn)})
-    return _part(trip, 1)
+    out, meta = _part(trip, 1)
+    if trip.errand.held:
+        out["password_on_the_page"] = HELD_NOTE
+    return out, meta
 
 
 def shown_page(turn) -> dict | None:
@@ -433,14 +471,15 @@ async def _mark(turn) -> None:
         raise _refuse("that website could not be recorded as read", "store_failed")
 
 
-async def _go(turn, args: dict) -> hq_browser.Page | hq_browser.File:
-    """Open what ``args`` name, under the turn's rule as it is now."""
+async def _go(turn, args: dict, saved: str = "") -> hq_browser.Page | hq_browser.File:
+    """Open what ``args`` name, under the turn's rule as it is now. ``saved``: the sign-in page of
+    a website the Commander saved, instead."""
     trip = turn.web
     raw, number = args.get("url"), args.get("link")
     back, again = args.get("back") is True, args.get("again") is True
-    if (raw is not None) + (number is not None) + back + again != 1:
+    if (raw is not None) + (number is not None) + back + again + bool(saved) != 1:
         raise _refuse("name one of url, link, back and again", "bad_arguments")
-    link = ""
+    link = saved
     if back:
         if len(trip.past) < 2:
             raise _refuse("there is no page to go back to", "bad_arguments")
@@ -456,6 +495,11 @@ async def _go(turn, args: dict) -> hq_browser.Page | hq_browser.File:
             raise _refuse("no link with that number on the page shown last", "unknown_link")
         link = trip.links[number - 1][2]
     url = address(link or raw)
+    if trip.site is not None:
+        if trip.errand is None or trip.errand.closed:
+            raise _refuse(prompts.for_model(SITE_OVER), "gone")  # a new one isn't signed in
+        if not trip.site.has(url):
+            raise _refuse(prompts.for_model(f"{STAYS}. {ADDABLE}"), "elsewhere")
     await asyncio.to_thread(_clean, url)
     if not link and await asyncio.to_thread(_login_in, turn, raw, url):
         raise _refuse(prompts.for_model(LOGIN_IN_ADDRESS), "login")
@@ -463,15 +507,7 @@ async def _go(turn, args: dict) -> hq_browser.Page | hq_browser.File:
         if trip.starts >= STARTS_MAX:
             raise _refuse(str(hq_browser.Failed("gone")), "gone")
         trip.starts += 1
-        try:
-            trip.errand = await hq_browser.start((turn.cid, turn.turn_id))
-        except hq_browser.Failed as e:
-            raise _refuse(str(e), e.code) from None
-        # Switched off while it started: the route closes the errand it finds, and one that was not
-        # there yet is closed here.
-        if not await asyncio.to_thread(hq_web_settings.on):
-            await trip.errand.close()
-            raise _refuse(str(hq_browser.Failed("off")), "switched_off")
+        await _start(turn, trip)
     # Read here, right before it leaves: the conversation may have been marked meanwhile.
     rule = lambda _url: True  # noqa: E731
     if await asyncio.to_thread(hq_mail_limit.applies, turn.cid, turn.via):
@@ -481,7 +517,7 @@ async def _go(turn, args: dict) -> hq_browser.Page | hq_browser.File:
         rule = await asyncio.to_thread(_limited_rule, turn, raw, link)
     trip.file = None
     try:
-        may = _on_the_way(rule)
+        may = _on_the_way(rule, trip.site)
         got = await (trip.errand.look(may) if again else trip.errand.open(url, may))
     except hq_browser.Failed as e:
         raise _refuse(await _why(turn, e), e.code) from None
@@ -494,6 +530,20 @@ async def _go(turn, args: dict) -> hq_browser.Page | hq_browser.File:
     return got
 
 
+async def _start(turn, trip: Trip) -> None:
+    """A browser of its own for ``trip``."""
+    try:
+        trip.errand = await hq_browser.start((turn.cid, turn.turn_id))
+    except hq_browser.Failed as e:
+        raise _refuse(str(e), e.code) from None
+    trip.errand.site = trip.site.id if trip.site is not None else ""
+    # Switched off while it started: the route closes the errand it finds, and one that was not
+    # there yet is closed here.
+    if not await asyncio.to_thread(hq_web_settings.on):
+        await trip.errand.close()
+        raise _refuse(str(hq_browser.Failed("off")), "switched_off")
+
+
 async def _why(turn, e: hq_browser.Failed) -> str:
     """Why an address did not open. Where it wanted to go is the website's word: checked, short, and
     it counts as read."""
@@ -501,7 +551,10 @@ async def _why(turn, e: hq_browser.Failed) -> str:
         return str(e)
     await _mark(turn)
     where = "://".join(origin(e.at)[:2])
-    return f"{e} ({await asyncio.to_thread(ask_store.shown_text, where, 120)})"
+    said = f"{e} ({await asyncio.to_thread(ask_store.shown_text, where, 120)})"
+    if turn.web.site is not None and e.code == "elsewhere":
+        said += f". {prompts.for_model(ADDABLE)}"
+    return said
 
 
 async def _ready() -> None:
@@ -515,6 +568,14 @@ def _trip(turn) -> Trip:
     if turn.web is None:
         turn.web = Trip()
     return turn.web
+
+
+def take_up(turn) -> None:
+    """The Commander's next turn in a conversation goes on with the browser that waited for it."""
+    if turn.web is None and turn.via in _OWN_WORDS:
+        trip = _WAITING.pop(turn.cid, None)
+        if trip is not None and not trip.errand.closed:
+            turn.web = trip
 
 
 async def _file_shown(trip: Trip, got: hq_browser.File) -> dict:
@@ -550,8 +611,19 @@ async def web_open(turn, args: dict) -> tuple[dict, dict]:
     return await _page(turn, got)
 
 
-def _step(trip: Trip, args: dict) -> hq_browser.Step:
-    """The step HQ named, on a control of the page shown last, or the refusal. Blocking."""
+def _is_code(turn, text: object) -> bool:
+    """Whether ``text`` is a one-time code, or a piece of one, that the operator typed for HQ in
+    this turn: a website may hide the field for it like a password's."""
+    return (
+        isinstance(text, str)
+        and re.fullmatch(r"[A-Za-z0-9]{1,10}", text) is not None
+        and any(text in words for words in _words(turn))
+    )
+
+
+def _step(trip: Trip, args: dict, code: bool = False) -> hq_browser.Step:
+    """The step HQ named, on a control of the page shown last, or the refusal. ``code``: its text
+    is a code the operator typed (:func:`_is_code`). Blocking."""
     how, n, text = args.get("action"), args.get("control"), args.get("text")
     if how not in ("click", "type", "choose"):
         raise _refuse("action is click, type or choose", "bad_arguments")
@@ -570,7 +642,7 @@ def _step(trip: Trip, args: dict) -> hq_browser.Step:
             raise _refuse(f"text is one of its choices, word for word: {some}", "unknown_choice")
         at = shown.options.index(text)
         return hq_browser.Step(how, n, raw, text=raw.options[at], option=at)
-    if raw.kind in ("password", "payment"):
+    if raw.kind == "payment" or (raw.kind == "password" and not (code and trip.site)):
         raise _refuse(prompts.for_model(NOT_FILLED), "private_field")
     if raw.kind in ("button", "checkbox", "radio", "select"):
         raise _refuse(f"a {raw.kind} takes no text", "bad_arguments")
@@ -585,16 +657,23 @@ async def web_act(turn, args: dict) -> tuple[dict, dict]:
     trip = _trip(turn)
     if not trip.url or trip.errand is None or (trip.errand.closed and not trip.errand.over):
         raise _refuse(NO_PAGE, "no_page")
-    step = await asyncio.to_thread(_step, trip, args)
+    step = await asyncio.to_thread(_step, trip, args, _is_code(turn, args.get("text")))
     if step.how == "type" and await asyncio.to_thread(_login_typed, turn, step.text):
         raise _refuse(prompts.for_model(LOGIN_TYPED), "login")
+    return await _make(turn, step, f"web.{step.how}", _DID[step.how])
+
+
+async def _make(turn, step: hq_browser.Step, op: str, did: str) -> tuple[dict, dict]:
+    """Make ``step`` once nothing says no, and tell HQ what came of it. A refusal means that
+    nothing was done."""
+    trip = turn.web
     await _mark(turn)  # what the step brings back is read too, and afterwards nothing may refuse
     record = {"turn_id": turn.turn_id, "via": turn.via, "tainted": True}
     act = hq_acts.Act(turn.grant, record)
     claimed = False
     pid = f"web-{uuid.uuid4().hex}"
     where = "://".join(origin(trip.url)[:2])
-    line = {"op": f"web.{step.how}", "label": f"{_DID[step.how]} on {where}",
+    line = {"op": op, "label": f"{did} on {where}",
             "title": trip.controls[step.n - 1][0].label}  # fmt: skip
 
     def admit() -> None:
@@ -602,6 +681,8 @@ async def web_act(turn, args: dict) -> tuple[dict, dict]:
         nonlocal claimed
         if not hq_web_settings.on():
             raise _refuse(str(hq_browser.Failed("off")), "switched_off")
+        if trip.site is not None and not hq_web_sites.current(trip.site):
+            raise _refuse(str(hq_browser.Failed("site")), "site")
         if why := hq_mail_limit.tool_refusal(turn.cid, turn.via, ACT):
             raise _refuse(why, "mail_limit")
         why = "this turn may not act"
@@ -617,7 +698,8 @@ async def web_act(turn, args: dict) -> tuple[dict, dict]:
     def settled(state: str, outcome: str) -> None:
         act.settled(pid, turn.cid, **line, state=state, outcome=outcome)
 
-    doing = asyncio.ensure_future(trip.errand.act(step, _on_the_way(lambda _url: True), admit))
+    may = _on_the_way(lambda _url: True, trip.site)
+    doing = asyncio.ensure_future(trip.errand.act(step, may, admit))
     stop = asyncio.ensure_future(turn.stop.wait())
     try:
         await asyncio.wait({doing, stop}, return_when=asyncio.FIRST_COMPLETED)
@@ -718,13 +800,127 @@ async def web_save(turn, args: dict) -> tuple[dict, dict]:
     }, {"count": 1}
 
 
+async def web_site(turn, args: dict) -> tuple[dict, dict]:
+    """The websites the Commander saved, or one of them opened in a browser of its own."""
+    await _ready_to_sign_in(turn)
+    trip, n = _trip(turn), args.get("site")
+    if args.get("leave") is True:
+        await _leave(turn)
+        return {"left": True}, {"count": 0}
+    if n is None:
+        try:
+            trip.sites = await asyncio.to_thread(hq_web_sites.sites)
+        except hq_web_settings.WebSettingsError as e:
+            raise _refuse(str(e), "unavailable") from None
+        rows = [
+            {"site": i, "name": s.name, "address": s.origin, "also": list(s.also)}
+            for i, s in enumerate(trip.sites, 1)
+        ]
+        return {"sites": rows, "note": prompts.for_model(SITES_NOTE)}, {"count": len(rows)}
+    if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= len(trip.sites):
+        raise _refuse("site is a number web_site showed in this turn", "bad_arguments")
+    if trip.opened >= SITES_MAX:
+        raise _refuse(f"at most {SITES_MAX} saved websites per turn", "too_many_sites")
+    site = trip.sites[n - 1]
+    trip = await _leave(turn)
+    trip.opened, trip.site = trip.opened + 1, site
+    await _start(turn, trip)
+    got = await _go(turn, {}, saved=site.url)
+    if isinstance(got, hq_browser.File):
+        return {**await _file_shown(trip, got), "note": FILE_NOTE}, {"count": 1}
+    out, meta = await _page(turn, got)
+    return {**out, "next": prompts.for_model(SIGN_IN_NOTE)}, meta
+
+
+async def _leave(turn) -> Trip:
+    """End the open browser, and with it whatever is open or signed in there. What the turn has
+    used up stays used up."""
+    old = turn.web
+    if old.errand is not None:
+        await old.errand.close()
+    turn.web = Trip(
+        starts=old.starts, opened=old.opened, sites=old.sites, tries=old.tries, kept=old.kept,
+        pictures=old.pictures,
+    )  # fmt: skip
+    return turn.web
+
+
+async def web_fill_login(turn, args: dict) -> tuple[dict, dict]:
+    """Have the app fill the saved account or password into a field of the open sign-in page."""
+    from .ask_orchestrator import _ToolRefused
+
+    await _ready_to_sign_in(turn)
+    trip = _trip(turn)
+    site, what, n = trip.site, args.get("what"), args.get("control")
+    if site is None or not trip.url or trip.errand is None or trip.errand.closed:
+        raise _refuse("open one of the saved websites with web_site first", "no_page")
+    if what not in ("account", "password"):
+        raise _refuse("what is account or password", "bad_arguments")
+    if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= len(trip.controls):
+        raise _refuse("no control with that number on the page shown last", "unknown_control")
+    raw, secret = trip.controls[n - 1][1], what == "password"
+    if raw.kind != ("password" if secret else "text"):
+        raise _refuse(f"the {what} doesn't go into a control of that kind", "bad_arguments")
+    text = site.account
+    if secret:
+        if trip.tries.get(site.id, 0) >= TRIES_MAX:
+            raise _refuse(prompts.for_model(TRIED), "too_many_tries")
+        try:
+            text = await asyncio.to_thread(hq_web_sites.password, site)
+        except hq_web_settings.WebSettingsError as e:
+            raise _refuse(str(e), "unavailable") from None
+        if not text:
+            raise _refuse(prompts.for_model(NOT_OPENED), "no_password")
+        # A password the check doesn't know could not be taken out again.
+        if await asyncio.to_thread(_holds, text) != "secret":
+            raise _refuse(str(hq_browser.Failed("secrets")), "secrets")
+        trip.tries[site.id] = trip.tries.get(site.id, 0) + 1
+    step = hq_browser.Step("fill", n, raw, text=text, origin=site.origin, secret=secret)
+    try:
+        return await _make(turn, step, f"web.{what}", f"Filled in your saved {what}")
+    except _ToolRefused:
+        if secret:
+            trip.tries[site.id] -= 1  # it was not filled in
+        raise
+
+
+async def _ready_to_sign_in(turn) -> None:
+    if not hq_browser.SIGN_IN_APPROVED:
+        raise _refuse("HQ can't sign in to websites here yet", "not_available")
+    await _ready()
+    if turn.via not in _OWN_WORDS:
+        raise _refuse(prompts.for_model(OWN_TURN), "own_turn")
+
+
 async def done(turn) -> None:
-    """The turn is over: so is its errand, and the picture of its page."""
-    if turn.web is not None:
-        turn.web.picture = None
-    if turn.web is not None and turn.web.errand is not None:
-        with contextlib.suppress(Exception):
-            await turn.web.errand.close()
+    """The turn is over: so is its errand, and the picture of its page. Only a browser at a saved
+    website, in a turn that ended on a question, waits for the answer; its five minutes go on."""
+    trip = turn.web
+    if trip is None:
+        return
+    trip.picture = None
+    if trip.errand is None:
+        return
+    if trip.site and turn.asked and not trip.errand.closed and not turn.stop.is_set():
+        _WAITING.clear()  # any other has ended: the app has one browser
+        _WAITING[turn.cid] = trip
+        return
+    with contextlib.suppress(Exception):
+        await trip.errand.close()
+
+
+async def stop_waiting() -> None:
+    """Stop everything: a browser that waits for an answer belongs to no running turn."""
+    for trip in _WAITING.values():
+        await trip.errand.close()
+    _WAITING.clear()
+
+
+async def site_changed(sid: str) -> None:
+    """A saved website was changed or removed: a browser that is at it ends at once."""
+    errand = hq_browser.running()
+    if errand is not None and errand.site == sid:
+        await errand.close()
 
 
 NO_PAGE = "no page is open; open one with web_open first"
@@ -739,6 +935,39 @@ LOGIN_TYPED = (
 LOGIN_IN_ADDRESS = (
     "that address carries something that looks like a login, or one you read here, and logins are "
     "not sent to websites. Use a link of the open page by its number, or ask {user} for the address"
+)
+OWN_TURN = "only a turn {user} started signs in to a website. Ask {user}"
+STAYS = (
+    "this browser is at a website {user} saved and stays on its addresses. For another website end "
+    "it first: web_site with leave"
+)
+SITE_OVER = (
+    "the browser at that website ended, and the sign-in with it. Open it again with web_site"
+)
+ADDABLE = (
+    "If that address belongs to the website, {user} can add it in Settings → AI → HQ → Websites"
+)
+TRIED = (
+    "the password was filled in as often as one turn may, because a website locks an account that "
+    "is tried too often. Tell {user} what the website says"
+)
+NOT_OPENED = (
+    "the saved password can't be used. {User} can type it again in Settings → AI → HQ → Websites"
+)
+HELD_NOTE = (
+    "the saved password is on this page, so until the next page opens the browser reaches only the "
+    "address it was saved for, and there is no picture. If you are signed in but the page looks "
+    "unfinished, open its address again with web_open"
+)
+SITES_NOTE = (
+    "saved by {user}. Open one with site, only for what {user} asked. What you read there goes to "
+    "the AI provider"
+)
+SIGN_IN_NOTE = (
+    "sign in with web_fill_login for the account and the password, then press the button with "
+    "web_act. If the page wants a one-time code, ask with ask_operator (allow_text): this browser "
+    "waits for the answer, up to five minutes from its start. You can press every button the "
+    "account can: nothing {user} did not ask for"
 )
 UNSHOWN = (
     "the step was made, but what the page shows now could not be checked, so it is not shown and "
@@ -813,5 +1042,36 @@ def tools(Tool, spec):
                 [],
             ),
             web_save,
+        ),
+        Tool(
+            SITE,
+            "read",
+            spec(
+                SITE,
+                "The websites {user} saved for you to sign in to. Without site: the list. With "
+                "site: opens it in a browser of its own, where you sign in with web_fill_login and "
+                "go on with web_open, web_act and web_save. It stays on that website's addresses.",
+                {
+                    "site": {"type": "integer", "description": "its number in the list"},
+                    "leave": {"type": "boolean", "description": "end the browser there"},
+                },
+                [],
+            ),
+            web_site,
+        ),
+        Tool(
+            FILL,
+            ACT_KIND,
+            spec(
+                FILL,
+                "Fill the saved account or password into a numbered control of the open sign-in "
+                "page. You never get the password. Then press the page's button with web_act.",
+                {
+                    "what": {"type": "string", "enum": ["account", "password"]},
+                    "control": {"type": "integer", "description": "the control's number"},
+                },
+                ["what", "control"],
+            ),
+            web_fill_login,
         ),
     )

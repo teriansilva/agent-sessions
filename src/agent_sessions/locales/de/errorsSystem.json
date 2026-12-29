@@ -50,5 +50,20 @@
   "hqWebsites.badBody": "Sende die gelesene Revision und enabled als true oder false",
   "hqWebsites.noLogin": "Deine Anmeldung konnte nicht gelesen werden, deshalb lässt sich das nicht einschalten",
   "hqWebsites.changed": "Das wurde an anderer Stelle geändert; lade neu und wähle noch einmal",
-  "hqWebsites.locked": "HQ kann nicht ändern, ob es Websites öffnet; das kannst nur du in den Einstellungen"
+  "hqWebsites.locked": "HQ kann nicht ändern, ob es Websites öffnet; das kannst nur du in den Einstellungen",
+  "hqWebsites.loginsLocked": "HQ kann nicht ändern, bei welchen Websites es sich anmelden darf. Das kannst nur du, in den Einstellungen",
+  "hqWebsites.noLogins": "HQ kann sich in dieser Version noch nicht bei Websites anmelden",
+  "hqWebsites.loginsUnread": "Die gespeicherten Websites konnten nicht gelesen werden",
+  "hqWebsites.loginBadBody": "Sende die gelesene Revision, name, url, account, also und password",
+  "hqWebsites.loginName": "Gib der Website einen Namen mit höchstens {max} Zeichen",
+  "hqWebsites.loginAddress": "Die Adresse der Anmeldeseite muss mit https:// beginnen und darf keine Anmeldedaten enthalten",
+  "hqWebsites.loginAccount": "Das Konto fehlt oder ist zu lang",
+  "hqWebsites.loginAlso": "{address} ist keine https-Adresse",
+  "hqWebsites.loginAlsoMany": "Höchstens {max} weitere Adressen pro Website",
+  "hqWebsites.loginPassword": "Dieses Passwort kann nicht gespeichert werden",
+  "hqWebsites.loginPasswordShort": "Das Passwort braucht mindestens {min} Zeichen: Ein kürzeres ließe sich nicht wiedererkennen und entfernen, wenn die Website es anzeigt",
+  "hqWebsites.loginPasswordNeeded": "Gib das Passwort ein: Es wird nur an die Adresse geschickt, für die es gespeichert wurde",
+  "hqWebsites.loginMany": "Höchstens {max} Websites können gespeichert werden",
+  "hqWebsites.loginGone": "Diese Website ist nicht mehr gespeichert",
+  "hqWebsites.loginKey": "Der Schlüssel für gespeicherte Geheimnisse lässt sich nicht verwenden, deshalb wurde nichts gespeichert"
 }

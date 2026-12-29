@@ -215,6 +215,30 @@ export type HqWebsites =
         error: "" | "network" | "checksum" | "space" | "failed";
       };
     };
+/** A website HQ may sign in to (#2909). Its password is in no answer. */
+export interface HqWebsiteLogin {
+  id: string;
+  name: string;
+  /** Its sign-in page: the password goes to this address only. */
+  url: string;
+  account: string;
+  /** The website's other addresses, where HQ may go while signed in. */
+  also: string[];
+  /** The saved password doesn't open any more. */
+  needs_password: boolean;
+}
+/** `GET /api/hq/websites/logins`. `approved: false` while signing in isn't offered. */
+export type HqWebsiteLogins =
+  | { approved: false }
+  | { approved: true; revision: number; unreadable: boolean; sites: HqWebsiteLogin[] };
+/** `password: null` keeps the saved one. */
+export interface HqWebsiteLoginDraft {
+  name: string;
+  url: string;
+  account: string;
+  also: string[];
+  password: string | null;
+}
 /** One of HQ's own suggestions for home (#2850, `GET /api/hq/suggestions`): a request the operator
  *  could send, and why. Its id goes with the message written from it. */
 export interface HqSuggestion {

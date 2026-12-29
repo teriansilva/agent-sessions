@@ -76,7 +76,7 @@ def test_every_tool_that_can_change_or_reach_something_is_left_out():
         "propose_mission", "propose_project_change", "propose_relay", "propose_secret",
         "propose_workflow", "put_through", "remember_hq_memory",
         "send_nudge", "set_next_look", "set_override", "shell_run", "show", "stop",
-        "suggest", "web_act", "web_open", "web_save",
+        "suggest", "web_act", "web_fill_login", "web_open", "web_save", "web_site",
         "withdraw_card",
     }  # fmt: skip
     acting = {n for n in hq_mail_limit.TOOLS if ask_orchestrator.TOOLS[n].kind == "proposal"}

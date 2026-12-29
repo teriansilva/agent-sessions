@@ -9,6 +9,8 @@ import type {
   HqInitiative,
   HqProactive,
   HqProactivePatch,
+  HqWebsiteLoginDraft,
+  HqWebsiteLogins,
   HqWebsites,
   HqSuggestion,
   HqInitiativePatch,
@@ -1490,6 +1492,17 @@ export const api = {
   hqWebsites: () => getJson<HqWebsites>("/api/hq/websites"),
   setHqWebsites: (patch: { revision: number; enabled: boolean }) =>
     mutateJson<HqWebsites>("PUT", "/api/hq/websites", patch),
+  /** The websites HQ may sign in to (#2909): compare-and-set on `revision`, never a password back. */
+  hqWebsiteLogins: () => getJson<HqWebsiteLogins>("/api/hq/websites/logins"),
+  addHqWebsiteLogin: (draft: HqWebsiteLoginDraft & { revision: number }) =>
+    mutateJson<HqWebsiteLogins>("POST", "/api/hq/websites/logins", draft),
+  changeHqWebsiteLogin: (id: string, draft: HqWebsiteLoginDraft & { revision: number }) =>
+    mutateJson<HqWebsiteLogins>("PUT", `/api/hq/websites/logins/${encodeURIComponent(id)}`, draft),
+  removeHqWebsiteLogin: (id: string, revision: number) =>
+    mutateJson<HqWebsiteLogins>(
+      "DELETE",
+      `/api/hq/websites/logins/${encodeURIComponent(id)}?revision=${revision}`,
+    ),
   hqProactive: () => getJson<HqProactive>("/api/hq/proactive"),
   /** HQ's own suggestions (#2850): at most three, none while it doesn't look for ways to help. */
   hqSuggestions: () =>

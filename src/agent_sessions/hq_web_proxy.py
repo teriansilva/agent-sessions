@@ -14,6 +14,8 @@ proxy applies one rule to every connection:
 * the connection goes to the address that was checked, never to the name again, so a name that
   changes its address between the check and the connection (DNS rebinding) gains nothing.
 
+While a saved password is on a page (:meth:`Proxy.hold`), one host is reached and no other.
+
 `net_vetting` is not that rule: it lets loopback and the local network through on purpose, because
 self-hosted services live there. A website never does.
 
@@ -60,7 +62,7 @@ Resolve = Callable[[str, int], Awaitable[list[str]]]
 
 class Refused(Exception):
     """The connection isn't made. ``code``: ``port``, ``address``, ``private``, ``own``,
-    ``unreachable``, ``limit``."""
+    ``unreachable``, ``limit``, ``held``."""
 
     def __init__(self, code: str):
         super().__init__(code)
@@ -171,7 +173,24 @@ class Proxy:
     connections: int = 0
     bytes: int = 0
     _server: asyncio.Server | None = None
-    _open: set = field(default_factory=set)
+    #: The connections open now, and the host and port each one goes to.
+    _open: dict = field(default_factory=dict)
+    _held: tuple[str, int] | None = None
+
+    def hold(self, host: str) -> None:
+        """From now on only ``host`` over https: every other connection ends here and none is made,
+        until :meth:`release`."""
+        self._held = (host, 443)
+        for task, to in list(self._open.items()):
+            if to is not None and to != self._held:
+                task.cancel()
+
+    def release(self) -> None:
+        self._held = None
+
+    def _allowed(self, to: tuple[str, int]) -> None:
+        if self._held is not None and to != self._held:
+            raise Refused("held")
 
     async def start(self, path: Path) -> None:
         """Listen on the socket file ``path`` (its folder is private to this user)."""
@@ -237,14 +256,14 @@ class Proxy:
 
     async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         task = asyncio.current_task()
-        self._open.add(task)
+        self._open[task] = None
         self.connections += 1
         try:
             await self._request(reader, writer)
         except (OSError, asyncio.IncompleteReadError, asyncio.LimitOverrunError, TimeoutError):
             pass  # the browser or the website went away
         finally:
-            self._open.discard(task)
+            self._open.pop(task, None)
             writer.close()
 
     async def _request(self, reader, writer) -> None:
@@ -268,6 +287,9 @@ class Proxy:
         try:
             if len(self._open) > CONNECTIONS_MAX or self.bytes > BYTES_MAX:
                 raise Refused("limit")
+            # Named before the look-up, so a hold that begins meanwhile ends this one too.
+            to = self._open[asyncio.current_task()] = (host.lower().rstrip("."), port)
+            self._allowed(to)
             up_reader, up_writer = await self._dial(host, port)
         except Refused as e:
             self._note(host, e.code)

@@ -261,7 +261,7 @@ def test_the_store_is_private():
 
 
 #: Offered only while the Commander's switch is on and the browser is there: websites (#2909).
-GATED_OFF = ("web_open", "web_act", "web_save")
+GATED_OFF = ("web_open", "web_act", "web_save", "web_site", "web_fill_login")
 
 
 def test_the_tool_list_and_each_tools_kind_are_pinned():
@@ -391,6 +391,8 @@ def test_the_tool_list_and_each_tools_kind_are_pinned():
         "web_open": "read",  # #2909: offered only once approved
         "web_act": "web",  # an effect in the Commander's name, under "starts or sends"
         "web_save": "read",
+        "web_site": "read",  # the websites the Commander saved; signing in is not approved yet
+        "web_fill_login": "web",
         "propose_storage": "proposal",  # #2875: files into chosen Nextcloud folders
         # #1833: a messenger's allowed recipients, and a message the Commander's tap sends.
         "list_recipients": "read",

@@ -95,6 +95,7 @@ class Inventory(list):
 
 def secret_inventory() -> Inventory:
     """Every stored secret to scan against, or `Refused` when it can't be read (fail closed)."""
+    from .. import hq_web_sites
     from ..connectors import store as connector_store
 
     try:
@@ -107,6 +108,7 @@ def secret_inventory() -> Inventory:
         inventory.whole = (
             *template_vars.secret_values_checked(),
             *connector_store.token_values_checked(),
+            *hq_web_sites.secret_values_checked(),
             *typed,
         )
     except Exception as exc:  # noqa: BLE001 — any failure to establish the set refuses

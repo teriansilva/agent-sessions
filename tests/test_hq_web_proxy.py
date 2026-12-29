@@ -4,6 +4,7 @@ as looked up. The rule is pinned here; `test_hq_browser_contained.py` tries it w
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import ipaddress
 import tempfile
 from pathlib import Path
@@ -202,3 +203,72 @@ def test_an_errand_ends_at_its_budget(monkeypatch):
     out, *_ = through(b"GET http://a.example/ HTTP/1.1\r\n\r\n", reply=b"x" * 5000, then=b"x")
     first, second = out.split(b"|")
     assert len(first) <= 200 and second.startswith(b"HTTP/1.1 503 ")
+
+
+def test_while_a_password_is_on_a_page_one_host_is_reached():
+    """Every other connection ends at once, also one that is still being looked up."""
+
+    async def go():
+        slow = asyncio.Event()
+
+        async def resolve(host, port):
+            if host == "slow.example":
+                await slow.wait()
+            return [PUBLIC]
+
+        async def serve(reader, writer):
+            with contextlib.suppress(OSError):
+                while data := await reader.read(100):
+                    writer.write(data)
+            writer.close()
+
+        server = await asyncio.start_server(serve, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+
+        async def connect(addr, p):
+            return await asyncio.open_connection("127.0.0.1", port)
+
+        with tempfile.TemporaryDirectory(prefix="hqp-") as d:
+            proxy = web.Proxy(web.Own(), resolve=resolve, connect=connect)
+            await proxy.start(Path(d) / "p.sock")
+
+            async def tunnel(to: str):
+                reader, writer = await asyncio.open_unix_connection(str(Path(d) / "p.sock"))
+                writer.write(f"CONNECT {to} HTTP/1.1\r\n\r\n".encode())
+                return reader, writer
+
+            async def status(to: str) -> bytes:
+                reader, writer = await tunnel(to)
+                line = await asyncio.wait_for(reader.readline(), 5)
+                writer.close()
+                return line.split(b" ")[1]
+
+            async def echo(pipe) -> bytes:
+                pipe[1].write(b"ping")
+                return await asyncio.wait_for(pipe[0].read(4), 5)
+
+            home, other = await tunnel("Site.example.:443"), await tunnel("evil.example:443")
+            for pipe in (home, other):
+                await pipe[0].readuntil(b"\r\n\r\n")
+                assert await echo(pipe) == b"ping"
+            late = await tunnel("slow.example:443")
+            await asyncio.sleep(0.05)
+            proxy.hold("site.example")
+            assert await echo(home) == b"ping"
+            with contextlib.suppress(OSError):
+                assert await echo(other) == b""
+            slow.set()
+            assert b" 200 " not in await asyncio.wait_for(late[0].read(), 5)
+            assert await status("site.example:443") == b"200"
+            assert await status("site.example:80") == b"403"
+            assert await status("evil.example:443") == b"403"
+            assert await status("a.site.example:443") == b"403"
+            assert proxy.refused["evil.example"] == "held"
+            proxy.release()
+            assert await status("evil.example:443") == b"200"
+            for pipe in (home, other, late):
+                pipe[1].close()
+            await proxy.close()
+            server.close()
+
+    asyncio.run(go())

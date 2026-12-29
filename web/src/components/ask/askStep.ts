@@ -112,6 +112,8 @@ export const TOOL_LABELS: Record<string, { readonly label: string; noun?: string
   web_open: { label: "hqSteps.tool.webOpen" }, // #2909
   web_act: { label: "hqSteps.tool.webAct" },
   web_save: { label: "hqSteps.tool.webSave" },
+  web_site: { label: "hqSteps.tool.webSite" },
+  web_fill_login: { label: "hqSteps.tool.webFillLogin" },
   propose_storage: { label: "hqSteps.tool.proposeStorage" }, // #2875
   calendar_events: { label: "hqSteps.tool.calendarEvents" }, // #2881
   propose_calendar: { label: "hqSteps.tool.proposeCalendar" },

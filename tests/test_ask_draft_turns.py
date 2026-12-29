@@ -32,6 +32,8 @@ GATED = {
     "web_open",  # #2909: a website sees the request, so it waits for the commit
     "web_act",
     "web_save",
+    "web_site",
+    "web_fill_login",
     "propose_hq_memory_change",
     "learn_from_correction",  # #2729: stages a learn card
     # #2792: follow-ups HQ leaves itself; each write waits for the commit.

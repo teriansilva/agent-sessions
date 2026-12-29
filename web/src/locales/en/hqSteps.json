@@ -72,6 +72,8 @@
   "tool.webOpen": "Reading a website",
   "tool.webAct": "Using a website",
   "tool.webSave": "Saving a document from a website",
+  "tool.webSite": "Opening a saved website",
+  "tool.webFillLogin": "Filling in a saved login",
   "tool.proposeStorage": "Filing into your storage",
   "tool.calendarEvents": "Reading your calendar",
   "tool.proposeCalendar": "Updating your calendar or contacts",

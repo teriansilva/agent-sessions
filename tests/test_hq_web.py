@@ -63,7 +63,8 @@ class Browser:
         self.sites: dict = {}
         self.opened: list[str] = []
         self.started = 0
-        self.closed = self.over = False
+        self.closed = self.over = self.held = False
+        self.site = ""
         self.before = lambda: None
         self.shot = lambda: SHOT
         self.drawn = "all that is drawn"
@@ -152,7 +153,8 @@ def test_offered_only_where_a_browser_can_be_contained(monkeypatch):
     for why, there in (("bwrap", False), ("container", False), ("missing", False), ("", True)):
         monkeypatch.setattr(hq_browser, "missing", lambda why=why: why)
         names = {s["function"]["name"] for s in ask_orchestrator.tool_specs()}
-        assert (ask_web.TOOL_NAMES <= names) is there, why
+        want = ask_web.TOOL_NAMES - ask_web.SIGN_IN if there else set()
+        assert names & ask_web.TOOL_NAMES == want, why
 
 
 # ---- reading -------------------------------------------------------------------------------------
@@ -302,7 +304,12 @@ def test_the_browser_asks_before_each_request_and_a_failing_rule_is_a_no():
             opening = errand._opening = hq_browser._Opening(may)
             sent.clear()
             await errand._paused(
-                {"requestId": path, "frameId": "F", "request": {"url": f"{SITE}{path}"}}
+                {
+                    "requestId": path,
+                    "frameId": "F",
+                    "resourceType": "Document",
+                    "request": {"url": f"{SITE}{path}"},
+                }
             )
             want = "Fetch.failRequest" if code else "Fetch.continueRequest"
             assert sent == [(want, path)]
@@ -419,7 +426,7 @@ def test_a_conversation_that_read_mail_opens_no_website(live, ai, web):
 
 
 def test_the_list_a_website_adds_is_two_tools():
-    assert hq_mail_limit.WEB_TOOLS - hq_mail_limit.TOOLS == ask_web.TOOL_NAMES - {ask_web.ACT}
+    assert hq_mail_limit.WEB_TOOLS - hq_mail_limit.TOOLS == {ask_web.OPEN, ask_web.SAVE}
     cid = ask_store.create()
     assert hq_mail_limit.tool_refusal(cid, OWN, "shell_run") == ""
     hq_mail_limit.web_mark(cid)

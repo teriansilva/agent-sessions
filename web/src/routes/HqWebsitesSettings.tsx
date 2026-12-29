@@ -11,6 +11,7 @@ import { rich } from "../lib/i18n/rich";
 import { keep, said, type Said } from "../lib/i18n/said";
 import { useT } from "../lib/i18n/useT";
 import type { HqWebsites } from "../types/hq";
+import { HqWebsiteLogins } from "./HqWebsiteLogins";
 import styles from "./Settings.module.css";
 
 type Offered = Extract<HqWebsites, { approved: true }>;
@@ -218,6 +219,7 @@ export function HqWebsitesSettings({ onOffered }: { onOffered: (yes: boolean) =>
               )}
             </div>
           )}
+          <HqWebsiteLogins />
         </>
       )}
     </section>
