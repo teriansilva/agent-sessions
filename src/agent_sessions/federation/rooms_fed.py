@@ -72,6 +72,10 @@ PRESENT_S = 60.0
 #: A peer message: at most this many characters, AND the room's own byte cap.
 TEXT_MAX_CHARS = 20_000
 PAGE_MAX = rooms.PAGE_MAX
+#: What a guest's build accepts in one page (`room_remote`): it refuses the whole page over
+#: either, so the host sends no more. A room itself has no such limit (#2994).
+MEMBERS_SHOWN = 200
+TO_SHOWN = 50
 SEQ_MAX = 2**53
 HANDLE_LEN = 16
 
@@ -447,7 +451,7 @@ def project(room_id: str, raw: dict, me: dict) -> dict:
                     "ts": float(row["ts"]),
                     "author": _author(room_id, members.get(row["author"]), me),
                     "text": redact(row["text"]),
-                    "to": [handles[m] for m in addressed if m in handles],
+                    "to": [handles[m] for m in addressed if m in handles][:TO_SHOWN],
                     "files": [redact(n) for n in files],
                     "reply": bool(row["dispatch"]),
                 }
@@ -468,9 +472,9 @@ def project(room_id: str, raw: dict, me: dict) -> dict:
         if d["target"] in handles and d["seq"] >= floor
     ]
     shown_members = []
-    for m in raw["members"]:
-        if m["left"] is not None or m["kind"] == rooms.VISITOR:
-            continue  # a visitor (#2527 P5) is named on their messages, not listed
+    # A visitor (#2527 P5) is named on their messages, not listed.
+    listed = [m for m in raw["members"] if m["left"] is None and m["kind"] != rooms.VISITOR]
+    for m in _first_shown(listed, me, {d["target"] for d in raw["dispatches"]}):
         entry = {"handle": handles[m["id"]], "kind": _author(room_id, m, me)["kind"]}
         if m["kind"] == rooms.OPERATOR:
             entry["here"] = here(room_id, m["id"])
@@ -503,6 +507,23 @@ def project(room_id: str, raw: dict, me: dict) -> dict:
         "dispatches": dispatches,
         "members": shown_members,
     }
+
+
+def _first_shown(listed: list[dict], me: dict, on_page: set[str]) -> list[dict]:
+    """The members a guest's page names, in the room's order: all of them up to
+    :data:`MEMBERS_SHOWN`; in a larger room the guest and its own bots, the host, and the bots
+    this page is about come first. The page says that the list is not complete; a bot that is
+    not listed can still be addressed by its name."""
+    if len(listed) <= MEMBERS_SHOWN:
+        return listed
+
+    def rank(m: dict) -> int:
+        if m["id"] == me["id"] or m["owner"] == me["id"]:
+            return 0
+        return 1 if m["kind"] == rooms.OPERATOR else 2 if m["id"] in on_page else 3
+
+    keep = {m["id"] for m in sorted(listed, key=rank)[:MEMBERS_SHOWN]}
+    return [m for m in listed if m["id"] in keep]
 
 
 def _fit(result: dict, *, drop_newest: bool) -> tuple[bool, bool]:
@@ -583,7 +604,6 @@ def post_args(args: dict) -> dict:
         raise ch.BadArgs("text")
     if (
         not isinstance(to, list)
-        or len(to) > rooms.MENTIONS_MAX
         or not all(isinstance(t, str) and _HANDLE_RE.fullmatch(t) for t in to)
         or len(set(to)) != len(to)
     ):

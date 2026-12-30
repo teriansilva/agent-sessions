@@ -265,7 +265,16 @@ Archiving a bot's session in Sessions also takes that bot out of its room.
 
 ## Limits
 
-A message can be up to 32 KB, address up to 20 bots and carry up to 4 files. A room holds up to 50 bots. A bot that
+You can have any number of rooms, and a room any number of bots and paired
+people (and up to 100 visitors through public links). A message can go to as
+many bots as you like, and the send button says how many. Each of them takes a turn, so a message to
+many bots costs that many turns and waits for free sessions. Somebody who writes through a public
+link can address up to 20 bots in one message.
+
+Somebody on a paired instance sees up to 200 members listed. From there on their page says
+that there may be more, and they can still write to any bot by its name.
+
+A message can be up to 32 KB and carry up to 4 files. A bot that
 was away for a very long stretch gets the most recent 256 KB of the conversation, and is told
 that earlier messages were left out.
 

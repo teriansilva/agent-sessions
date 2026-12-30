@@ -780,7 +780,7 @@ export function HqInitiativeSettings() {
               <button
                 type="button"
                 className={styles.secBtn}
-                disabled={off || editing !== null || state.instructions.length >= state.limits.instructions}
+                disabled={off || editing !== null}
                 onClick={() => setEditing("new")}
                 data-testid="hq-instruction-new"
               >

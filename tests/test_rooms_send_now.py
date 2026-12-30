@@ -153,6 +153,7 @@ def test_the_setting_is_refused_for_an_archived_room_and_a_non_boolean():
 def test_a_store_from_before_the_setting_gains_it_switched_off():
     rid = rooms.create("r")["id"]
     con = sqlite3.connect(rooms.db_path())
+    con.execute("DROP INDEX members_room")  # v10
     con.execute("ALTER TABLE rooms DROP COLUMN send_now")
     con.execute("ALTER TABLE dispatches DROP COLUMN pushed")
     con.execute("PRAGMA user_version=8")

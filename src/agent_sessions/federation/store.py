@@ -138,7 +138,6 @@ TOUCH_EVERY_S = 300.0
 TOUCH_RETRY_S = 60.0
 TOUCH_DEADLINE_S = 1.0
 DB_FILE = "federation.db"
-PEERS_MAX = 64
 NAME_MAX = 64
 ENDPOINTS_MAX = 4
 STATES = ("trusted", "revoked")
@@ -2347,19 +2346,6 @@ class Store:
             row = con.execute("SELECT * FROM peers WHERE peer_id = ?", (pid,)).fetchone()
             if expect is not None and expect != (0 if row is None else row["revision"]):
                 raise Conflict()
-            if row is None or row["state"] != "trusted":
-                count = con.execute(
-                    "SELECT COUNT(*) FROM peers WHERE state = 'trusted'"
-                ).fetchone()[0]
-                if count >= PEERS_MAX:
-                    raise StoreError(
-                        said(
-                            f"at most {PEERS_MAX} peers",
-                            "errorsFederation.store.mostPeers",
-                            peersMax=PEERS_MAX,
-                        ),
-                        status=409,
-                    )
             if row is None:
                 con.execute(
                     "INSERT INTO peers (peer_id, public_key, name, state, endpoints, revision,"

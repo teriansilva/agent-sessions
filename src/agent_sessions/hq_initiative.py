@@ -13,7 +13,7 @@ which is how every HQ operation reaches a route, is refused). HQ reads it; it ca
   digest's time, ``None`` = no digest), ``consent`` (``{"fingerprint", "at"}``, set when the
   switch turns on) and ``revision``. Budgets are not here: R8's sliding windows belong to the
   safeguard layer (Lane G of #2494).
-* **instructions** — at most :data:`INSTRUCTIONS_MAX`: ``id``, ``title``, ``text`` (what HQ
+* **instructions** — any number (#2994): ``id``, ``title``, ``text`` (what HQ
   should do, in the Commander's words), ``triggers`` (I2), ``projects`` (what it watches and
   routes to, I1; with the stricter row on, the only projects it may act in), ``paused``,
   ``revision``, ``created_at``, ``updated_at``.
@@ -67,7 +67,6 @@ _INSTRUCTION_KEYS = {
     "created_at",
     "updated_at",
 }
-INSTRUCTIONS_MAX = 20
 TITLE_MAX = 80
 TEXT_MAX = 2_000
 TRIGGERS_MAX = 4
@@ -212,7 +211,7 @@ def _load_strict() -> dict:
     if not isinstance(raw, dict) or set(raw) != {"settings", "instructions"}:
         raise unreadable
     settings, rows = _stored_settings(raw["settings"]), raw["instructions"]
-    if settings is None or not isinstance(rows, list) or len(rows) > INSTRUCTIONS_MAX:
+    if settings is None or not isinstance(rows, list):
         raise unreadable
     if not all(_stored_instruction(i) for i in rows):
         raise unreadable
@@ -558,7 +557,6 @@ def view() -> dict:
         "runs": RUNS,
         "instructions": rows,
         "limits": {
-            "instructions": INSTRUCTIONS_MAX,
             "title": TITLE_MAX,
             "text": TEXT_MAX,
             "triggers": TRIGGERS_MAX,
@@ -698,15 +696,6 @@ def create(body: object, *, known: Callable[[], set[str]] = _known_projects) -> 
     fields = _instruction_fields(body, known)
     _mail_ok(fields["triggers"], [])
     with _locked() as doc:
-        if len(doc["instructions"]) >= INSTRUCTIONS_MAX:
-            raise InitiativeError(
-                409,
-                said(
-                    f"HQ keeps at most {INSTRUCTIONS_MAX} instructions",
-                    "errorsHqSettings.initiative.hqKeepsMostInstructions",
-                    instructionsMax=INSTRUCTIONS_MAX,
-                ),
-            )
         now = time.time()
         row = {
             "id": "in_" + secrets.token_hex(6),

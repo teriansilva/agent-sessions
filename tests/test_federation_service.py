@@ -1174,21 +1174,12 @@ def test_a_trust_write_under_way_settles_the_pairing_from_what_was_stored(tmp_pa
     run(go())
 
 
-def test_the_peer_cap_counts_a_revoked_peer_that_is_trusted_again(tmp_path):
+def test_any_number_of_peers_is_trusted(tmp_path):
     st = store.Store(tmp_path / "federation")
-    keys = [X25519PrivateKey.generate().public_key().public_bytes_raw() for _ in range(65)]
-    first = st.trust(keys[0], name="first", endpoints=[])
-    st.revoke(first.peer_id)
-    for i, key in enumerate(keys[1:], 1):
-        st.trust(key, name=f"p{i}", endpoints=[])
-    assert sum(p.trusted for p in st.list_peers()) == store.PEERS_MAX == 64
-    with pytest.raises(store.StoreError) as exc:
-        st.trust(keys[0], name="first", endpoints=[])  # revoked → trusted is a move INTO trust
-    assert exc.value.status == 409
-    assert sum(p.trusted for p in st.list_peers()) == 64
-    st.trust(keys[1], name="renamed", endpoints=[])  # an already trusted peer still updates
-    st.revoke(identity.peer_id(keys[2]))
-    assert st.trust(keys[0], name="first", endpoints=[]).trusted  # room again
+    for i in range(70):
+        key = X25519PrivateKey.generate().public_key().public_bytes_raw()
+        assert st.trust(key, name=f"p{i}", endpoints=[]).trusted
+    assert sum(p.trusted for p in st.list_peers()) == 70
 
 
 # ── a lost answer to the last confirmation ────────────────────

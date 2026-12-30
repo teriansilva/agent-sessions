@@ -708,27 +708,3 @@ async def test_a_late_answer_after_access_ended_is_reported_not_posted_on_the_ow
         assert (row["state"], row["reported"]) == ("answered", "refused")
         assert row["reason"] == "not posted: your access to the room ended"
         assert "too late" not in [m["text"] for m in rooms.page(rid)["messages"]]
-
-
-def test_the_room_bot_cap_counts_both_kinds_in_either_order():
-    rid = rooms.create("r")["id"]
-    peer = rooms.add_peer(rid, peer_id="p" * 32, grant_id="g" * 32, name="lab", history=False)
-    rooms.add_peer_bot(
-        rid, peer["id"], key=uuid.uuid4().hex, nick="theirs", answers_to=rooms.EVERYONE,
-        allowed=3,
-    )  # fmt: skip
-    for i in range(rooms.BOTS_MAX - 1):
-        rooms.reserve_bot(
-            rid, op=str(uuid.uuid4()), nick=f"b{i}", engine="claude-api", cwd="/tmp",
-            answers_to=rooms.EVERYONE, specialist=None,
-        )  # fmt: skip
-    with pytest.raises(rooms.RoomError):
-        rooms.reserve_bot(
-            rid, op=str(uuid.uuid4()), nick="one-too-many", engine="claude-api", cwd="/tmp",
-            answers_to=rooms.EVERYONE, specialist=None,
-        )  # fmt: skip
-    with pytest.raises(rooms.RoomError):
-        rooms.add_peer_bot(
-            rid, peer["id"], key=uuid.uuid4().hex, nick="theirs2", answers_to=rooms.EVERYONE,
-            allowed=3,
-        )  # fmt: skip

@@ -14,7 +14,6 @@
   "initiative.dayWholeNumber": "day is a whole number from 1 to {top}",
   "initiative.digestTimeLikeNull": "digest_at is a time like 08:00, or null for no digest",
   "initiative.hoursWholeNumber": "hours is a whole number from 1 to 24",
-  "initiative.hqKeepsMostInstructions": "HQ keeps at most {instructionsMax} instructions",
   "initiative.hqStandingInstructionsCould": "HQ's standing instructions could not be read",
   "initiative.instructionChangedElsewhereReload": "this instruction was changed elsewhere; reload it",
   "initiative.mailTriggerNamesMailbox": "a mail trigger names a mailbox and one of its folders",

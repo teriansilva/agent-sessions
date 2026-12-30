@@ -54,7 +54,7 @@ async function initiative(page: Page, opts: { conflict?: boolean; instructions?:
     unreadable: false,
     runs: false,
     instructions,
-    limits: { instructions: 20, title: 80, text: 2000, triggers: 4, projects: 8 },
+    limits: { title: 80, text: 2000, triggers: 4, projects: 8 },
   });
   await mockShell(page);
   await page.route("**/api/projects*", (r) => r.fulfill({ json: { projects: PROJECTS } }));
@@ -357,6 +357,20 @@ test("on its own: a mailbox connected on this page since it loaded is offered as
   await mailboxes(page, [{ name: "For HQ", label: "For HQ" }]);
   await section.getByTestId("hq-instruction-new").click();
   await expect(section.getByTestId("hq-instruction-kind-mail")).toBeVisible();
+});
+
+test("on its own: with 25 instructions another one can still be written (#2994)", async ({ page }) => {
+  await initiative(page, {
+    instructions: Array.from({ length: 25 }, (_, i) => ({
+      ...RENT,
+      id: `in_${String(i).padStart(12, "0")}`,
+      title: `Check ${i + 1}`,
+    })),
+  });
+  const section = await open(page, "dark");
+  await expect(section).toContainText("Check 25");
+  await section.getByTestId("hq-instruction-new").click();
+  await expect(section.getByRole("button", { name: "Cancel" })).toBeVisible();
 });
 
 test("on its own: a stale revision says so and offers Reload", async ({ page }) => {

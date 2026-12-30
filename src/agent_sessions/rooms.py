@@ -37,17 +37,15 @@ from .error_text import said, said_around
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 BUSY_TIMEOUT_MS = 5000
 
-#: Bounds on the room's own storage and transport. Not a budget: a room limits no session.
+#: Bounds on the room's own storage and transport. Not a budget: a room limits no session, and
+#: there is no limit on rooms, bots, paired people or the bots their messages address (#2994).
 MESSAGE_MAX_BYTES = 32 * 1024
 PAGE_MAX = 100
 CONTEXT_MAX_BYTES = 256 * 1024
-MENTIONS_MAX = 20
 TITLE_MAX = 120
-ROOMS_MAX = 500
-BOTS_MAX = 50
 
 OPERATOR, BOT, PEER = "operator", "bot", "peer"
 #: A paired instance's OWN bot in a room hosted here (#2597): its session and turns are on that
@@ -63,10 +61,11 @@ VISITORS_MAX = 100
 #: Someone who only reads (#2866) is named only while the room has this many or fewer: readers
 #: never take the last places from people who want to write.
 VISITOR_READERS_MAX = VISITORS_MAX // 2
+#: Bots one message from a public link's visitor addresses: somebody without an account must not
+#: start every bot of a large room at once. Nobody else has such a limit (#2994).
+VISITOR_MENTIONS_MAX = 20
 #: How long a visitor's turn waits for its link's fence (held only by a send or a revoke).
 LINK_FENCE_WAIT_S = 10
-#: A person on a paired instance (#2594): at most this many in one room.
-PEERS_MAX = 20
 #: A peer person's name in the room: the host's label for that peer, cleaned.
 PEER_NAME_MAX = 40
 _CLIENT_KEY = re.compile(r"\A[A-Za-z0-9_-]{8,64}\Z")
@@ -136,6 +135,7 @@ CREATE UNIQUE INDEX members_op ON members(room, op) WHERE op IS NOT NULL;
 CREATE UNIQUE INDEX members_session ON members(session_key)
   WHERE session_key IS NOT NULL AND left IS NULL;
 CREATE UNIQUE INDEX members_grant ON members(grant_id) WHERE grant_id IS NOT NULL;
+CREATE INDEX members_room ON members(room, joined, id);
 CREATE TABLE messages (
   room TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
   seq INTEGER NOT NULL,
@@ -422,6 +422,10 @@ def _ensure_schema(p: Path) -> None:
                 # its running turn instead of waiting for it. `pushed`: it was handed over so.
                 con.execute("ALTER TABLE rooms ADD COLUMN send_now INTEGER NOT NULL DEFAULT 0")
                 con.execute("ALTER TABLE dispatches ADD COLUMN pushed INTEGER NOT NULL DEFAULT 0")
+            if 1 <= v <= 9:
+                # v10 (#2994): a room's members are found by index, so the cost of one room
+                # does not grow with the number of all the others.
+                con.execute("CREATE INDEX members_room ON members(room, joined, id)")
             con.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
             con.execute("COMMIT")
         except BaseException:
@@ -756,15 +760,6 @@ def create(title: object) -> dict:
     title = _title(title)
     now = time.time()
     with _tx() as con:
-        if con.execute("SELECT COUNT(*) FROM rooms").fetchone()[0] >= ROOMS_MAX:
-            raise RoomError(
-                said(
-                    f"at most {ROOMS_MAX} rooms; delete one first",
-                    "errorsShares.rooms.mostRoomsDeleteOne",
-                    roomsMax=ROOMS_MAX,
-                ),
-                status=409,
-            )
         rid = _new_id()
         con.execute("INSERT INTO rooms (id, title, created) VALUES (?, ?, ?)", (rid, title, now))
         con.execute(
@@ -982,19 +977,6 @@ def reserve_bot(
                     status=409,
                 )
             return _member(cur)
-        live = con.execute(  # a paired instance's bots count too (#2597)
-            "SELECT COUNT(*) FROM members WHERE room = ? AND kind IN (?, ?) AND left IS NULL",
-            (rid, BOT, PEER_BOT),
-        ).fetchone()[0]
-        if live >= BOTS_MAX:
-            raise RoomError(
-                said(
-                    f"a room holds at most {BOTS_MAX} bots",
-                    "errorsShares.rooms.roomHoldsMostBots",
-                    botsMax=BOTS_MAX,
-                ),
-                status=409,
-            )
         taken = con.execute(
             "SELECT 1 FROM members WHERE room = ? AND nick_key = ? AND left IS NULL",
             (rid, nick.casefold()),
@@ -1211,19 +1193,6 @@ def add_peer(rid: str, *, peer_id: str, grant_id: str, name: object, history: bo
                 said(
                     "this instance is already in this room",
                     "errorsShares.rooms.instanceAlreadyRoom",
-                ),
-                status=409,
-            )
-        live = con.execute(
-            "SELECT COUNT(*) FROM members WHERE room = ? AND kind = ? AND left IS NULL",
-            (rid, PEER),
-        ).fetchone()[0]
-        if live >= PEERS_MAX:
-            raise RoomError(
-                said(
-                    f"a room holds at most {PEERS_MAX} paired instances",
-                    "errorsShares.rooms.roomHoldsMostPaired",
-                    peersMax=PEERS_MAX,
                 ),
                 status=409,
             )
@@ -1472,19 +1441,6 @@ def add_peer_bot(
                     f"the host allows {allowed} of your bots in this room",
                     "errorsShares.rooms.hostAllowsBots",
                     allowed=str(allowed),
-                ),
-                status=409,
-            )
-        live = con.execute(
-            "SELECT COUNT(*) FROM members WHERE room = ? AND kind IN (?, ?) AND left IS NULL",
-            (rid, BOT, PEER_BOT),
-        ).fetchone()[0]
-        if live >= BOTS_MAX:
-            raise RoomError(
-                said(
-                    f"a room holds at most {BOTS_MAX} bots",
-                    "errorsShares.rooms.roomHoldsMostBots",
-                    botsMax=BOTS_MAX,
                 ),
                 status=409,
             )
@@ -2176,13 +2132,9 @@ def _ranges_for(con: sqlite3.Connection, bot_row: sqlite3.Row, seq: int) -> list
     return uncovered(floor + 1, seq - 1, held)
 
 
-def _context(
-    con: sqlite3.Connection, rid: str, target: str, ranges: list[tuple[int, int]]
-) -> tuple[list[dict], int]:
-    """The messages of ``ranges`` that ``target`` did not write itself, newest that fit the cap,
-    oldest first, named for a bot of THIS instance; and how many older ones were left out."""
-    rows, omitted = _context_rows(con, rid, target, ranges, cap=CONTEXT_MAX_BYTES)
-    names = {
+def _names(con: sqlite3.Connection, rid: str) -> dict[str, tuple[str, str, str]]:
+    """How each member of the room is named to a bot of THIS instance: (name, kind, where)."""
+    return {
         m["id"]: (
             m["nick"],
             "bot"
@@ -2198,6 +2150,19 @@ def _context(
         )
         for m in con.execute("SELECT id, nick, kind FROM members WHERE room = ?", (rid,))
     }
+
+
+def _context(
+    con: sqlite3.Connection,
+    rid: str,
+    target: str,
+    ranges: list[tuple[int, int]],
+    names: dict[str, tuple[str, str, str]],
+) -> tuple[list[dict], int]:
+    """The messages of ``ranges`` that ``target`` did not write itself, newest that fit the cap,
+    oldest first, named by ``names`` (`_names`, read once for all the bots a message addresses);
+    and how many older ones were left out."""
+    rows, omitted = _context_rows(con, rid, target, ranges, cap=CONTEXT_MAX_BYTES)
     kept = []
     for r in rows:
         name, kind, where = names.get(r["author"], ("someone", "person", "this instance"))
@@ -2294,15 +2259,13 @@ def post(
         to = []
     if (
         not isinstance(to, list)
-        or len(to) > MENTIONS_MAX
         or not all(isinstance(t, str) and _UUID.fullmatch(t) for t in to)
         or len(set(to)) != len(to)
     ):
         raise RoomError(
             said(
-                f"to is a list of at most {MENTIONS_MAX} bots, each once",
-                "errorsShares.rooms.listMostBotsEach",
-                mentionsMax=MENTIONS_MAX,
+                "to is a list of bots, each once",
+                "errorsShares.rooms.listBotsEach",
             )
         )
     asked = mentions(text)
@@ -2394,12 +2357,12 @@ def post(
             )
         targets = [by_id[t] for t in to]
         targets += [bots[k] for k in asked if k in bots and bots[k]["id"] not in to]
-        if len(targets) > MENTIONS_MAX:
+        if me["kind"] == VISITOR and len(targets) > VISITOR_MENTIONS_MAX:
             raise RoomError(
                 said(
-                    f"a message addresses at most {MENTIONS_MAX} bots",
+                    f"a message addresses at most {VISITOR_MENTIONS_MAX} bots",
                     "errorsShares.rooms.messageAddressesMostBots",
-                    mentionsMax=MENTIONS_MAX,
+                    mentionsMax=VISITOR_MENTIONS_MAX,
                 )
             )
         elsewhere = [t for t in targets if t["kind"] == PEER_BOT]
@@ -2422,6 +2385,7 @@ def post(
              json.dumps(files) if files else None, client_key, digest),
         )  # fmt: skip
         made = []
+        names = _names(con, rid) if targets else {}
         for bot_row in targets:
             first = (
                 con.execute(
@@ -2447,7 +2411,7 @@ def post(
                 )  # fmt: skip
                 made.append(did)
                 continue
-            context, omitted = _context(con, rid, bot_row["id"], ranges)
+            context, omitted = _context(con, rid, bot_row["id"], ranges, names)
             ranges.append((seq, seq))
             turn = build_turn(
                 room_title=room["title"],

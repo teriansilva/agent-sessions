@@ -116,13 +116,13 @@ def test_someone_who_left_stays_listed_only_when_they_had_read():
 def test_the_names_are_capped_and_everyone_who_counts_comes_first():
     rid = rooms.create("r")["id"]
     rooms.post(rid, "one")
-    peers = {_peer(rid, n)["id"] for n in range(rooms.PEERS_MAX)}
+    peers = {_peer(rid, n)["id"] for n in range(20)}
     for n in range(40):
         v = rooms.visitor_member(rid, share_id="s", name=f"V{n}", read_from=1)
         rooms.mark_seen(rid, v["id"], 1)
     block = read_receipts.block(rooms.room_readers(rid))
-    assert len(block["people"]) == 50 and block["more"] == rooms.PEERS_MAX + 40 - 50
-    assert {p["id"] for p in block["people"][: rooms.PEERS_MAX]} == peers
+    assert len(block["people"]) == 50 and block["more"] == 20 + 40 - 50
+    assert {p["id"] for p in block["people"][:20]} == peers
 
 
 def test_a_version_7_store_gains_the_columns_in_place():
@@ -131,6 +131,7 @@ def test_a_version_7_store_gains_the_columns_in_place():
     con = sqlite3.connect(rooms.db_path())
     con.execute("ALTER TABLE members DROP COLUMN seen")
     con.execute("ALTER TABLE members DROP COLUMN seen_at")
+    con.execute("DROP INDEX members_room")  # v10
     con.execute("ALTER TABLE rooms DROP COLUMN send_now")  # v9
     con.execute("ALTER TABLE dispatches DROP COLUMN pushed")  # v9
     con.execute("PRAGMA user_version=7")
@@ -395,7 +396,7 @@ def test_twenty_readers_write_briefly_and_only_when_they_move():
     from concurrent.futures import ThreadPoolExecutor
 
     rid = rooms.create("r")["id"]
-    people = [_peer(rid, n)["id"] for n in range(rooms.PEERS_MAX)]
+    people = [_peer(rid, n)["id"] for n in range(20)]
     took: list[float] = []
 
     def report(mid: str, seq: int) -> bool:
@@ -404,7 +405,7 @@ def test_twenty_readers_write_briefly_and_only_when_they_move():
         took.append((time.perf_counter() - at) * 1000)
         return moved
 
-    with ThreadPoolExecutor(rooms.PEERS_MAX) as pool:
+    with ThreadPoolExecutor(20) as pool:
         for seq in range(1, 11):
             rooms.post(rid, f"m{seq}")
             assert all(pool.map(lambda m, s=seq: report(m, s), people))

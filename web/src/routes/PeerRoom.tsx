@@ -87,6 +87,10 @@ import { Markdown } from "../components/structured/Markdown";
 import page from "../components/artifacts/artifacts.module.css";
 import styles from "../components/rooms/rooms.module.css";
 
+/** The host names at most this many members to a guest (`rooms_fed.MEMBERS_SHOWN`); a full list may
+ *  not be the whole room. */
+const MEMBERS_SHOWN = 200;
+
 const POLL_MS = 3000;
 /** How often My bots is read: each read also asks the host how many bots it allows. */
 const BOTS_POLL_MS = 10_000;
@@ -784,8 +788,9 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
           </section>
           <aside className={styles.side} aria-label={t("peerRooms.room.inThisRoom")}>
             <h2 className={styles.peopleHead}>
-              {t("peerRooms.room.inThisRoom")} <span>{members.length}</span>
+              {t("peerRooms.room.inThisRoom")} <span>{members.length}{members.length >= MEMBERS_SHOWN ? "+" : ""}</span>
             </h2>
+            {members.length >= MEMBERS_SHOWN && <p className={page.note}>{t("peerRooms.room.moreMembers")}</p>}
             {reads && <p className={page.note}>{t("structured.receipt.othersSee")}</p>}
             <ul className={styles.people} data-testid="room-people">
               {members.filter((m) => !(m.kind === "bot" && m.mine)).map((m) => (

@@ -247,14 +247,25 @@ def test_one_message_addressing_two_bots_stores_one_dispatch_each_in_the_same_tr
     assert sorted(k for k, _, _ in session.submits) == sorted([a["session_key"], b["session_key"]])
 
 
-def test_a_message_addresses_at_most_twenty_bots_and_stores_nothing_past_that():
+def test_a_room_takes_any_number_of_bots_and_one_message_can_address_them_all():
     rid = rooms.create("r")["id"]
-    for i in range(rooms.MENTIONS_MAX + 1):
+    ids = [_bot(rid, f"b{i}")["id"] for i in range(60)]
+    typed = rooms.post(rid, " ".join(f"@b{i}" for i in range(60)))
+    picked = rooms.post(rid, "again", to=ids)
+    assert len(typed["dispatches"]) == len(picked["dispatches"]) == 60
+    assert len(rooms.get(rid)["members"]) == 61
+
+
+def test_a_public_links_visitor_still_addresses_at_most_twenty_bots():
+    rid = rooms.create("r")["id"]
+    for i in range(21):
         _bot(rid, f"b{i}")
-    text = " ".join(f"@b{i}" for i in range(rooms.MENTIONS_MAX + 1))
-    with pytest.raises(rooms.RoomError):
-        rooms.post(rid, text)
+    v = rooms.visitor_member(rid, share_id="s", name="Vera", read_from=1)
+    with pytest.raises(rooms.RoomError, match="at most 20"):
+        rooms.post(rid, " ".join(f"@b{i}" for i in range(21)), author=v["id"])
     assert rooms.page(rid)["messages"] == []
+    made = rooms.post(rid, " ".join(f"@b{i}" for i in range(20)), author=v["id"])
+    assert len(made["dispatches"]) == 20
 
 
 def test_a_bots_mention_starts_no_turn(session):
@@ -1062,6 +1073,28 @@ def test_the_dispatcher_does_not_run_when_switched_off(monkeypatch):
     _run(asyncio.wait_for(rooms.run(), timeout=1))  # returns at once
 
 
+def test_a_rooms_members_are_found_by_index_in_a_new_and_in_an_upgraded_store():
+    rid = rooms.create("r")["id"]
+    plan = "EXPLAIN QUERY PLAN SELECT * FROM members WHERE room = ? ORDER BY joined, id"
+
+    def uses_index() -> bool:
+        con = sqlite3.connect(rooms.db_path())
+        try:
+            return "members_room" in str(con.execute(plan, (rid,)).fetchall())
+        finally:
+            con.close()
+
+    assert uses_index()
+    con = sqlite3.connect(rooms.db_path())
+    con.execute("DROP INDEX members_room")
+    con.execute("PRAGMA user_version=9")
+    con.commit()
+    con.close()
+    rooms.reset_schema_cache_for_test()
+    assert rooms.get(rid)["id"] == rid
+    assert uses_index()
+
+
 # ── Skip approvals (#2527; the operator's approval: issue 2527 comment 153259) ──────────────
 
 
@@ -1070,6 +1103,7 @@ def _before_v7(con: sqlite3.Connection) -> None:
     # v8 (#2866): read positions.
     con.execute("ALTER TABLE members DROP COLUMN seen")
     con.execute("ALTER TABLE members DROP COLUMN seen_at")
+    con.execute("DROP INDEX members_room")  # v10
     con.execute("ALTER TABLE rooms DROP COLUMN send_now")  # v9
     con.execute("ALTER TABLE dispatches DROP COLUMN pushed")  # v9
     for stmt in (

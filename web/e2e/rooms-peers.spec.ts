@@ -161,7 +161,7 @@ interface PeerState {
   ended: boolean;
 }
 
-async function peerSide(page: Page): Promise<PeerState> {
+async function peerSide(page: Page, moreBots = 0): Promise<PeerState> {
   await base(page);
   await page.route(/\/api\/rooms($|\?)/, (r) => r.fulfill({ json: { rooms: [] } }));
   const st: PeerState = { messages: [], posts: [], answers: [], ended: false };
@@ -209,6 +209,14 @@ async function peerSide(page: Page): Promise<PeerState> {
             { handle: "4".repeat(16), kind: "peer", name: "Stephan's lab", mine: true, here: true },
             { handle: PIXEL, kind: "bot", name: "pixel", answers_everyone: true, ready: true, working: false },
             { handle: QUILL, kind: "bot", name: "quill", answers_everyone: false, ready: true, working: false },
+            ...Array.from({ length: moreBots }, (_, i) => ({
+              handle: String(i).padStart(16, "a"),
+              kind: "bot",
+              name: `helper-${i + 1}`,
+              answers_everyone: true,
+              ready: true,
+              working: false,
+            })),
           ],
           next_after: 4 + st.messages.length,
           more: false,
@@ -285,6 +293,19 @@ test("the peer finds the room, may address only the bot that answers everyone, a
   expect(st.posts).toHaveLength(2);
   expect(st.posts[1].client_key).toBe(st.posts[0].client_key);
   expect(st.messages).toHaveLength(1);
+});
+
+test("a room with more members than the page lists says so, and its message box stays in reach (#2994)", async ({
+  page,
+}, info) => {
+  await peerSide(page, 196);
+  await page.goto(peerRoomPath(PEER, RID));
+  const box = page.getByRole("textbox", { name: "Message" });
+  await expect(box).toBeInViewport();
+  await page.screenshot({ path: info.outputPath("large-room.png") });
+  await expect(page.getByRole("button", { name: "Send", exact: true })).toBeInViewport();
+  await expect(page.getByText(/the room may have more/)).toBeVisible();
+  await fits(page, []);
 });
 
 test("access ended shows the ended board and the list no longer offers the room", async ({ page }) => {

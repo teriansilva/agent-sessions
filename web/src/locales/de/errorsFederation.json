@@ -305,7 +305,6 @@
   "store.levelAboveGrantCurrent": "diese Stufe liegt nicht über der aktuellen Stufe der Freigabe",
   "store.levelTooLow": "Stufe zu niedrig",
   "store.mostLibraryItemsShared": "höchstens {maxPerPeer} Bibliothekseinträge können mit einem Peer geteilt werden",
-  "store.mostPeers": "höchstens {peersMax} Peers",
   "store.mostRepositoriesSharedOne": "höchstens {repoGrantsPerPeerMax} Repositories können mit einem Peer geteilt werden",
   "store.mostSessionsSharedOne": "höchstens {grantsPerPeerMax} Sitzungen können mit einem Peer geteilt werden",
   "store.nameEmpty": "der Name ist leer",

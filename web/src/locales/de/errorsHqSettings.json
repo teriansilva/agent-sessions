@@ -14,7 +14,6 @@
   "initiative.dayWholeNumber": "day ist eine ganze Zahl von 1 bis {top}",
   "initiative.digestTimeLikeNull": "digest_at ist eine Uhrzeit wie 08:00 oder null für keine Zusammenfassung",
   "initiative.hoursWholeNumber": "hours ist eine ganze Zahl von 1 bis 24",
-  "initiative.hqKeepsMostInstructions": "HQ behält höchstens {instructionsMax} Anweisungen",
   "initiative.hqStandingInstructionsCould": "HQs Daueranweisungen konnten nicht gelesen werden",
   "initiative.instructionChangedElsewhereReload": "diese Anweisung wurde anderswo geändert; lade sie neu",
   "initiative.mailTriggerNamesMailbox": "ein Mail-Auslöser nennt ein Postfach und einen seiner Ordner",

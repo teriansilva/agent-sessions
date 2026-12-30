@@ -19,26 +19,24 @@ First pass: 2026-12-30. Not covered yet: sessions, artifacts, repositories, shar
 ## Rooms
 
 The operator's decision on rooms (#2527, D4): "A room adds no limit of its own to what a session may
-do." The counts below were described there as bounds on the room's own storage and transport, with no
-measurement behind the numbers.
+do." The counts on rooms (500), bots in a room (50), bots a message addresses (20) and paired instances in
+a room (20) had no reason and are gone.
 
 | Limit | Value | Where | Reason | Checked in / read by | Test | Verdict |
 |---|---|---|---|---|---|---|
-| Rooms | 500 | `rooms.ROOMS_MAX` | None found | create, in its transaction; `list_rooms` returns all, unpaged | none | remove (P1), page the list |
-| Bots in a room | 50 | `rooms.BOTS_MAX` | None found. 50 is the size the page was measured at (`invariants/rooms.md`), not a point where it fails | adding a bot, own and paired | `test_rooms_federation_bots.py` | remove (P1) |
-| Bots one message addresses | 20 | `rooms.MENTIONS_MAX` | None found | posting, from here and from a paired instance | `test_rooms.py` | remove (P1), the composer names the number |
-| Paired instances in a room | 20 | `rooms.PEERS_MAX` | None found | inviting one, in the transaction that adds it | `test_rooms_receipts.py` | remove (P1) |
 | Visitors in a room, all links together | 100 | `rooms.VISITORS_MAX` | Safeguard: people without an account fill the operator's room | a visitor's first message; half of it for readers' names | none by name | setting, per room (P4) |
+| Bots one message from a public link addresses | 20 | `rooms.VISITOR_MENTIONS_MAX` | Safeguard: somebody without an account must not start every bot of a room at once | a visitor's message | `test_rooms.py` | setting, per room (P4) |
 | A paired instance's access to a room | 30 days, at most 90 | `rooms_fed.MAX_EXPIRY_S` | Agent's call, marked reversible (#2594, P3-D2) | inviting and extending; the receiver checks it again (`room_remote.py`) | `test_rooms_federation.py` covers expiry, not the maximum | any date or no end; default stays (P2) |
 | Bots a paired instance brings | 0, 1 or 3 | `store.ROOM_BOTS_MAX`, `rooms_fed.BOTS_CHOICES` | Named as a guard against flooding the owner (#2597), but that is already bounded by the 20 unfinished turns per bot the owner takes | the grant, both ends | `test_rooms_federation_bots.py` | any number (P2) |
 
-## Connections, webhooks and HQ's instructions
+## Connections and webhooks
+
+The counts on paired instances (64) and HQ's standing instructions (20) had no reason and are gone.
 
 | Limit | Value | Where | Reason | Checked in / read by | Test | Verdict |
 |---|---|---|---|---|---|---|
-| Paired instances | 64 trusted | `federation/store.PEERS_MAX` | None found | trusting a peer, in its transaction | `test_federation_service.py` | remove (P1) |
 | Webhooks | 100 | `webhooks.WEBHOOKS_MAX` | None found | create. **Also the relay's list:** `webhook_relay._relayed_ids` cuts silently at 100, and the Home Free agent accepts at most 100 in one `hook_sync` | none | remove (P1) for an instance with its own address; through the relay only once the sync is paged |
-| HQ's standing instructions | 20 | `hq_initiative.INSTRUCTIONS_MAX` | None found | create, **and the schema check when the file is read** | `test_hq_initiative.py` | remove (P1). An older release reads a longer list as damaged and turns the feature off, so the release notes say so |
+| Rooms one paired instance is in | 200 | `federation/store.ROOM_GRANTS_PER_PEER_MAX` | None found; the guest's build refuses a longer list | inviting | not checked | P5, with the paged list it needs |
 | Accounts per agent | 5 | `agent_account_store.MAX_ACCOUNTS` | Written: it bounds how often accounts are checked; "the operator expects two or three" | adding an account | `test_agent_account_store.py` | decide in P5: space the checks out instead |
 
 ## Automations and missions
@@ -52,8 +50,8 @@ measurement behind the numbers.
 | Failures before it pauses | 3, at most 20 | `automations.PAUSE_AFTER_FAILURES_*` | The default has a reason (stop a broken loop); the ceiling has none | saving; settling a run | `test_automations.py` | keep the default, drop the ceiling (P3) |
 | Mission steps at once | 2, at most 8 | `missions.STEP_CONCURRENCY*` | Written: a resource guard, never a security control (D-1581-4). Set only by an environment variable; a control in Settings was promised in #1581 and is still open | claiming a step | `test_mission_steps.py` | setting in the app, no ceiling (P3) |
 
-Raising any of the automation values keeps needing fresh consent
-([`invariants/automations.md`](invariants/automations.md)).
+Raising how often, how many at once, how many a day or how many failures keeps needing fresh consent
+([`invariants/automations.md`](invariants/automations.md)). The minutes a run may take never needed it.
 
 ## Public links
 

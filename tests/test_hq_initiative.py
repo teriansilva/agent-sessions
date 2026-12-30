@@ -245,12 +245,12 @@ def test_an_instruction_that_looks_like_a_credential_is_kept(pw):
     assert "the password is hunter2hunter2" in hq_initiative.path().read_text()
 
 
-def test_at_most_twenty_instructions(pw):
-    for n in range(hq_initiative.INSTRUCTIONS_MAX):
+def test_any_number_of_instructions_is_kept_and_read_back(pw):
+    for n in range(25):
         hq_initiative.create(_body(title=f"i{n}"), known=KNOWN)
-    with pytest.raises(hq_initiative.InitiativeError) as e:
-        hq_initiative.create(_body(), known=KNOWN)
-    assert e.value.status == 409
+    assert [i["title"] for i in hq_initiative.load()["instructions"]] == [
+        f"i{n}" for n in range(25)
+    ]
 
 
 def test_schedules_fall_due_when_they_say():

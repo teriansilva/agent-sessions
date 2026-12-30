@@ -50,6 +50,7 @@
   "room.sendToBots": "Send to {n} bots",
   "room.send": "Send",
   "room.inThisRoom": "In this room",
+  "room.moreMembers": "Up to 200 members are listed here, and the room may have more. You can write to any bot by its name, with @.",
   "room.until": "until {when}",
   "room.myBots": "My bots",
   "room.botOptions": "Options for @{name}",

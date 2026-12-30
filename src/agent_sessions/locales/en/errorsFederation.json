@@ -305,7 +305,6 @@
   "store.levelAboveGrantCurrent": "that level is not above the grant's current one",
   "store.levelTooLow": "level too low",
   "store.mostLibraryItemsShared": "at most {maxPerPeer} Library items can be shared with one peer",
-  "store.mostPeers": "at most {peersMax} peers",
   "store.mostRepositoriesSharedOne": "at most {repoGrantsPerPeerMax} repositories can be shared with one peer",
   "store.mostSessionsSharedOne": "at most {grantsPerPeerMax} sessions can be shared with one peer",
   "store.nameEmpty": "the name is empty",

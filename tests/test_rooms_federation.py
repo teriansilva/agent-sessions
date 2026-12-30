@@ -212,6 +212,30 @@ async def test_a_peer_addresses_only_the_bots_that_answer_everyone(tmp_path, mon
 
 
 @pytest.mark.anyio
+async def test_a_guest_can_read_a_room_larger_than_its_build_lists(tmp_path, monkeypatch):
+    """A guest's build refuses a whole page over 200 members or 50 addressed bots (`room_remote`).
+    The host sends no more: the guest, the host and the bots the page is about come first."""
+    rid = rooms.create("r")["id"]
+    ids = [_bot(rid, f"b{i}")["id"] for i in range(230)]
+    async with pair(tmp_path, monkeypatch) as p:
+        me = await invite(p, rid)  # joins last, after every bot
+        rooms.post(rid, "to the last ones", to=ids[-60:])
+        got = await p.call("room.events", ref(rid, me, after=0))
+        page = room_remote.clean_events({k: v for k, v in got.items() if k != "expires_at"})
+        assert len(page["members"]) == rooms_fed.MEMBERS_SHOWN
+        assert len(page["messages"][0]["to"]) == rooms_fed.TO_SHOWN
+        kinds = [m["kind"] for m in page["members"]]
+        assert "host" in kinds and any(m.get("mine") for m in page["members"])
+        assert {f"b{i}" for i in range(170, 230)} <= {m.get("name") for m in page["members"]}
+        # A bot that is not listed is still addressed by its name.
+        unlisted = next(f"b{i}" for i in range(230)
+                        if f"b{i}" not in {m.get("name") for m in page["members"]})  # fmt: skip
+        await p.call("room.post", ref(rid, me, client_key=key(), text=f"@{unlisted} go"))
+        (d,) = [d for d in rooms.page(rid)["dispatches"] if d["seq"] == 2]
+        assert d["target"] == ids[int(unlisted[1:])]
+
+
+@pytest.mark.anyio
 async def test_a_turn_a_peer_asked_for_is_unattended_and_consented_for_a_skipping_session(
     tmp_path, monkeypatch, session
 ):

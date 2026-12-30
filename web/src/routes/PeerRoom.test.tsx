@@ -103,6 +103,26 @@ test("To offers only the bots that answer everyone; the joined line says history
   expect(screen.getByText(/Hosted by Marcus' BattleLab/)).toBeInTheDocument();
 });
 
+test("a full member list says the room may have more; a shorter one does not", async () => {
+  const many = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({
+      handle: String(i).padStart(16, "0"),
+      kind: "bot" as const,
+      name: `b${i}`,
+      answers_everyone: true,
+      ready: true,
+      working: false,
+    }));
+  mocked.remoteRoomEvents.mockResolvedValue(events([], { members: many(199) }));
+  const { unmount } = open();
+  await screen.findByRole("group", { name: "To" });
+  expect(screen.queryByText(/the room may have more/)).toBeNull();
+  unmount();
+  mocked.remoteRoomEvents.mockResolvedValue(events([], { members: many(200) }));
+  open();
+  expect(await screen.findByText(/the room may have more/)).toBeInTheDocument();
+});
+
 test("a post whose answer was lost is checked by its key, then sent again with the same key", async () => {
   const user = userEvent.setup();
   mocked.remoteRoomPost.mockRejectedValueOnce(lost());
