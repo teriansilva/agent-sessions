@@ -132,6 +132,7 @@
   "step.skipped": "Übersprungen",
   "step.creatingMission": "Mission wird erstellt",
   "step.missionCreated": "Mission erstellt",
+  "step.missionPlanned": "Mission aus dem Playbook geplant",
   "step.dispatched": "Ausgeführt",
   "step.autoChoose": "Menüantworten zugelassen",
   "step.autoChooseRefused": "Menüantworten abgelehnt",

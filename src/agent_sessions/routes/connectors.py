@@ -233,6 +233,37 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         except connector_http.ConnectorError as e:
             raise _BadRequest(e.detail, 502, e.code) from None
 
+    @app.post(PREFIX + "/instances/{iid}/invites")
+    async def answer_invite(
+        iid: str,
+        request: Request,
+        _user: str = Depends(logged_in),
+        _csrf: None = Depends(csrf_guard),
+    ):
+        """Accept or decline a room invitation the list showed: ``{room, inviter, accept}``;
+        answers with the fresh list. Only the Commander's own request: HQ never chooses the rooms
+        it is in."""
+        if asgi_call.in_process(request.scope):
+            raise _BadRequest("only you can change this, in Settings", 403, "locked_from_hq")
+        body = await _body(request)
+        if (
+            set(body) != {"room", "inviter", "accept"}
+            or not isinstance(body["room"], str)
+            or not isinstance(body["inviter"], str)
+            or not isinstance(body["accept"], bool)
+        ):
+            raise _BadRequest(
+                said(
+                    "send exactly {room, inviter, accept}",
+                    "errorsConnectors.route.sendExactlyRoomAccept",
+                )
+            )
+        return _json(
+            await _asked(
+                candidates.answer_invite(iid, body["room"], body["inviter"], body["accept"])
+            )
+        )
+
     @app.get(PREFIX + "/instances/{iid}/folders")
     async def mail_folders(iid: str, _user: str = Depends(logged_in)):
         """Every folder of a mailbox (#2869), names only, read from its server now."""

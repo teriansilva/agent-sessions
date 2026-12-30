@@ -75,6 +75,8 @@ class Telegram(Providers):
     def matrix(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
         if path == "/_matrix/client/v3/sync":
+            if request.url.params["filter"] == connector_http.MX_INVITES["filter"]:
+                return httpx.Response(200, json={"next_batch": "s0", "rooms": {}})  # invitations
             since = request.url.params.get("since")
             self.syncs.append(since)
             start = int(since[1:]) if since else 0

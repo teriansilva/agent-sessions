@@ -29,6 +29,10 @@ export interface FlowNode {
   detail: string;
   /** Null where there is nothing to report: a plan has no states. */
   state: { word: string; tone: LedTone } | null;
+  /** Being worked on right now, by a record. */
+  working: boolean;
+  /** Why it waits, for the canvas; also the first of `notes`. */
+  why: string | null;
   /** Everything else there is to say, one sentence each. */
   notes: string[];
   links: FlowLink[];
@@ -41,6 +45,8 @@ export interface FlowEdge {
   to: string;
   kind: "order" | "rework";
   label: string;
+  /** The hand-off the working step was started by. */
+  live: boolean;
 }
 export interface FlowGroup {
   id: string;
@@ -58,7 +64,7 @@ export interface FlowPicture {
 export const START = "flow:start";
 const ACTION = "flow:action";
 const MISSION = "flow:mission";
-const stepNode = (id: string) => `step:${id}`;
+export const stepNode = (id: string) => `step:${id}`;
 
 const TONE: Record<"up" | "degraded" | "down" | "idle", LedTone> = {
   up: "up",
@@ -100,6 +106,8 @@ function startNode(flow: AutomationFlow, t: T): FlowNode {
     title: words.label,
     detail: words.detail,
     state: null,
+    working: false,
+    why: null,
     notes: [...(run ? [t("flow.startedBy", { how: runTriggerWords(run) })] : []), ...missing(hooks, t)],
     links: links([
       ...hooks.map((b) => blockLink(b, t)),
@@ -121,6 +129,9 @@ function actionNode(flow: AutomationFlow, t: T): FlowNode {
     title: act ? actionName(act) : actionLabel(undefined),
     detail: parts.map((b) => b.name).join(", "),
     state: out ? { word: out.word, tone: TONE[out.tone] } : null,
+    // A run that started a mission is worked on in the mission's steps.
+    working: !!run && !run.mission_id && (run.state === "dispatching" || run.outcome === "started"),
+    why: run?.reason || null,
     notes: [
       ...(run?.reason ? [run.reason] : []),
       ...(act?.start === "approval" ? [t("flow.startApproval")] : []),
@@ -153,6 +164,8 @@ function missionNode(flow: AutomationFlow, t: T): FlowNode {
     kind: "mission",
     title: m?.title || playbook?.name || t("flow.kind.mission"),
     detail: t("flow.steps", { count: flow.steps.length, n: String(flow.steps.length) }),
+    working: false,
+    why: null,
     state: m?.state ? { word: missionStateLabel(m.state), tone: MISSION_TONE[m.state] ?? "idle" } : null,
     notes: [],
     links: m ? [{ to: missionLink(m.id), label: t("flow.openMission") }] : [],
@@ -160,12 +173,38 @@ function missionNode(flow: AutomationFlow, t: T): FlowNode {
   };
 }
 
-function stepOf(s: FlowStep, planned: boolean, t: T): FlowNode {
+/** The steps each step runs after: its own, or for the first steps of an objective every last step
+ *  of the objectives it comes after. The arrows and the waiting reasons both read this. */
+function prerequisites(flow: AutomationFlow): Map<string, FlowStep[]> {
+  const { steps } = flow;
+  const byId = new Map(steps.map((s) => [s.id, s]));
+  const followed = new Set(steps.flatMap((s) => s.after));
+  const before = new Map(flow.objectives.map((o) => [o.id, o.after]));
+  const lastOf = (objective: string) => steps.filter((s) => s.objective === objective && !followed.has(s.id));
+  return new Map(
+    steps.map((s) => {
+      const own = s.after.flatMap((id) => byId.get(id) ?? []);
+      return [s.id, own.length ? own : (before.get(s.objective) ?? []).flatMap(lastOf)];
+    }),
+  );
+}
+
+/** Why a step waits, naming what it waits for by title. */
+function waits(s: FlowStep, from: FlowStep[], t: T): string | null {
+  if (s.held || s.hold_text || s.refusal) return null; // said in the server's own words
+  if (s.derived === "waiting") {
+    const open = from.filter((o) => o.derived !== "done").map((o) => o.title);
+    if (open.length) return t("flow.waitsFor", { names: open.join(", ") });
+  }
+  return s.actor === "operator" && s.derived === "ready" ? t("flow.waitsForYou") : null;
+}
+
+function stepOf(s: FlowStep, from: FlowStep[], planned: boolean, t: T): FlowNode {
   const st = stateOf(s);
   const last = s.runs[s.runs.length - 1];
   const who = last?.specialist ?? s.assignment?.specialist ?? null;
   const session = last?.session_key ? sessionPathFromKey(last.session_key) : null;
-  const reason = planned ? null : reasonOf(s, st);
+  const reason = planned ? null : (waits(s, from, t) ?? reasonOf(s, st));
   return {
     id: stepNode(s.id),
     kind: "step",
@@ -179,6 +218,8 @@ function stepOf(s: FlowStep, planned: boolean, t: T): FlowNode {
             ? t("flow.noSpecialist")
             : s.actor,
     state: planned ? null : { word: st.word, tone: ledTone(s, st) },
+    working: !planned && isWorking(s),
+    why: reason,
     notes: [...(reason ? [reason] : []), ...(s.rework ? [s.rework.text] : [])],
     links: links([
       session ? { to: session, label: t("flow.openSession") } : null,
@@ -188,39 +229,44 @@ function stepOf(s: FlowStep, planned: boolean, t: T): FlowNode {
   };
 }
 
+const isWorking = (s: FlowStep) => {
+  const last = s.runs[s.runs.length - 1];
+  return last?.state === "claimed" || last?.state === "running";
+};
+
 /** `folded`: the mission is one node and its steps are hidden. */
 export function projectFlow(flow: AutomationFlow, folded: boolean, t: T): FlowPicture {
   const nodes = [startNode(flow, t), actionNode(flow, t)];
   const edges: FlowEdge[] = [];
-  const order = (from: string, to: string) =>
-    edges.push({ id: `after:${from}:${to}`, from, to, kind: "order", label: "" });
-  order(START, ACTION);
+  const order = (from: string, to: string, live = false) =>
+    edges.push({ id: `after:${from}:${to}`, from, to, kind: "order", label: "", live });
+  order(START, ACTION, nodes[1].working);
   const { steps } = flow;
   const shown = !!flow.mission || steps.length > 0;
   if (shown) {
     nodes.push(missionNode(flow, t));
     order(ACTION, MISSION);
   }
+  if (folded && steps.some(isWorking)) nodes[2].working = true;
   if (folded || !steps.length) return { nodes, edges, groups: [], steps: steps.length };
 
   const ids = new Set(steps.map((s) => s.id));
-  const followed = new Set(steps.flatMap((s) => s.after));
-  // An objective starts after every last step of the objectives it comes after.
-  const before = new Map(flow.objectives.map((o) => [o.id, o.after]));
-  const lastOf = (objective: string) =>
-    steps.filter((s) => s.objective === objective && !followed.has(s.id)).map((s) => s.id);
+  const after = prerequisites(flow);
   for (const s of steps) {
-    nodes.push(stepOf(s, flow.source === "plan", t));
-    const own = s.after.filter((id) => ids.has(id));
-    const from = own.length ? own : (before.get(s.objective) ?? []).flatMap(lastOf);
-    if (from.length) from.forEach((id) => order(stepNode(id), stepNode(s.id)));
-    else order(MISSION, stepNode(s.id));
+    const from = after.get(s.id)!;
+    nodes.push(stepOf(s, from, flow.source === "plan", t));
+    // The way the work came: back along the rework arrow, or on along the ordinary ones.
+    const live = flow.source === "run" && isWorking(s);
+    const on = live && !s.returned_by;
+    if (from.length) from.forEach((o) => order(stepNode(o.id), stepNode(s.id), on));
+    else order(MISSION, stepNode(s.id), on);
     if (s.rework_edge && ids.has(s.rework_edge.to))
       edges.push({
         id: `rework:${s.id}`,
         from: stepNode(s.id),
         to: stepNode(s.rework_edge.to),
         kind: "rework",
+        live: flow.source === "run" && steps.some((o) => o.returned_by === s.id && isWorking(o)),
         label: t("flow.rework", { when: s.rework_edge.when, max: String(s.rework_edge.max_rounds) }),
       });
   }

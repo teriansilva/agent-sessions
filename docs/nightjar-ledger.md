@@ -61,7 +61,7 @@ the same list.
 | `components/ask/SubagentGroup.module.css` | css | 4 | todo |  |  |
 | `components/automations/automations.module.css` | css | 10 | done | route:automations route:automations-list popup:automation-menu route:automation-runs route:automation-editor popup:consent | segments and weekdays light in the chrome on a short colour fade; the run row lights its edge; no ambient motion (the counters are static readouts) |
 | `components/workflows/workflows.module.css` | css | 10 | done | route:workflows route:workflow-setup route:workflow-detail | the Automations page family (composed from its stylesheet): square controls, the status LED, a rule between rows; the view switch lights like a segment; no ambient motion |
-| `components/flow/flow.module.css` | css | 10 | done | route:automation-flow | none: a refresh repaints a node where it stands (#2981) |
+| `components/flow/flow.module.css` | css | 10 | done | route:automation-flow | a dot along the arrow into a step at work, and that step's frame: web animations on transform / opacity in Full only, held while paused (`FlowMotion.tsx`, #2981) |
 | `components/automations/wizard/wizard.module.css` | css | 10 | done | route:automation-editor popup:consent | none: cards, presets and folds light in the chrome without a transition |
 | `components/chat/Avatar.module.css` | css | 6 | done | share:open route:settings-profile | none (static discs) |
 | `components/chat/ChatPane.module.css` | css | 6 | todo |  |  |
@@ -296,7 +296,7 @@ the same list.
 | `components/overview/OverviewCanvas.tsx (React Flow)` | canvas | 9 | done | route:map map:expanded map:folders-live map:chip-menu map:loading map:error map:empty map:empty-projects map:partial map:new-project-error map:group-error map:windows map:toolbar-error map:empty-windows | the shared theme (hud/reactFlow.css), `colorMode` from the theme; tactical grid (fine + major) on `<Background>`; live-edge packets; pan and zoom React Flow's own |
 | `components/memory/MemoryGraph.tsx (React Flow)` | canvas | 9 | done | canvas:memory-graph | the shared theme (hud/reactFlow.css), `colorMode` from the theme; no motion of its own (its page, memoryGraph.module.css, is Phase 10) |
 | `components/playbooks/PlaybookFlowCanvas.tsx (React Flow)` | canvas | 9 | done | canvas:playbook-flow | the shared theme (hud/reactFlow.css), `colorMode` from the theme; no motion of its own (the editor page is Phase 10) |
-| `components/flow/FlowCanvas.tsx (React Flow)` | canvas | 10 | done | route:automation-flow | the shared theme (hud/reactFlow.css), `colorMode` from the theme; no motion of its own: a refresh repaints a node where it stands (#2981) |
+| `components/flow/FlowCanvas.tsx (React Flow)` | canvas | 10 | done | route:automation-flow | the shared theme (hud/reactFlow.css), `colorMode` from the theme; the hand-off dot and the working frame move in Full only (#2981) |
 | `web/index.html (SPA shell, pre-paint script)` | page | 1 | done | route:boot route:dashboard | none of its own: it pins `data-theme`, `data-motion` and the theme-color (the theme's `--bg-0`) before first paint |
 | `src/agent_sessions/templates/login.html` | page | 12 | done | page:login page:login-error page:login-qr | atmosphere (Full, dark; still under prefers-reduced-motion), caret blink, live LED on the QR status |
 | `src/agent_sessions/templates/login_totp.html` | page | 12 | done | page:totp page:totp-error | atmosphere (Full, dark), caret blink |

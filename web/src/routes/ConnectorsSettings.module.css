@@ -110,6 +110,21 @@
 .recipient label {
   min-height: 44px;
 }
+/* A room invitation: who sent it, then the two answers, below it on a narrow card. */
+.invite {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  min-height: 44px;
+  padding-block: var(--sp-1);
+}
+.inviteText {
+  display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 /* A mail folder's second tick (#2869) belongs to the one above it. */
 .recipient label + label {
   margin-inline-start: var(--sp-6);

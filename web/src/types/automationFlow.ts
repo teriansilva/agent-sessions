@@ -35,7 +35,18 @@ export type FlowStep = Pick<
   | "rework"
   | "rework_edge"
   | "runs"
->;
+> & {
+  /** The step whose rework sent the work back here for the newest run, by that run's record. */
+  returned_by?: string | null;
+};
+
+/** One recorded event. `step` null: the automation's own run, and `event` is one of its steps. */
+export interface FlowEvent {
+  at: number;
+  step: string | null;
+  event: string;
+  episode: number | null;
+}
 
 export interface AutomationFlow {
   automation: {
@@ -57,4 +68,7 @@ export interface AutomationFlow {
   mission: { id: string; title: string | null; state: string | null; revision: number | null } | null;
   /** Why the steps are missing or incomplete, in the server's words. */
   reason: string | null;
+  /** What happened, oldest first; the newest 200. */
+  history: FlowEvent[];
+  history_omitted: number;
 }

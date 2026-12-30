@@ -1,16 +1,19 @@
 /** Workflows → Automations → one automation → Flow (#2981 P1a): what starts it, what it does and,
  *  when it runs a playbook, the mission's steps. `?run=` shows that run instead of the plan.
  *  Nothing is edited or started here: every part links to the page where it is. */
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 
 import { StateWord } from "../components/automations/AutomationBits";
 import styles from "../components/automations/automations.module.css";
 import { useNowS } from "../components/automations/useAutomations";
 import { FlowCanvas } from "../components/flow/FlowCanvas";
+import { FlowHistory } from "../components/flow/FlowHistory";
+import { FlowFacts, KindWord } from "../components/flow/FlowFacts";
 import { FlowList } from "../components/flow/FlowList";
-import { projectFlow } from "../components/flow/flowProjection";
+import { projectFlow, stepNode } from "../components/flow/flowProjection";
 import { useAutomationFlow } from "../components/flow/useAutomationFlow";
+import buttons from "../components/ui/actionButton.module.css";
 import flowStyles from "../components/flow/flow.module.css";
 import { outcomeWord, whenWords } from "../lib/automations";
 import { formatTime, siteLocale } from "../lib/i18n/format";
@@ -37,6 +40,20 @@ function FlowPage({ id }: { id: string }) {
   const shown = view ?? (mobile ? "list" : "canvas");
   const picture = useMemo(() => (flow ? projectFlow(flow, folded, t) : null), [flow, folded, t]);
   const a = flow?.automation;
+  const [picked, setPicked] = useState<string | null>(null);
+  const chosen = picture?.nodes.find((n) => n.id === picked) ?? null;
+  const body = useRef<HTMLDivElement>(null);
+  /** From the history: the canvas picks the step, the list goes to its row. */
+  function show(step: string) {
+    setFolded(false);
+    setPicked(stepNode(step));
+    if (shown === "canvas") return;
+    requestAnimationFrame(() => {
+      const row = body.current?.querySelector<HTMLElement>(`[data-node="${CSS.escape(stepNode(step))}"]`);
+      row?.focus();
+      row?.scrollIntoView({ block: "center" });
+    });
+  }
   const pick = (value: string) => setParams(value ? { run: value } : {}, { replace: true });
   // A run older than the newest ones still has its own entry while it is shown.
   const runs = flow ? [...flow.runs, ...(flow.run && !flow.runs.some((r) => r.id === flow.run!.id) ? [flow.run] : [])] : [];
@@ -136,7 +153,31 @@ function FlowPage({ id }: { id: string }) {
                 <span>{flow.reason}</span>
               </div>
             )}
-            {shown === "canvas" ? <FlowCanvas picture={picture} /> : <FlowList picture={picture} />}
+            <div className={flowStyles.body} ref={body} data-side={flow.run || (shown === "canvas" && chosen) ? true : undefined}>
+              {shown === "canvas" ? (
+                <FlowCanvas picture={picture} picked={picked} onPick={setPicked} />
+              ) : (
+                <FlowList picture={picture} />
+              )}
+              <div className={flowStyles.side}>
+                {shown === "canvas" &&
+                  (chosen ? (
+                    <section className={flowStyles.facts} aria-label={t("flow.selected")} data-testid="flow-facts">
+                      <div className={flowStyles.factsHead}>
+                        <KindWord kind={chosen.kind} />
+                        <button type="button" className={buttons.icon} aria-label={t("flow.close")} onClick={() => setPicked(null)}>
+                          ×
+                        </button>
+                      </div>
+                      <h2 className={flowStyles.rowTitle}>{chosen.title}</h2>
+                      <FlowFacts node={chosen} />
+                    </section>
+                  ) : (
+                    <p className={flowStyles.detail}>{t("flow.pick")}</p>
+                  ))}
+                {flow.run && <FlowHistory flow={flow} onShow={show} />}
+              </div>
+            </div>
           </>
         )}
       </div>

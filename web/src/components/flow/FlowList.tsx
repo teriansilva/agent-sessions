@@ -12,7 +12,7 @@ export function FlowList({ picture }: { picture: FlowPicture }) {
     const after = picture.edges.filter((e) => e.kind === "order" && e.to === n.id).map((e) => byId.get(e.from)!.title);
     const back = picture.edges.filter((e) => e.kind === "rework" && e.from === n.id);
     return (
-      <li key={n.id} className={styles.row} data-testid="flow-row" data-node={n.id}>
+      <li key={n.id} className={styles.row} data-testid="flow-row" data-node={n.id} data-working={n.working || undefined} tabIndex={-1}>
         <KindWord kind={n.kind} />
         <h3 className={styles.rowTitle}>{n.title}</h3>
         {after.length > 0 && <p className={styles.after}>{t("flow.after", { names: after.join(", ") })}</p>}

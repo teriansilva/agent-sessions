@@ -6,6 +6,8 @@ facts only, under ``/_matrix/client/v3``:
 * ``GET joined_rooms`` — the rooms the bot is in;
 * per room, ``GET rooms/{id}/state/m.room.name``, ``…/state/m.room.encryption`` and
   ``…/joined_members`` — its name, whether it is encrypted, and how many people would read;
+* ``GET sync`` with one fixed filter (`connector_http.MX_INVITES`): the bot's open invitations and
+  who sent them (`invites`), never a message;
 * HQ inbound (#2739), on the inbound fence only: ``GET sync`` filtered to ONE room's messages
   (`messages`), and a file the Commander sent (``/_matrix/client/v1/media/download``, `media`).
 
@@ -128,6 +130,61 @@ async def page(bound: Bound, offset: int = 0) -> tuple[list[dict], int | None]:
 async def candidates(bound: Bound) -> list[dict]:
     """The first `page` of the rooms the bot has joined."""
     return (await page(bound))[0]
+
+
+INVITES_MAX = 20
+
+
+async def invites(bound: Bound) -> list[dict]:
+    """``[{id, name, inviter, encrypted}]``: the rooms the bot is invited to and hasn't answered.
+
+    The room's own words come from strangers: only the name (cut, printable) and the inviter's
+    user id are kept, and an invitation that doesn't say who sent it is not offered.
+    ``encrypted`` is True or None: a homeserver may leave that state out of an invitation, so its
+    absence proves nothing, and the room is checked for real once the bot is in it."""
+    me = (await probe(bound))["login"]
+    got = await connector_http._request(
+        bound, "GET", f"{API}/sync", params=connector_http.MX_INVITES
+    )
+    rooms = got.get("rooms") if isinstance(got, dict) else None
+    found = rooms.get("invite") if isinstance(rooms, dict) else None
+    out: list[dict] = []
+    for rid, room in found.items() if isinstance(found, dict) else ():
+        state = room.get("invite_state") if isinstance(room, dict) else None
+        events = state.get("events") if isinstance(state, dict) else None
+        if not valid_room(rid) or not isinstance(events, list):
+            continue
+        name, inviter, encrypted = "", "", None
+        for e in events:
+            content = e.get("content") if isinstance(e, dict) else None
+            if not isinstance(content, dict):
+                continue
+            kind = e.get("type")
+            if kind == "m.room.name":
+                name = text(content.get("name"), 100).strip()
+            elif kind == "m.room.encryption":
+                encrypted = True
+            elif (
+                kind == "m.room.member"
+                and e.get("state_key") == me
+                and content.get("membership") == "invite"
+            ):
+                sender = e.get("sender")
+                if isinstance(sender, str) and USER_ID_RE.fullmatch(sender):
+                    inviter = sender
+        if not inviter:
+            continue
+        out.append(
+            {
+                "id": rid,
+                "name": name if name.isprintable() else "",
+                "inviter": inviter,
+                "encrypted": encrypted,
+            }
+        )
+        if len(out) >= INVITES_MAX:
+            break
+    return out
 
 
 #: One `/sync` long poll (#2739): seconds the homeserver may hold it, and events per batch.

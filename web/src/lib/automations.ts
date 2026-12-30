@@ -572,6 +572,7 @@ const STEP_WORDS: Record<string, () => string> = {
   verdict: () => t("automationText.step.verdict"),
   skipped: () => t("automationText.step.skipped"),
   creating_mission: () => t("automationText.step.creatingMission"),
+  sortie_launched: () => t("automationText.step.missionPlanned"),
   mission_created: () => t("automationText.step.missionCreated"),
   dispatched: () => t("automationText.step.dispatched"),
   auto_choose: () => t("automationText.step.autoChoose"),

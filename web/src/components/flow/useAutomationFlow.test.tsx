@@ -20,7 +20,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 
-test("a run in progress is read every 5 s, a finished one every 30 s", async () => {
+test("a run in progress is read every 2 s, a finished one every 30 s", async () => {
   read.mockResolvedValue(answer("started"));
   renderHook(() => useAutomationFlow("a1", "r1"));
   await tick(0);
@@ -62,6 +62,9 @@ test("a failed refresh keeps the picture and says so; another run starts empty",
   await tick(FLOW_POLL_MS);
   expect(result.current.flow).not.toBeNull();
   expect(result.current.error).toBe("offline");
+  // The run was going: it is asked for again at the same pace.
+  await tick(FLOW_POLL_MS);
+  expect(read).toHaveBeenCalledTimes(3);
   rerender({ run: "r2" });
   expect(result.current.flow).toBeNull();
 });

@@ -4,9 +4,9 @@
 import { stepLevels } from "../playbooks/playbookGraph";
 import type { FlowPicture } from "./flowProjection";
 
-export const NODE = { width: 240, height: 128 };
+export const NODE = { width: 240, height: 152 };
 const COLUMN = 296;
-const ROW = 152;
+const ROW = 176;
 const PAD = 16;
 const HEAD = 48;
 /** Room above the nodes for the arrow that goes back. */

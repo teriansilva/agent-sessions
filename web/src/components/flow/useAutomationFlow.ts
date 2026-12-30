@@ -1,4 +1,4 @@
-/** The one read behind an automation's flow (#2981 P1a): every 5 s while the shown run is going,
+/** The one read behind an automation's flow (#2981 P1a): every 2 s while the shown run is going,
  *  every 30 s otherwise, never while the tab is hidden. The next read is timed from the last answer,
  *  so a slow server is never asked twice at once. A failed read keeps what was shown. */
 import { useCallback, useEffect, useState } from "react";
@@ -8,7 +8,7 @@ import { errorMessage } from "../../lib/automations";
 import { keep, type Said } from "../../lib/i18n/said";
 import type { AutomationFlow } from "../../types/automationFlow";
 
-export const FLOW_POLL_MS = 5_000;
+export const FLOW_POLL_MS = 2_000;
 export const FLOW_POLL_IDLE_MS = 30_000;
 
 export function isGoing(flow: AutomationFlow | null): boolean {
@@ -34,6 +34,8 @@ export function useAutomationFlow(id: string, run: string | null) {
     let live = true;
     let timer: number | undefined;
     let waiting = false;
+    // The last answer's: one failed refresh doesn't slow down the watching of a run in progress.
+    let going = false;
     const next = (ms: number) => {
       timer = window.setTimeout(() => {
         if (document.hidden) waiting = true;
@@ -41,7 +43,6 @@ export function useAutomationFlow(id: string, run: string | null) {
       }, ms);
     };
     const load = async () => {
-      let going = false;
       let gone = false;
       try {
         const flow = await api.automationFlow(id, run);

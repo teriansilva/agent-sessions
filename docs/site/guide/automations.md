@@ -226,7 +226,13 @@ where work can go back, with its condition and how often.
 
 - **Show** picks what you see: what a run would do now, or one of the newest runs. A run shows
   each step's state, the same as its mission's page. While it is going, the picture is read again
-  every few seconds.
+  every two seconds.
+- **A step at work** has a coloured frame. A dot runs along the arrow that led to it: the dashed one
+  when the work was sent back. With motion set to Reduced or Off, or your device asking for less
+  motion, only the frame shows.
+- **A step that waits** says what it waits for.
+- The canvas opens at the step at work, or at the start.
+- **What happened** lists the run's events, newest first, up to 200. Select one to go to its step.
 - **Canvas** and **List** hold the same content. A phone opens with the list.
 - **Hide steps** folds a mission to one part.
 - Select a part to see why it waits and to open its session, mission, specialist or settings.

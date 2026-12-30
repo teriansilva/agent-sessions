@@ -132,6 +132,7 @@
   "step.skipped": "Skipped",
   "step.creatingMission": "Creating the mission",
   "step.missionCreated": "Mission created",
+  "step.missionPlanned": "Mission planned from the playbook",
   "step.dispatched": "Dispatched",
   "step.autoChoose": "Menu answers opted in",
   "step.autoChooseRefused": "Menu answers refused",

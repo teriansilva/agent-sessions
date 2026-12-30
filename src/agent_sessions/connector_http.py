@@ -88,6 +88,25 @@ METHODS = {
     "telegram-bot": frozenset({"GET"}),
     "matrix-cs": frozenset({"GET"}),
 }
+#: The ONE `sync` a connector may ask outside the inbound fence: the bot's open invitations. Every
+#: joined room's messages and state are filtered out on the server, so no message is ever read.
+MX_INVITES = {
+    "timeout": "0",
+    "set_presence": "offline",
+    "filter": json.dumps(
+        {
+            "presence": {"types": []},
+            "account_data": {"types": []},
+            "room": {
+                "timeline": {"limit": 1, "types": []},
+                "state": {"types": []},
+                "ephemeral": {"types": []},
+                "account_data": {"types": []},
+            },
+        },
+        separators=(",", ":"),
+    ),
+}
 #: The writes a storage kind may send (#2875). A closed table: COPY, PROPPATCH and every other
 #: method have no row. What makes something new carries the header that makes the SERVER refuse to
 #: replace anything; what replaces or removes a file, a calendar entry or a contact (#2881) goes
@@ -502,7 +521,9 @@ async def _request(
                 "refused",
                 said("not a path this connector reads", "errorsConnectors.http.pathConnectorReads"),
             )
-    mx_inbound = path == "/_matrix/client/v3/sync" or path.endswith("/messages")
+    mx_inbound = path.endswith("/messages") or (
+        path == "/_matrix/client/v3/sync" and params != MX_INVITES
+    )
     if bound.adapter == "matrix-cs" and (mx_media or mx_inbound) and bound.for_notify != "inbound":
         raise ConnectorError(
             "refused",
@@ -1009,6 +1030,56 @@ def _edit_request(
             "m.new_content": new,
             "m.relates_to": {"rel_type": "m.replace", "event_id": message_id},
         },
+    )
+
+
+#: Answering an invitation: accept or decline, both an empty body. Nothing else about a room.
+_MX_ANSWERS = {"accept": "join", "decline": "leave"}
+_MX_ROOM_RE = re.compile(r"![A-Za-z0-9._=+/-]{1,200}:[A-Za-z0-9.-]{1,200}(?::[0-9]{1,5})?")
+
+
+async def _answer_invite(bound: Bound, room_id: str, answer: str) -> None:
+    """ONE request that accepts or declines an invitation the Commander tapped. It returns only
+    when the homeserver said yes. Never retried here: both answers are idempotent on the server,
+    and the list read afterwards shows what is true."""
+    from urllib.parse import quote
+
+    verb = _MX_ANSWERS.get(answer)
+    if bound.adapter != "matrix-cs" or verb is None or not _MX_ROOM_RE.fullmatch(room_id):
+        raise ConnectorError(
+            "refused",
+            said("not a write this connector does", "errorsConnectors.http.writeConnectorDoes"),
+        )
+    path = f"/_matrix/client/v3/rooms/{quote(room_id, safe='')}/{verb}"
+    out = await _send_once(bound, "POST", path, {})
+    status = out.get("status")
+    # A yes carries no message id, which `_send_once` calls unconfirmed.
+    if out["code"] == "no_message_id":
+        return
+    host = urlsplit(bound.origin).netloc
+    if status in (403, 404):  # the list was just read with this token: it is the invitation
+        raise ConnectorError(
+            "invite_refused",
+            said(
+                f"{host} refused that; the invitation may have been withdrawn",
+                "errorsConnectors.http.inviteRefused",
+                host=str(host),
+            ),
+        )
+    if status is not None:
+        raise _status_error(status, host)
+    if out["code"] == "no_answer":
+        raise ConnectorError(
+            "timeout",
+            said(
+                f"{host} did not answer in time",
+                "errorsAgents.providers.noAnswerInTime",
+                host=str(host),
+            ),
+        )
+    raise ConnectorError(
+        out["code"],
+        said(f"{host} could not be reached", "errorsAgents.providers.unreachable", host=str(host)),
     )
 
 

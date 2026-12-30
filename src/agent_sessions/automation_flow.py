@@ -40,8 +40,20 @@ _STEP = (
 )
 
 
+#: The newest entries of what happened a run shows.
+HISTORY = 200
+
+
 def _nothing(source: str, reason: str | None = None) -> dict:
-    return {"source": source, "steps": [], "objectives": [], "mission": None, "reason": reason}
+    return {
+        "source": source,
+        "steps": [],
+        "objectives": [],
+        "mission": None,
+        "reason": reason,
+        "history": [],
+        "history_omitted": 0,
+    }
 
 
 def _playbook_inputs(config: dict | None) -> dict | None:
@@ -94,14 +106,19 @@ def of_run(run: dict) -> dict:
     """The steps of the mission `run` started. Empty for a run that started none."""
     mid = run.get("mission_id")
     if not mid:
-        return _nothing("run")
+        return {**_nothing("run"), **_history(run, [])}
     try:
         board = mission_steps.view_sync(mid)
+        ran = missions.step_runs(mid)
     except missions.MissionError as e:
-        return _nothing("run", str(e))
+        return {**_nothing("run", str(e)), **_history(run, [])}
     return {
         "source": "run",
-        "steps": [{k: s[k] for k in _STEP} for s in board["steps"]],
+        "steps": [
+            {**{k: s[k] for k in _STEP}, "returned_by": _returned_by(s["id"], board["steps"], ran)}
+            for s in board["steps"]
+        ],
+        **_history(run, ran),
         "objectives": board.get("objectives") or [],
         "mission": {
             "id": mid,
@@ -111,3 +128,32 @@ def of_run(run: dict) -> dict:
         },
         "reason": None,
     }
+
+
+def _returned_by(step_id: str, steps: list[dict], ran: list[dict]) -> str | None:
+    """The step whose rework sent the work back to `step_id` for its newest run, by the record
+    that run carries (`rework_ref`), or None. A later step that runs again because of the same
+    rework is reached along the ordinary arrows, so it is not "returned"."""
+    mine = [r for r in ran if r["step_id"] == step_id]
+    ref = (mine[-1]["rework_ref"] if mine else None) or ""
+    by = ref.rpartition("#")[0]
+    edge = next((s["rework_edge"] for s in steps if s["id"] == by), None)
+    return by if edge and edge["to"] == step_id else None
+
+
+def _history(run: dict, ran: list[dict]) -> dict:
+    """What happened, oldest first, from records only: the run's own steps and each mission step's
+    runs. Names and times; never a detail text, which may quote a message or a folder."""
+    out = [
+        {"at": float(s["at"]), "step": None, "event": s["step"], "episode": None}
+        for s in run.get("steps") or []
+    ]
+    for r in ran:
+        entry = {"step": r["step_id"], "episode": r["episode"]}
+        if r["state"] != "refused":  # a refused start started nothing
+            out.append({"at": float(r["created_at"]), "event": "started", **entry})
+        if r["state"] not in ("claimed", "running"):
+            at = r["ended_at"] if r["ended_at"] is not None else r["updated_at"]
+            out.append({"at": float(at), "event": r["state"], **entry})
+    out.sort(key=lambda e: e["at"])  # stable: a tie keeps the order the records were written in
+    return {"history": out[-HISTORY:], "history_omitted": max(0, len(out) - HISTORY)}

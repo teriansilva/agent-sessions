@@ -50,11 +50,12 @@ def snapshot(iid: str) -> dict:
         return {"generation": snap["generation"], "candidates": dict(snap["candidates"])}
 
 
-def _keep(iid: str, generation: int, rows: list[dict]) -> None:
+def _keep(iid: str, generation: int, rows: list[dict], invited: list[dict]) -> None:
     with _LOCK:
         _SNAP[iid] = {
             "generation": generation,
             "at": time.monotonic(),
+            "invites": {r["id"]: r["inviter"] for r in invited},
             "candidates": {
                 r["id"]: {
                     "label": r["label"],
@@ -94,7 +95,9 @@ async def reachable(inst: dict, offset: int = 0) -> tuple[list[dict], int | None
 
 
 async def list_candidates(iid: str) -> dict:
-    """``{candidates: [{id, label, kind, members?, unavailable?, allowed}]}`` for a messenger."""
+    """``{candidates: [{id, label, kind, members?, unavailable?, allowed}]}`` for a messenger. One
+    whose bot is invited to rooms also has ``invites: [{id, name, inviter, encrypted}]``, or None
+    when they couldn't be read, which never hides the rooms."""
     inst = await asyncio.to_thread(store.snapshot_for_test, iid)
     if not store.MESSENGER_KEYS <= set(inst):
         raise store.Refused(
@@ -114,11 +117,56 @@ async def list_candidates(iid: str) -> dict:
             "bad_body",
         )
     rows, _more = await reachable(inst)
-    _keep(iid, inst["generation"], rows)
+    invited: list[dict] | None = []
+    ask = getattr(ADAPTERS[m.adapter], "invites", None)
+    if ask is not None:
+        try:
+            invited = await ask(_bound(inst))
+        except connector_http.ConnectorError:
+            invited = None
+    _keep(iid, inst["generation"], rows, invited or [])
     allowed = {r["id"] for r in inst["recipients"]}
     return {
+        **({"invites": invited} if ask is not None else {}),
         "candidates": [
             {k: v for k, v in {**r, "allowed": r["id"] in allowed}.items() if v is not None}
             for r in rows
-        ]
+        ],
     }
+
+
+def _gone() -> store.Refused:
+    return store.Refused(
+        said(
+            "that invitation changed or is gone; refresh the list",
+            "errorsConnectors.service.inviteGone",
+        ),
+        "stale",
+    )
+
+
+async def answer_invite(iid: str, room_id: str, inviter: str, accept: bool) -> dict:
+    """Accept or decline ONE invitation the page showed, then the fresh list. ``inviter`` is who
+    the page named: it must match the snapshot at the current generation AND the invitation as it
+    stands now, so neither another tab's refresh nor a new invitation from someone else is what
+    gets answered. A room the bot is in already has no invitation, so a late Decline never leaves
+    it (a change between that read and the request can't be ruled out)."""
+    inst = await asyncio.to_thread(store.snapshot_for_test, iid)
+    m = manifest_mod.bundled()[inst["manifest_id"]]
+    ask = getattr(ADAPTERS[m.adapter], "invites", None)
+    if ask is None:
+        raise store.Refused(
+            said("this connector has no invitations", "errorsConnectors.service.connectorInvites"),
+            "bad_body",
+        )
+    with _LOCK:
+        snap = _SNAP.get(iid)
+        fresh = snap is not None and time.monotonic() - snap["at"] <= TTL_S
+        shown = snap["invites"] if fresh and snap["generation"] == inst["generation"] else {}
+    if room_id not in shown or shown[room_id] != inviter:
+        raise _gone()
+    bound = _bound(inst)
+    if not any(r["id"] == room_id and r["inviter"] == inviter for r in await ask(bound)):
+        raise _gone()
+    await connector_http._answer_invite(bound, room_id, "accept" if accept else "decline")
+    return await list_candidates(iid)

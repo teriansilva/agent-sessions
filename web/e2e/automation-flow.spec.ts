@@ -1,4 +1,4 @@
-/** One automation as a flow (#2981 P1a), in a real browser on the desktop AND mobile projects: the
+/** One automation as a flow (#2981 P1a, live in P1b), in a real browser on the desktop AND mobile projects: the
  *  canvas and the list show the same parts, a run shows its mission's states, nothing is written,
  *  and a 60-step flow is usable inside its budget. The backend is mocked in the server's shape
  *  (`tests/test_automation_flow.py`). */
@@ -7,6 +7,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { automationFlowPath, automationPath } from "../src/lib/routes";
 import { automation, mockAutomations } from "./automations";
 import { meetsAA } from "./measure";
+import { storeMotionChoice } from "./nightjarShell";
 import { TOUCH_FLOOR } from "./touchTarget";
 
 type Json = Record<string, unknown>;
@@ -75,6 +76,12 @@ const RUN = {
   created_at: NOW - 600,
   finished_at: null,
 };
+const HISTORY = [
+  { at: NOW - 600, step: null, event: "claimed", episode: null },
+  { at: NOW - 590, step: "o1.fix", event: "started", episode: 1 },
+  { at: NOW - 300, step: "o1.fix", event: "done", episode: 1 },
+  { at: NOW - 299, step: "o1.review", event: "started", episode: 1 },
+];
 function answer(run: string | null, over: Json = {}): Json {
   return {
     automation: {
@@ -97,6 +104,8 @@ function answer(run: string | null, over: Json = {}): Json {
     objectives: [{ id: "o1", title: "Fix a review finding", after: [] }],
     mission: run ? { id: MISSION, title: "Fix: PR 12", state: "running", revision: 1 } : null,
     reason: null,
+    history: run ? HISTORY : [],
+    history_omitted: 0,
     ...over,
   };
 }
@@ -153,10 +162,10 @@ test("the canvas and the list hold the same parts, planned and as a run went", a
     await canvas.click();
     const parts = page.getByTestId("flow-part");
     await expect(parts).toHaveCount(6);
-    // It opens at the start, at a size that can be read, however long the flow is.
-    const start = page.locator("[data-testid=flow-part][data-node='flow:start']");
-    await expect(start).toBeInViewport({ ratio: 0.99 });
-    expect((await start.boundingBox())!.width).toBeGreaterThanOrEqual(240 * 0.65);
+    // It opens where a run is worked on, else at the start, and at a size that can be read.
+    const first = page.locator(`[data-testid=flow-part][data-node='${run ? "step:o1.review" : "flow:start"}']`);
+    await expect(first).toBeInViewport({ ratio: 0.99 });
+    expect((await first.boundingBox())!.width).toBeGreaterThanOrEqual(240 * 0.65);
     await expect(page.getByTestId("flow-state")).toHaveCount(run ? 5 : 0);
     const drawn = await parts.evaluateAll((all) =>
       all.map((e) => [e.dataset.node, e.querySelector("[data-testid=flow-state]")?.textContent ?? null]),
@@ -269,4 +278,126 @@ test("a 60-step flow is usable within 1.5 s", async ({ page }, info) => {
   // The first open also loads the page's code. Six samples: the slowest stands in for p95.
   info.annotations.push({ type: "flow-60-ms", description: took.join(", ") });
   expect(Math.max(...took)).toBeLessThan(1500);
+});
+
+/** The flow's own running animations: dots, and edges of parts at work. */
+const moving = (page: Page) =>
+  page.evaluate(() => {
+    const all = document.getAnimations().filter((a) => a.playState === "running");
+    const of = (id: string) => all.filter((a) => (a.effect as KeyframeEffect).target?.matches(`[data-testid=${id}]`)).length;
+    return { dots: of("flow-dot"), edges: of("flow-working") };
+  });
+const canvasOf = async (page: Page) => {
+  await page.goto(automationFlowPath("a1", "run-1"));
+  await page.getByRole("button", { name: "Canvas", exact: true }).click();
+  await expect(page.getByTestId("flow-part")).toHaveCount(6);
+};
+
+for (const mode of ["full", "reduced", "off"] as const)
+  test(`motion ${mode}: a step at work is marked, and only Full moves`, async ({ page }, info) => {
+    await storeMotionChoice(page, mode);
+    await stub(page);
+    await canvasOf(page);
+    await expect(page.locator("html")).toHaveAttribute("data-motion", mode);
+    await expect(page.locator("[data-testid=flow-part][data-working]")).toHaveCount(1);
+    await expect(page.locator("[data-testid=flow-part][data-working]")).toContainText("running");
+    await expect.poll(() => moving(page)).toEqual(mode === "full" ? { dots: 1, edges: 1 } : { dots: 0, edges: 0 });
+    if (mode === "full") {
+      const dot = page.getByTestId("flow-dot");
+      await expect(dot).toBeVisible();
+      // On its arrow: somewhere between the two parts it joins.
+      const [a, b, d] = await Promise.all(
+        [page.locator("[data-testid=flow-part][data-node='step:o1.fix']"), page.locator("[data-testid=flow-part][data-node='step:o1.review']"), dot].map(
+          async (l) => (await l.boundingBox())!,
+        ),
+      );
+      expect(d.x).toBeGreaterThanOrEqual(a.x);
+      expect(d.x).toBeLessThanOrEqual(b.x + b.width);
+      // A page nobody looks at holds still.
+      await page.evaluate(() => (document.documentElement.dataset.motionPaused = "hidden"));
+      await expect.poll(() => moving(page)).toEqual({ dots: 0, edges: 0 });
+    } else await expect(page.getByTestId("flow-dot")).toBeHidden();
+    await info.attach(`working-${mode}`, { body: await page.screenshot(), contentType: "image/png" });
+  });
+
+test("a change in the records is on screen within 3 s, and nothing but the change moves", async ({ page }) => {
+  await stub(page);
+  let sentBack = false;
+  await page.route(/\/api\/automations\/a1\/flow\?run=/, (r) => {
+    if (!sentBack) return r.fallback();
+    const steps = [
+      { ...RAN[0], derived: "ready", returned_by: "o1.review", runs: [agentRun("o1.fix", "done"), { ...agentRun("o1.fix", "running"), episode: 2 }] },
+      { ...RAN[1], derived: "waiting", runs: [agentRun("o1.review", "done")] },
+      RAN[2],
+    ];
+    const history = [
+      ...HISTORY,
+      { at: NOW - 2, step: "o1.review", event: "done", episode: 1 },
+      { at: NOW - 1, step: "o1.fix", event: "started", episode: 2 },
+    ];
+    return r.fulfill({ json: answer("run-1", { steps, history }) });
+  });
+  await canvasOf(page);
+  const fix = page.locator("[data-testid=flow-part][data-node='step:o1.fix']");
+  const before = await fix.boundingBox();
+  sentBack = true;
+  await expect(fix).toHaveAttribute("data-working", "true", { timeout: 3_000 });
+  expect(await fix.boundingBox()).toEqual(before);
+  await expect(page.getByTestId("flow-dot")).toHaveCount(1);
+  await expect(page.getByTestId("flow-event").first()).toContainText("Fix the finding (round 2) started");
+});
+
+test("the history goes to its step, and neither it nor the details cover the canvas", async ({ page }) => {
+  await stub(page, { history_omitted: 3 });
+  await canvasOf(page);
+  const events = page.getByTestId("flow-event");
+  await expect(events).toHaveCount(4);
+  await expect(page.getByTestId("flow-history")).toContainText("3 earlier entries are not shown.");
+  await events.filter({ hasText: "Fix the finding finished" }).getByRole("button").click();
+  const facts = page.getByTestId("flow-facts");
+  await expect(facts.getByRole("heading")).toHaveText("Fix the finding");
+  await expect(page.locator("[data-testid=flow-part][data-node='step:o1.fix']")).toBeInViewport({ ratio: 0.9 });
+  const [canvas, details, history] = await Promise.all(
+    [page.getByTestId("flow-canvas"), facts, page.getByTestId("flow-history")].map(async (l) => (await l.boundingBox())!),
+  );
+  for (const b of [details, history])
+    expect(b.x >= canvas.x + canvas.width || b.y >= canvas.y + canvas.height).toBe(true);
+  await noSideScroll(page);
+  await holds44(page);
+  await page.getByRole("button", { name: "List", exact: true }).click();
+  await events.filter({ hasText: "Review the fix started" }).getByRole("button").click();
+  await expect(page.locator("[data-testid=flow-row][data-node='step:o1.review']")).toBeFocused();
+});
+
+test("a waiting step says on the canvas what it waits for", async ({ page }) => {
+  await stub(page);
+  await canvasOf(page);
+  await expect(page.locator("[data-testid=flow-part][data-node='step:o1.merge']")).toContainText("Waits for: Review the fix");
+});
+
+test("60 steps with 10 at work do not stutter", async ({ page }, info) => {
+  test.skip(info.project.name === "mobile", "the budget is a desktop's");
+  const steps = Array.from({ length: 60 }, (_, i) => {
+    const id = `o1.s${i}`;
+    return step(id, `Step ${i}`, i < 10 ? [] : [`o1.s${i - 10}`], i >= 50 ? { derived: "ready", runs: [agentRun(id, "running")] } : { derived: "done" });
+  });
+  await stub(page, { steps });
+  await page.goto(automationFlowPath("a1", "run-1"));
+  await page.getByRole("button", { name: "Canvas", exact: true }).click();
+  await expect(page.getByTestId("flow-dot")).toHaveCount(10);
+  const frames = await page.evaluate(
+    () =>
+      new Promise<number[]>((done) => {
+        const at: number[] = [];
+        const tick = (t: number) => (at.push(t) < 120 ? requestAnimationFrame(tick) : done(at.slice(1).map((v, i) => v - at[i])));
+        requestAnimationFrame(tick);
+      }),
+  );
+  frames.sort((a, b) => a - b);
+  const at = (q: number) => frames[Math.floor(frames.length * q)];
+  const median = at(0.5);
+  // The budget (#2999) is p95 within one 60 Hz frame. It is printed, not asserted: a shared runner
+  // draws without a GPU. What is asserted is a looser guard against a page that stutters.
+  console.log(`flow-frame-ms median ${median.toFixed(1)} p95 ${at(0.95).toFixed(1)}`);
+  expect(median).toBeLessThan(100);
 });

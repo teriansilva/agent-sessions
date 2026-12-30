@@ -199,3 +199,58 @@ test("a chat the new bot can't see is shown as removed, never kept out of sight 
   await expect(rec.getByRole("checkbox", { name: /Marcus/ })).toHaveCount(0);
   await checks(page, c);
 });
+
+const matrixBot = () =>
+  messenger({ manifest_id: "matrix", origin: "https://matrix.example.org", token: BOT_TOKEN, login: "hq_bot" });
+
+test("a room invitation is accepted or declined here, and accepting saves no recipient", async ({ page }) => {
+  const srv = await mockMessengers(page, [matrixBot()]);
+  srv.invites = [
+    { id: "!games:example.org", name: "Games", inviter: "@marcus:example.org", encrypted: null },
+    { id: "!spam:example.org", name: "", inviter: "@stranger:example.org", encrypted: true },
+  ];
+  await open(page);
+  const rec = card(page).getByTestId("connector-recipients");
+  await rec.getByRole("button", { name: "Refresh" }).click();
+  const invites = rec.getByTestId("connector-invite");
+  await expect(invites).toHaveCount(2);
+  await expect(invites.nth(0)).toContainText("Invited by @marcus:example.org");
+  await expect(invites.nth(1)).toContainText("Room without a name");
+  await expect(invites.nth(1)).toContainText("Encrypted: HQ can’t send there yet");
+  expect(srv.answers).toEqual([]); // nothing is accepted by itself
+  await checks(page, card(page));
+
+  await rec.getByRole("button", { name: "Accept the invitation to Games from @marcus:example.org" }).click();
+  const games = rec.getByRole("checkbox", { name: /Games/ });
+  await expect(games).toBeVisible();
+  await expect(games).not.toBeChecked();
+  await expect(rec.getByRole("checkbox", { name: "Let HQ send messages" })).not.toBeChecked();
+  expect(srv.saves).toEqual([]);
+  await rec.getByRole("button", { name: /^Decline the invitation/ }).click();
+  await expect(rec.getByTestId("connector-invites")).toHaveCount(0);
+  await expect(rec.getByTestId("connector-recipient")).toHaveCount(1);
+  expect(srv.answers).toEqual([
+    { room: "!games:example.org", inviter: "@marcus:example.org", accept: true },
+    { room: "!spam:example.org", inviter: "@stranger:example.org", accept: false },
+  ]);
+  await games.check();
+  await rec.getByRole("button", { name: "Save recipients" }).click();
+  expect(srv.saves).toEqual([{ ids: ["!games:example.org"] }]);
+});
+
+test("an invitation that is gone, and invitations that can't be read, say so", async ({ page }) => {
+  const srv = await mockMessengers(page, [matrixBot()]);
+  srv.candidates = [{ id: "!dev:example.org", label: "Dev", kind: "room", members: 6 }];
+  srv.invites = [{ id: "!games:example.org", name: "Games", inviter: "@marcus:example.org", encrypted: null }];
+  await open(page);
+  const rec = card(page).getByTestId("connector-recipients");
+  await rec.getByRole("button", { name: "Refresh" }).click();
+  await expect(rec.getByTestId("connector-invite")).toHaveCount(1);
+  srv.invites = [];
+  await rec.getByRole("button", { name: /^Accept the invitation/ }).click();
+  await expect(rec.getByTestId("connector-recipients-error")).toContainText("changed or is gone");
+  srv.invites = null;
+  await rec.getByRole("button", { name: "Refresh" }).click();
+  await expect(rec.getByTestId("connector-invites-failed")).toBeVisible();
+  await expect(rec.getByRole("checkbox", { name: /Dev/ })).toBeVisible();
+});

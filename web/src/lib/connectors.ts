@@ -673,6 +673,16 @@ export type RecipientCandidate = ConnectorRecipient & {
   members?: number;
 };
 
+/** A room the bot is invited to and hasn't answered. */
+export type RoomInvite = {
+  id: string;
+  /** Empty when the invitation names none. */
+  name: string;
+  inviter: string;
+  /** True, or null when the invitation doesn't say. */
+  encrypted: true | null;
+};
+
 /** What HQ gets from a connector, in one line, from its manifest's capabilities: the setup
  *  wizard's Connect HQ tile (#1880). */
 export function tileLine(m: ConnectorManifest): string {

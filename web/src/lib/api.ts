@@ -99,7 +99,7 @@ import type {
   SharedList,
 } from "./librarySharing";
 import type { RemoteFrameAnswer } from "./federationScreen";
-import type { Collection, ConnectorCatalog, ConnectorDelivery, ConnectorInstance, ConnectorTestResult, MailFolder, NotifyBody, RecipientCandidate } from "./connectors";
+import type { Collection, ConnectorCatalog, ConnectorDelivery, ConnectorInstance, ConnectorTestResult, MailFolder, NotifyBody, RecipientCandidate, RoomInvite } from "./connectors";
 import { parseHqInbound } from "./connectors";
 import type { DeploymentReceipt, DeploymentRemoval, DeploymentReview, DeploymentStatus, PlaybookInputs } from "../types/playbookDeployment";
 // Typed client for the FastAPI `/api/*` surface. Same-origin; cookie session auth.
@@ -2115,8 +2115,15 @@ export const api = {
     mutateJson<ConnectorInstance>("POST", `/api/connectors/instances/${enc(id)}/capabilities`, { read }),
   // A messenger's recipients and send switch (#1832): ids only; the server lists, labels and binds.
   connectorCandidates: (id: string) =>
-    getJsonWithDetail<{ candidates: RecipientCandidate[] }>(
+    getJsonWithDetail<{ candidates: RecipientCandidate[]; invites?: RoomInvite[] | null }>(
       `/api/connectors/instances/${enc(id)}/recipients/candidates`,
+    ),
+  // Accept or decline a room invitation the list showed; the answer is the fresh list.
+  answerConnectorInvite: (id: string, room: string, inviter: string, accept: boolean) =>
+    mutateJson<{ candidates: RecipientCandidate[]; invites?: RoomInvite[] | null }>(
+      "POST",
+      `/api/connectors/instances/${enc(id)}/invites`,
+      { room, inviter, accept },
     ),
   setConnectorRecipients: (id: string, ids: string[]) =>
     mutateJson<ConnectorInstance>("PUT", `/api/connectors/instances/${enc(id)}/recipients`, { ids }),

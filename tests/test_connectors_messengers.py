@@ -87,6 +87,9 @@ class Matrix:
         }
         self.encryption_status: dict[str, int] = {}  # room → forced status for its encryption read
         self.members_status: dict[str, int] = {}  # room → forced status for its member list
+        self.invited: dict[str, list] = {}  # room → the stripped state of an open invitation
+        self.sync_status = 200
+        self.answer_status = 200
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
@@ -98,6 +101,21 @@ class Matrix:
         path = unquote(path).removeprefix("/_matrix/client/v3/")
         if path == "account/whoami":
             return httpx.Response(200, json={"user_id": self.user})
+        if path == "sync":
+            if self.sync_status != 200:
+                return httpx.Response(self.sync_status, json={})
+            invite = {r: {"invite_state": {"events": ev}} for r, ev in self.invited.items()}
+            return httpx.Response(200, json={"next_batch": "s1", "rooms": {"invite": invite}})
+        for rid in list(self.invited):
+            if request.method == "POST" and path in (f"rooms/{rid}/join", f"rooms/{rid}/leave"):
+                if self.answer_status != 200:
+                    return httpx.Response(self.answer_status, json={"errcode": "M_FORBIDDEN"})
+                events = self.invited.pop(rid)
+                if path.endswith("/leave"):
+                    return httpx.Response(200, json={})
+                sealed = any(e["type"] == "m.room.encryption" for e in events)
+                self.rooms[rid] = {"name": "New", "encrypted": sealed, "members": 2}
+                return httpx.Response(200, json={"room_id": rid})
         if path == "joined_rooms":
             return httpx.Response(200, json={"joined_rooms": list(self.rooms)})
         for rid, room in self.rooms.items():
@@ -676,3 +694,168 @@ def test_the_recipient_routes_need_login_csrf_and_exact_bodies(fakes, auth_cfg):
         == 422
     )
     assert TG_TOKEN not in listed.text + r.text
+
+
+# ---- invitations ---------------------------------------------------------------------------------
+
+NEW, BY = "!new:example.org", "@marcus:example.org"
+
+
+def _invitation(sender="@marcus:example.org", name="Games", encrypted=False, me="@hq:example.org"):
+    out = [
+        {"type": "m.room.member", "state_key": sender, "sender": sender,
+         "content": {"membership": "join"}},
+        {"type": "m.room.member", "state_key": me, "sender": sender,
+         "content": {"membership": "invite"}},
+    ]  # fmt: skip
+    if name is not None:
+        out.append({"type": "m.room.name", "state_key": "", "content": {"name": name}})
+    if encrypted:
+        out.append({"type": "m.room.encryption", "state_key": "", "content": {"algorithm": "x"}})
+    return out
+
+
+def _answers(mx) -> list[str]:
+    return [r.url.path.rsplit("/", 1)[1] for r in mx.requests if r.method == "POST"]
+
+
+def test_open_invitations_are_listed_and_never_accepted_by_themselves(fakes):
+    _, mx = fakes
+    mx.invited = {
+        NEW: _invitation(),
+        "!sealed:example.org": _invitation(name=None, encrypted=True),
+        "!odd:example.org": _invitation(name="a\nb" + "x" * 300),
+        "!nobody:example.org": _invitation(sender="not a user"),
+        "!other:example.org": _invitation(me="@someone:example.org"),
+        "../x": _invitation(),
+    }
+    iid = _matrix()["id"]
+    got = run(candidates.list_candidates(iid))
+    assert got["invites"][:2] == [
+        {"id": NEW, "name": "Games", "inviter": "@marcus:example.org", "encrypted": None},
+        {"id": "!sealed:example.org", "name": "", "inviter": "@marcus:example.org",
+         "encrypted": True},
+    ]  # fmt: skip
+    assert [i["id"] for i in got["invites"]] == [NEW, "!sealed:example.org", "!odd:example.org"]
+    odd = got["invites"][2]["name"]
+    assert len(odd) <= 100 and (odd == "" or odd.isprintable())
+    assert NEW not in {c["id"] for c in got["candidates"]} and _answers(mx) == []
+    # An invitation is no recipient: it can't be saved.
+    with pytest.raises(store.Refused):
+        _save(iid, [NEW])
+
+
+def test_the_invitation_read_is_the_only_sync_outside_the_inbound_fence(fakes):
+    _, mx = fakes
+    inst = _matrix()
+    b, sync = candidates._bound(inst), "/_matrix/client/v3/sync"
+    before = len(mx.requests)
+    for params in (None, {}, {"timeout": "0"}, {**connector_http.MX_INVITES, "since": "s1"}):
+        with pytest.raises(connector_http.ConnectorError):
+            run(connector_http._request(b, "GET", sync, params=params))
+    with pytest.raises(connector_http.ConnectorError):  # an answer never goes through the reader
+        run(connector_http._request(b, "POST", f"/_matrix/client/v3/rooms/{NEW}/join"))
+    for room, answer in ((NEW, "ban"), ("!a/../b", "accept"), ("#alias:example.org", "accept")):
+        with pytest.raises(connector_http.ConnectorError):
+            run(connector_http._answer_invite(b, room, answer))
+    assert len(mx.requests) == before
+    asked = json.loads(connector_http.MX_INVITES["filter"])["room"]
+    assert asked["timeline"]["types"] == [] and asked["state"]["types"] == []
+
+
+def test_invitations_that_cannot_be_read_never_hide_the_rooms(fakes):
+    _, mx = fakes
+    iid = _matrix()["id"]
+    mx.sync_status = 500
+    got = run(candidates.list_candidates(iid))
+    assert got["invites"] is None and len(got["candidates"]) == 2
+
+
+@pytest.mark.parametrize(("accept", "verb"), [(True, "join"), (False, "leave")])
+def test_answering_sends_one_request_and_grants_nothing(fakes, accept, verb):
+    _, mx = fakes
+    iid = _matrix()["id"]
+    mx.invited = {NEW: _invitation()}
+    run(candidates.list_candidates(iid))
+    got = run(candidates.answer_invite(iid, NEW, BY, accept))
+    assert _answers(mx) == [verb] and got["invites"] == []
+    listed = {c["id"]: c for c in got["candidates"]}
+    assert (NEW in listed) is accept
+    if accept:
+        assert listed[NEW]["allowed"] is False
+    assert _view(iid)["recipients"] == [] and _view(iid)["send"] is False
+    # A second tap, or a late Decline for a room the bot is in by now, reaches no room.
+    for again in (True, False):
+        with pytest.raises(store.Refused):
+            run(candidates.answer_invite(iid, NEW, BY, again))
+    assert _answers(mx) == [verb]
+
+
+def test_only_the_invitation_that_was_shown_can_be_answered(fakes):
+    _, mx = fakes
+    iid = _matrix()["id"]
+    mx.invited = {NEW: _invitation()}
+    with pytest.raises(store.Refused):  # never listed
+        run(candidates.answer_invite(iid, NEW, BY, True))
+    run(candidates.list_candidates(iid))
+    mx.invited = {NEW: _invitation(sender="@stranger:example.org")}  # someone else's by now
+    with pytest.raises(store.Refused) as e:
+        run(candidates.answer_invite(iid, NEW, BY, True))
+    assert e.value.code == "stale"
+    # Another tab refreshed meanwhile, so the snapshot names the new inviter: still not this tap.
+    run(candidates.list_candidates(iid))
+    with pytest.raises(store.Refused):
+        run(candidates.answer_invite(iid, NEW, BY, True))
+    mx.invited = {}  # withdrawn
+    with pytest.raises(store.Refused):
+        run(candidates.answer_invite(iid, NEW, BY, True))
+    mx.invited = {NEW: _invitation()}
+    store.patch(iid, {"token": MX_TOKEN})  # the connector moved on: another generation
+    with pytest.raises(store.Refused):
+        run(candidates.answer_invite(iid, NEW, BY, True))
+    assert _answers(mx) == []
+
+
+def test_a_refused_answer_is_said_and_not_repeated(fakes):
+    _, mx = fakes
+    iid = _matrix()["id"]
+    mx.invited = {NEW: _invitation()}
+    run(candidates.list_candidates(iid))
+    mx.answer_status = 403
+    with pytest.raises(connector_http.ConnectorError) as e:
+        run(candidates.answer_invite(iid, NEW, BY, True))
+    assert e.value.code == "invite_refused" and _answers(mx) == ["join"]
+
+
+def test_a_telegram_bot_has_no_invitations(fakes):
+    iid = _telegram()["id"]
+    assert "invites" not in run(candidates.list_candidates(iid))
+    with pytest.raises(store.Refused):
+        run(candidates.answer_invite(iid, NEW, BY, True))
+
+
+def test_the_invitation_route_needs_login_csrf_an_exact_body_and_never_hq(fakes, auth_cfg):
+    _, mx = fakes
+    anon = TestClient(create_app(auth_cfg), base_url="https://testserver")
+    mx.invited = {NEW: _invitation()}
+    base = f"/api/connectors/instances/{_matrix()['id']}"
+    yes = {"room": NEW, "inviter": BY, "accept": True}
+    assert anon.post(f"{base}/invites", json=yes).status_code in (401, 403)
+    app = App(auth_cfg)
+    c, hdr = app.c, app.hdr
+    assert c.get(f"{base}/recipients/candidates").json()["invites"][0]["id"] == NEW
+    assert c.post(f"{base}/invites", json=yes).status_code == 403  # no CSRF
+    for bad in (
+        {"room": NEW},
+        {**yes, "accept": 1},
+        {**yes, "room": 1},
+        {**yes, "inviter": 1},
+        {**yes, "by": "me"},
+    ):
+        assert c.post(f"{base}/invites", json=bad, headers=hdr).status_code == 422
+    assert _answers(mx) == []
+    r = c.post(f"{base}/invites", json=yes, headers=hdr)
+    assert r.status_code == 200 and NEW in {x["id"] for x in r.json()["candidates"]}
+    r = c.post(f"{base}/invites", json=yes, headers=hdr)
+    assert r.status_code == 409 and r.json()["code"] == "stale"
+    assert MX_TOKEN not in r.text

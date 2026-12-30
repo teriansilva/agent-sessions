@@ -534,6 +534,7 @@ GET    /api/connectors/instances/{iid}/collections                              
 PUT    /api/connectors/instances/{iid}/collections                               never  # locked: the route refuses in-process calls (#2881)
 GET    /api/connectors/instances/{iid}/hq-inbound                                 n/a  # HQ itself: whether it reads this chat (#2739)
 POST   /api/connectors/instances/{iid}/hq-inbound                                 never  # locked: the switch that lets a chat talk to HQ; the route refuses in-process calls (#2739)
+POST   /api/connectors/instances/{iid}/invites                                    never  # locked: which rooms the bot is in; the route refuses in-process calls
 POST   /api/connectors/instances/{iid}/notify                                     never  # consent to where notifications go (#1841)
 GET    /api/connectors/instances/{iid}/recipients/candidates                      never  # consent to a messenger's recipients (#1832)
 PUT    /api/connectors/instances/{iid}/recipients                                 never  # consent to a messenger's recipients (#1832)

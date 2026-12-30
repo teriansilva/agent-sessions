@@ -13,8 +13,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 import sortie_fixture as fx
+import test_mission_rework as rework
+from agent_sessions import automation_flow, mission_steps, missions
 from agent_sessions import mission_sorties as sorties
-from agent_sessions import mission_steps, missions
 from agent_sessions.actions import registry
 from agent_sessions.main import create_app
 from agent_sessions.routes import automations as routes
@@ -152,3 +153,84 @@ def test_every_gallery_action_is_named_by_its_manifest(known):
         stored = {"kind": "plugin", "plugin": aid, "inputs": {"start": "approval"}}
     out = routes._flow_action({"action": stored})
     assert (out["id"], out["label"]) == (aid, known.manifest.label)
+
+
+def _ran(step, episode, state, at, ended=None, ref=None):
+    return {
+        "step_id": step,
+        "episode": episode,
+        "state": state,
+        "created_at": at,
+        "updated_at": ended or at,
+        "ended_at": ended,
+        "rework_ref": ref,
+        "detail": "in /srv/secret-folder",
+    }
+
+
+def test_the_history_is_the_records_in_order_and_names_no_detail():
+    run = {"steps": [{"seq": 1, "at": 1.0, "step": "claimed", "detail": "4711"}]}
+    ran = [
+        _ran("o1.fix", 1, "done", 2.0, 5.0),
+        _ran("o1.review", 1, "refused", 5.5, 5.5),
+        _ran("o1.review", 2, "failed", 6.0, 8.0),
+        _ran("o1.fix", 2, "running", 9.0, ref="o1.review#1"),
+    ]
+    got = automation_flow._history(run, ran)
+    assert [(e["at"], e["step"], e["event"], e["episode"]) for e in got["history"]] == [
+        (1.0, None, "claimed", None),
+        (2.0, "o1.fix", "started", 1),
+        (5.0, "o1.fix", "done", 1),
+        (5.5, "o1.review", "refused", 1),
+        (6.0, "o1.review", "started", 2),
+        (8.0, "o1.review", "failed", 2),
+        (9.0, "o1.fix", "started", 2),
+    ]
+    assert "4711" not in json.dumps(got) and "secret-folder" not in json.dumps(got)
+
+
+def test_a_long_history_keeps_the_newest_and_counts_the_rest():
+    ran = [_ran("o1.fix", n, "running", float(n)) for n in range(1, automation_flow.HISTORY + 4)]
+    got = automation_flow._history({"steps": []}, ran)
+    assert len(got["history"]) == automation_flow.HISTORY and got["history_omitted"] == 3
+    assert got["history"][-1]["episode"] == automation_flow.HISTORY + 3
+
+
+def test_only_the_step_the_rework_names_was_returned():
+    steps = [
+        {"id": "o1.fix", "rework_edge": None},
+        {"id": "o1.test", "rework_edge": None},
+        {"id": "o1.review", "rework_edge": {"to": "o1.fix"}},
+    ]
+    ran = [_ran(s, 2, "running", 1.0, ref="o1.review#1") for s in ("o1.fix", "o1.test")]
+    back = {s["id"]: automation_flow._returned_by(s["id"], steps, ran) for s in steps}
+    assert back == {"o1.fix": "o1.review", "o1.test": None, "o1.review": None}
+    # Started again by the operator: no rework is recorded, so none is shown.
+    assert (
+        automation_flow._returned_by("o1.fix", steps, [_ran("o1.fix", 3, "running", 2.0)]) is None
+    )
+
+
+def test_a_real_run_has_its_own_steps_in_the_history(world):  # noqa: F811
+    aid = _made(_config(_action(world["pid"])))
+    run = _execute(_manual_run(aid))["run"]
+    out = routes._flow(aid, run["id"])
+    assert [e["event"] for e in out["history"]] == [
+        s["step"] for s in routes.store.get_run(run["id"])["steps"]
+    ]
+    assert out["history"] and all(s["returned_by"] is None for s in out["steps"])
+
+
+def test_a_real_rework_shows_the_way_back_and_its_events(world):  # noqa: F811
+    """The rework itself consumed the round and the operator's launch took the reopen."""
+    mid, doc = rework._at_review()
+    rework._consume(mid, doc, 1)
+    before = automation_flow.of_run({"mission_id": mid, "steps": []})
+    assert all(s["returned_by"] is None for s in before["steps"])
+    rework._claim(mid, rework.TO, "operator", None)
+    out = automation_flow.of_run({"mission_id": mid, "steps": []})
+    assert {s["id"]: s["returned_by"] for s in out["steps"] if s["returned_by"]} == {
+        rework.TO: rework.SRC
+    }
+    last = out["history"][-1]
+    assert (last["step"], last["event"], last["episode"]) == (rework.TO, "started", 2)

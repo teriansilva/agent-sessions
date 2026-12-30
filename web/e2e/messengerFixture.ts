@@ -43,6 +43,8 @@ export type Candidate = {
   unavailable?: string;
 };
 
+export type Invite = { id: string; name: string; inviter: string; encrypted: true | null };
+
 type Msg = {
   id: string;
   manifest_id: "telegram" | "matrix";
@@ -59,6 +61,9 @@ type Msg = {
 export type MessengerServer = {
   instances: Msg[];
   candidates: Candidate[];
+  /** Open Matrix invitations; accepting one makes it a candidate. Null: they can't be read. */
+  invites: Invite[] | null;
+  answers: unknown[];
   /** The next candidates read fails with this (status, code, detail). */
   failList: [number, string, string] | null;
   saves: unknown[];
@@ -109,7 +114,7 @@ function view(i: Msg) {
 
 export async function mockMessengers(page: Page, instances: Msg[] = []): Promise<MessengerServer> {
   await mockShell(page);
-  const srv: MessengerServer = { instances, candidates: [], failList: null, saves: [] };
+  const srv: MessengerServer = { instances, candidates: [], invites: [], answers: [], failList: null, saves: [] };
   const snapshots = new Map<string, { generation: number; ids: Map<string, Candidate> }>();
   const refuse = (code: string, detail: string, status = 422) => ({ status, json: { detail, code } });
   await page.route(/\/api\/connectors(\/.*)?$/, async (route) => {
@@ -134,7 +139,7 @@ export async function mockMessengers(page: Page, instances: Msg[] = []): Promise
       srv.instances.push(i);
       return route.fulfill({ status: 201, json: view(i) });
     }
-    const m = path.match(/^\/instances\/([^/]+)(\/test|\/capabilities|\/recipients(?:\/candidates)?)?$/);
+    const m = path.match(/^\/instances\/([^/]+)(\/test|\/capabilities|\/invites|\/recipients(?:\/candidates)?)?$/);
     const i = m ? srv.instances.find((x) => x.id === m[1]) : undefined;
     if (!m || !i) return route.fulfill(refuse("not_found", "no such connector", 404));
     const tail = m[2] ?? "";
@@ -156,7 +161,18 @@ export async function mockMessengers(page: Page, instances: Msg[] = []): Promise
       }
       return route.fulfill({ json: { status: "ok", login: who, repos: 0, generation: i.generation } });
     }
-    if (method === "GET" && tail === "/recipients/candidates") {
+    if (method === "POST" && tail === "/invites") {
+      srv.answers.push(body);
+      const invite = srv.invites?.find((x) => x.id === body.room);
+      if (!invite) return route.fulfill(refuse("stale", "that invitation changed or is gone; refresh the list", 409));
+      srv.invites = srv.invites!.filter((x) => x !== invite);
+      if (body.accept)
+        srv.candidates = [
+          ...srv.candidates,
+          { id: invite.id, label: invite.name || invite.id, kind: "room", members: 2, ...(invite.encrypted ? { unavailable: "encrypted, which isn't supported yet" } : {}) },
+        ];
+    }
+    if ((method === "GET" && tail === "/recipients/candidates") || tail === "/invites") {
       if (srv.failList) {
         const [status, code, detail] = srv.failList;
         srv.failList = null;
@@ -164,7 +180,7 @@ export async function mockMessengers(page: Page, instances: Msg[] = []): Promise
       }
       snapshots.set(i.id, { generation: i.generation, ids: new Map(srv.candidates.map((c) => [c.id, c])) });
       const allowed = new Set(i.recipients.map((r) => r.id));
-      return route.fulfill({ json: { candidates: srv.candidates.map((c) => ({ ...c, allowed: allowed.has(c.id) })) } });
+      return route.fulfill({ json: { ...(i.manifest_id === "matrix" ? { invites: srv.invites } : {}), candidates: srv.candidates.map((c) => ({ ...c, allowed: allowed.has(c.id) })) } });
     }
     if (method === "PUT" && tail === "/recipients") {
       srv.saves.push(body);

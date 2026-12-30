@@ -1,6 +1,6 @@
-/** A flow as a picture (#2981 P1a). Read-only: nodes can't be moved or connected, and nothing here
- *  animates. Selecting a node shows its facts beside the canvas. */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+/** A flow as a picture (#2981). Read-only: nodes can't be moved or connected. What moves is
+ *  `FlowMotion.tsx`'s. Selecting a node shows its facts beside the canvas. */
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import {
   Background,
   BackgroundVariant,
@@ -16,13 +16,15 @@ import {
   type EdgeProps,
   type Node,
   type NodeProps,
+  getSmoothStepPath,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import "../hud/reactFlow.css";
 import { useT } from "../../lib/i18n/useT";
 import { useTheme } from "../../theme/themeStore";
 import buttons from "../ui/actionButton.module.css";
-import { FlowFacts, KindWord, NodeState } from "./FlowFacts";
+import { KindWord, NodeState } from "./FlowFacts";
+import { HandOff, Working } from "./FlowMotion";
 import { layoutFlow, layoutKey, NODE } from "./flowLayout";
 import { START, type FlowNode, type FlowPicture } from "./flowProjection";
 import styles from "./flow.module.css";
@@ -42,6 +44,7 @@ function Part({ data }: NodeProps<PartNode>) {
         className={`${styles.part} nodrag nopan`}
         data-kind={node.kind}
         data-testid="flow-part"
+        data-working={node.working || undefined}
         data-node={node.id}
         aria-pressed={selected}
         onClick={() => onPick(node.id)}
@@ -60,8 +63,10 @@ function Part({ data }: NodeProps<PartNode>) {
           {node.title}
         </span>
         <span className={styles.partDetail}>{node.detail}</span>
+        {node.why && <span className={styles.partWhy}>{node.why}</span>}
         <NodeState state={node.state} />
       </button>
+      {node.working && <Working />}
       <Handle type="source" id="out" position={Position.Right} isConnectable={false} className={styles.port} />
       <Handle type="source" id="again" position={Position.Top} isConnectable={false} className={styles.port} />
     </>
@@ -76,14 +81,29 @@ function ObjectiveBox({ data }: NodeProps<BoxNode>) {
   );
 }
 
+interface FlowEdgeData extends Record<string, unknown> {
+  live: boolean;
+}
+
+function OrderEdge(props: EdgeProps) {
+  const [path] = getSmoothStepPath(props);
+  return (
+    <>
+      <BaseEdge id={props.id} path={path} markerEnd={props.markerEnd} style={props.style} />
+      {(props.data as FlowEdgeData).live && <HandOff path={path} />}
+    </>
+  );
+}
+
 /** The bounded way back: over the nodes, dashed, with its rule. */
-function BackEdge({ id, sourceX, sourceY, targetX, targetY, label, markerEnd }: EdgeProps) {
+function BackEdge({ id, sourceX, sourceY, targetX, targetY, label, markerEnd, data }: EdgeProps) {
   const y = Math.min(sourceY, targetY) - 60;
+  const path = `M ${sourceX},${sourceY} C ${sourceX},${y} ${targetX},${y} ${targetX},${targetY}`;
   return (
     <>
       <BaseEdge
         id={id}
-        path={`M ${sourceX},${sourceY} C ${sourceX},${y} ${targetX},${y} ${targetX},${targetY}`}
+        path={path}
         markerEnd={markerEnd}
         style={{ stroke: "var(--status-degraded)", strokeDasharray: "6 4" }}
       />
@@ -95,40 +115,51 @@ function BackEdge({ id, sourceX, sourceY, targetX, targetY, label, markerEnd }: 
           {label}
         </span>
       </EdgeLabelRenderer>
+      {(data as FlowEdgeData).live && <HandOff path={path} />}
     </>
   );
 }
 
 const nodeTypes = { part: Part, box: ObjectiveBox };
-const edgeTypes = { back: BackEdge };
+const edgeTypes = { order: OrderEdge, back: BackEdge };
 /** Below this a part's words can't be read: the picture opens at its start instead of shrinking. */
 const READABLE = 0.65;
 const OPEN_AT = 0.8;
 const EDGE = 24;
 const marker = { type: MarkerType.ArrowClosed, color: "var(--text-2)" };
 
-export function FlowCanvas({ picture }: { picture: FlowPicture }) {
+interface Props {
+  picture: FlowPicture;
+  picked: string | null;
+  onPick: (id: string) => void;
+}
+
+export function FlowCanvas(props: Props) {
   return (
     <ReactFlowProvider>
-      <Canvas picture={picture} />
+      <Canvas {...props} />
     </ReactFlowProvider>
   );
 }
 
-function Canvas({ picture }: { picture: FlowPicture }) {
+function Canvas({ picture, picked, onPick }: Props) {
   const t = useT();
   const rf = useReactFlow();
   const { theme } = useTheme();
-  const [picked, setPicked] = useState<string | null>(null);
   const key = layoutKey(picture);
   // Keyed on ids and arrows: a state change is not a new layout.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const layout = useMemo(() => layoutFlow(picture), [key]);
   const titles = new Map(picture.nodes.map((n) => [n.id, n.title]));
-  const chosen = picture.nodes.find((n) => n.id === picked) ?? null;
   const frame = useRef<HTMLDivElement>(null);
 
-  /** Everything, when it can be read at that size; otherwise the start, at a size that can. */
+  // Where a run is worked on when the view opens; read there only, so a refresh never pans.
+  const atWork = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    atWork.current = picture.nodes.find((n) => n.working)?.id;
+  }, [picture]);
+
+  /** Everything, when it can be read at that size; otherwise the part at work, or the start. */
   const home = useCallback(() => {
     const el = frame.current;
     if (!el) return;
@@ -140,6 +171,11 @@ function Canvas({ picture }: { picture: FlowPicture }) {
     const height = Math.max(...spots.map((n) => n.y + NODE.height), ...boxes.map((b) => b.y + b.height)) - top;
     const all = Math.min(1, (el.clientWidth - 2 * EDGE) / width, (el.clientHeight - 2 * EDGE) / height);
     const zoom = all >= READABLE ? all : OPEN_AT;
+    const now = all < READABLE && atWork.current ? layout.nodes.get(atWork.current) : undefined;
+    if (now) {
+      void rf.setCenter(now.x + NODE.width / 2, now.y + NODE.height / 2, { zoom });
+      return;
+    }
     const first = layout.nodes.get(START)!;
     void rf.setViewport({
       zoom,
@@ -156,6 +192,21 @@ function Canvas({ picture }: { picture: FlowPicture }) {
     const id = requestAnimationFrame(home);
     return () => cancelAnimationFrame(id);
   }, [home]);
+
+  // A part picked from the history may be off screen: it is brought in, at the same zoom.
+  useEffect(() => {
+    const el = frame.current;
+    const at = picked ? layout.nodes.get(picked) : undefined;
+    if (!el || !at) return;
+    const id = requestAnimationFrame(() => {
+      const { x, y, zoom } = rf.getViewport();
+      const [left, top] = [at.x * zoom + x, at.y * zoom + y];
+      const seen =
+        left >= 0 && top >= 0 && left + NODE.width * zoom <= el.clientWidth && top + NODE.height * zoom <= el.clientHeight;
+      if (!seen) void rf.setCenter(at.x + NODE.width / 2, at.y + NODE.height / 2, { zoom });
+    });
+    return () => cancelAnimationFrame(id);
+  }, [picked, layout, rf]);
 
   const nodes: (PartNode | BoxNode)[] = [
     ...picture.groups.map((g): BoxNode => {
@@ -178,7 +229,7 @@ function Canvas({ picture }: { picture: FlowPicture }) {
         position: layout.nodes.get(node.id)!,
         width: NODE.width,
         height: NODE.height,
-        data: { node, selected: node.id === picked, onPick: setPicked },
+        data: { node, selected: node.id === picked, onPick },
       }),
     ),
   ];
@@ -190,8 +241,9 @@ function Canvas({ picture }: { picture: FlowPicture }) {
       target: e.to,
       sourceHandle: back ? "again" : "out",
       targetHandle: back ? "back" : "in",
-      type: back ? "back" : "smoothstep",
+      type: back ? "back" : "order",
       label: e.label || undefined,
+      data: { live: e.live } satisfies FlowEdgeData,
       ariaLabel: back
         ? t("flow.backAria", { from: titles.get(e.from), to: titles.get(e.to), rule: e.label })
         : t("flow.orderAria", { from: titles.get(e.from), to: titles.get(e.to) }),
@@ -200,8 +252,7 @@ function Canvas({ picture }: { picture: FlowPicture }) {
     };
   });
   return (
-    <div className={styles.canvasWrap}>
-      <div className={styles.canvasSide}>
+    <div className={styles.canvasSide}>
         <div className={styles.tools} role="group" aria-label={t("flow.zoom")}>
           <button type="button" className={buttons.ghost} aria-label={t("flow.zoomOut")} onClick={() => void rf.zoomOut()}>
             −
@@ -236,21 +287,6 @@ function Canvas({ picture }: { picture: FlowPicture }) {
             <Background variant={BackgroundVariant.Dots} gap={22} size={1} color="var(--border)" />
           </ReactFlow>
         </div>
-      </div>
-      {chosen ? (
-        <section className={styles.facts} aria-label={t("flow.selected")} data-testid="flow-facts">
-          <div className={styles.factsHead}>
-            <KindWord kind={chosen.kind} />
-            <button type="button" className={buttons.icon} aria-label={t("flow.close")} onClick={() => setPicked(null)}>
-              ×
-            </button>
-          </div>
-          <h2 className={styles.rowTitle}>{chosen.title}</h2>
-          <FlowFacts node={chosen} />
-        </section>
-      ) : (
-        <p className={styles.detail}>{t("flow.pick")}</p>
-      )}
     </div>
   );
 }

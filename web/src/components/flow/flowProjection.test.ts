@@ -50,6 +50,8 @@ const flow = (over: Partial<AutomationFlow> = {}): AutomationFlow => ({
   ],
   mission: null,
   reason: null,
+  history: [],
+  history_omitted: 0,
   ...over,
 });
 const order = (f: AutomationFlow, folded = false) =>
@@ -153,4 +155,56 @@ test("60 steps are projected and laid out within the budget (16 ms at p95)", () 
   }
   took.sort((a, b) => a - b);
   expect(took[Math.floor(took.length * 0.95)]).toBeLessThan(16);
+});
+
+const ran = (id: string, state: string, episode = 1): FlowStep["runs"][number] =>
+  ({ step_id: id, episode, revision: 1, state, session_key: null, detail: null, specialist: null }) as FlowStep["runs"][number];
+const running = (steps: FlowStep[]) =>
+  flow({ source: "run", steps, mission: { id: "m1", title: "Ship", state: "running", revision: 1 } });
+const live = (f: AutomationFlow) =>
+  projectFlow(f, false, t)
+    .edges.filter((e) => e.live)
+    .map((e) => e.id);
+const EDGE = { to: "o1.build", when: "ok", max_rounds: 2 };
+
+test("the work arrives along the arrow it came by: forward, or back after a rework", () => {
+  const build = (returned_by: string | null) =>
+    step("o1.build", [], { runs: [ran("o1.build", "running", 2)], returned_by });
+  const review = step("o1.review", ["o1.build"], { rework_edge: EDGE, runs: [ran("o1.review", "failed")] });
+  expect(live(running([build("o1.review"), review]))).toEqual(["rework:o1.review"]);
+  // Started again by hand: no rework is recorded, so the ordinary arrow.
+  expect(live(running([build(null), review]))).toEqual(["after:flow:mission:step:o1.build"]);
+  const done = step("o1.build", [], { derived: "done", runs: [ran("o1.build", "done")] });
+  expect(live(running([done, { ...review, runs: [ran("o1.review", "claimed")] }]))).toEqual([
+    "after:step:o1.build:step:o1.review",
+  ]);
+  // Nothing at work, nothing moves; nor in a plan.
+  expect(live(running([done, review]))).toEqual([]);
+  expect(live(flow({ steps: [build("o1.review"), review] }))).toEqual([]);
+});
+
+test("a waiting step names what it waits for, and a held one keeps the server's words", () => {
+  const why = (over: Partial<FlowStep>) =>
+    projectFlow(
+      running([step("o1.build"), step("o1.check", [], { derived: "done" }), step("o1.review", ["o1.build", "o1.check"], over)]),
+      false,
+      t,
+    ).nodes.find((n) => n.id === "step:o1.review")!.why;
+  expect(why({})).toBe("Waits for: Do o1.build");
+  expect(why({ hold_text: "Waiting for you before it starts." })).toBe("Waiting for you before it starts.");
+  expect(why({ derived: "ready", actor: "operator" })).toBe("Waits for you.");
+  expect(why({ derived: "ready", why_not: "another step is using the folder" })).toMatch(/^Another step is using the folder/);
+});
+
+test("a folded mission is at work while one of its steps is", () => {
+  const f = running([step("o1.build", [], { runs: [ran("o1.build", "running")] })]);
+  expect(projectFlow(f, true, t).nodes.map((n) => n.working)).toEqual([false, false, true]);
+  expect(projectFlow(f, false, t).nodes.map((n) => n.working)).toEqual([false, false, false, true]);
+});
+
+test("the first step of an objective names the open last steps of the objectives before it", () => {
+  const f = running([step("o1.build"), step("o1.review", ["o1.build"]), step("o2.send")]);
+  const { nodes, edges } = projectFlow(f, false, t);
+  expect(edges.map((e) => e.id)).toContain("after:step:o1.review:step:o2.send");
+  expect(nodes.find((n) => n.id === "step:o2.send")!.why).toBe("Waits for: Do o1.review");
 });

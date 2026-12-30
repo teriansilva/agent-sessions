@@ -9,6 +9,9 @@
  *  for another: after such a change the server switches sending off once and keeps the reason, the
  *  saved entries are shown as chosen for the old bot, and only a fresh save re-binds them.
  *
+ *  **A room invitation is answered here.** Refresh also lists the rooms a Matrix bot is invited to;
+ *  Accept joins one and Decline refuses it, named by the inviter this page showed.
+ *
  *  **One switch lets HQ write** (#2494), to every chat or room the bot can use, once the connector
  *  is tested. The saved recipients are the ones automations and notifications may name. */
 import { useCallback, useState } from "react";
@@ -20,6 +23,7 @@ import {
   sendOffLine,
   type ConnectorInstance,
   type RecipientCandidate,
+  type RoomInvite,
 } from "../lib/connectors";
 
 import { ConnectorAddresses } from "./ConnectorAddresses";
@@ -65,22 +69,23 @@ function ListedRecipients({
   const [candidates, setCandidates] = useState<RecipientCandidate[] | null>(
     null,
   );
+  // Null: the server couldn't read them. Undefined: not asked yet, or this kind has none.
+  const [invites, setInvites] = useState<RoomInvite[] | null | undefined>();
+  const [answering, setAnswering] = useState<string | null>(null);
   const [chosen, setChosen] = useState<Set<string>>(
     () => new Set(saved.map((r) => r.id)),
   );
-  const [working, setWorking] = useState<null | "refresh" | "save" | "send">(
+  const [working, setWorking] = useState<null | "refresh" | "save" | "send" | "answer">(
     null,
   );
   const [error, setError] = useState<Said | null>(null);
   const [pendingSend, setPendingSend] = useState<boolean | null>(null);
   const ready = inst.status === "ready";
 
-  const refresh = useCallback(async () => {
-    setWorking("refresh");
-    setError(null);
-    try {
-      const r = await api.connectorCandidates(inst.id);
+  const show = useCallback(
+    (r: { candidates: RecipientCandidate[]; invites?: RoomInvite[] | null }) => {
       setCandidates(r.candidates);
+      setInvites(r.invites);
       // A saved recipient the server now lists as unusable can't stay chosen: it is shown,
       // greyed with its reason, and the next save leaves it out. After a change of bot or
       // origin the same goes for one the new bot doesn't list at all: the server re-binds only
@@ -92,6 +97,15 @@ function ListedRecipients({
         if (!bound) for (const id of prev) if (!listed.has(id)) next.delete(id);
         return next;
       });
+    },
+    [bound],
+  );
+
+  const refresh = useCallback(async () => {
+    setWorking("refresh");
+    setError(null);
+    try {
+      show(await api.connectorCandidates(inst.id));
     } catch (e) {
       setError(
         message(
@@ -104,7 +118,21 @@ function ListedRecipients({
     } finally {
       setWorking(null);
     }
-  }, [inst.id, matrix, bound]);
+  }, [inst.id, matrix, show]);
+
+  const answer = async (invite: RoomInvite, accept: boolean) => {
+    setWorking("answer");
+    setAnswering(invite.id);
+    setError(null);
+    try {
+      show(await api.answerConnectorInvite(inst.id, invite.id, invite.inviter, accept));
+    } catch (e) {
+      setError(message(e, keep("connectors.invites.answerFailed")));
+    } finally {
+      setWorking(null);
+      setAnswering(null);
+    }
+  };
 
   const save = async () => {
     setWorking("save");
@@ -198,6 +226,57 @@ function ListedRecipients({
         >
           {said(t, error)}
         </p>
+      )}
+      {invites === null && (
+        <p className={settings.hint} role="note" data-testid="connector-invites-failed">
+          {t("connectors.invites.listFailed")}
+        </p>
+      )}
+      {!!invites?.length && (
+        <section aria-label={t("connectors.invites.title")} data-testid="connector-invites">
+          <h5 className={settings.subhead}>{t("connectors.invites.title")}</h5>
+          <ul className={styles.recipients}>
+            {invites.map((i) => {
+              const name = i.name || t("connectors.invites.unnamed");
+              return (
+                <li key={i.id} className={styles.invite} data-testid="connector-invite">
+                  <span className={styles.inviteText}>
+                    <b>{name}</b>
+                    <span className={styles.meta}>
+                      {t("connectors.invites.from", { who: i.inviter })}
+                    </span>
+                    {i.encrypted && (
+                      <span className={styles.meta}>{t("connectors.invites.encrypted")}</span>
+                    )}
+                  </span>
+                  <span className={styles.actions}>
+                    <button
+                      type="button"
+                      className={settings.secBtn}
+                      aria-label={t("connectors.invites.acceptNamed", { room: name, who: i.inviter })}
+                      disabled={!ready || working !== null || busy}
+                      onClick={() => void answer(i, true)}
+                    >
+                      {answering === i.id
+                        ? t("connectors.invites.answering")
+                        : t("connectors.invites.accept")}
+                    </button>
+                    <button
+                      type="button"
+                      className={settings.secBtnGhost}
+                      aria-label={t("connectors.invites.declineNamed", { room: name, who: i.inviter })}
+                      disabled={!ready || working !== null || busy}
+                      onClick={() => void answer(i, false)}
+                    >
+                      {t("connectors.invites.decline")}
+                    </button>
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+          <p className={settings.hint}>{t("connectors.invites.hint")}</p>
+        </section>
       )}
       {shown.length === 0 ? (
         <p className={settings.hint} data-testid="connector-recipients-empty">

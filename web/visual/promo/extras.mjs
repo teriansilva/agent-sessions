@@ -762,7 +762,11 @@ export function automationFlow(id) {
     steps: [
       step("o1.audit", "Audit the dependencies", [], { derived: "done" }),
       step("o1.review", "Review the findings", ["o1.audit"], {
-        hold_text: "Waiting for you before it starts.",
+        derived: "ready",
+        runs: [{
+          step_id: "o1.review", episode: 1, revision: 1, state: "running", session_key: null, detail: null,
+          specialist: { id: "reviewer", version: 3 },
+        }],
         rework_edge: { to: "o1.audit", when: "o1.findings_ok", max_rounds: 2 },
       }),
       step("o1.report", "Read the report", ["o1.review"], { actor: "operator", assignment: null }),
@@ -770,6 +774,13 @@ export function automationFlow(id) {
     objectives: [{ id: "o1", title: "Audit the dependencies", after: [] }],
     mission: { id: run.mission_id, title: a.name, state: "running", revision: 1 },
     reason: null,
+    history: [
+      { at: run.created_at, step: null, event: "claimed", episode: null },
+      { at: run.created_at + 2, step: "o1.audit", event: "started", episode: 1 },
+      { at: run.created_at + 940, step: "o1.audit", event: "done", episode: 1 },
+      { at: run.created_at + 942, step: "o1.review", event: "started", episode: 1 },
+    ],
+    history_omitted: 0,
   };
 }
 export function automationRuns(id) {

@@ -48,5 +48,17 @@
   "rework": "if {when} is not met, at most {max}×",
   "backTo": "Goes back to {name}: {rule}",
   "orderAria": "{to} runs after {from}",
-  "backAria": "{from} can send work back to {to}: {rule}"
+  "backAria": "{from} can send work back to {to}: {rule}",
+  "waitsFor": "Waits for: {names}",
+  "waitsForYou": "Waits for you.",
+  "history.title": "What happened",
+  "history.empty": "Nothing is recorded yet.",
+  "history.omitted": "{count, plural, one {{n} earlier entry is} other {{n} earlier entries are}} not shown.",
+  "history.round": "{title} (round {n})",
+  "history.started": "{title} started",
+  "history.done": "{title} finished",
+  "history.failed": "{title} failed",
+  "history.stopped": "{title} was stopped",
+  "history.refused": "{title} could not start",
+  "history.unknown": "{title}: the outcome is unknown"
 }
