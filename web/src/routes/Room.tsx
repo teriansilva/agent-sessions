@@ -28,6 +28,7 @@ import { AddBot } from "../components/rooms/AddBot";
 import { InvitePeerDialog } from "../components/rooms/InvitePeer";
 import { RoomLinkDialog } from "../components/rooms/RoomLinkDialog";
 import { BotBackground } from "../components/rooms/BotBackground";
+import { FoldedText } from "../components/rooms/FoldedText";
 import { OnIt } from "../components/rooms/OnIt";
 import { ReadBy } from "../components/chat/ReadBy";
 import { type Reads, readerRows, roomReceipt } from "../components/chat/receipt";
@@ -63,6 +64,7 @@ import {
   visitors,
   instanceOf,
   isOpen,
+  leftLine,
   isPicture,
   backgroundCandidates,
   backgroundViews,
@@ -411,6 +413,20 @@ function RoomBody({ roomId }: { roomId: string }) {
     [putMessages, putDispatches],
   );
 
+  const setSendNow = async (on: boolean) => {
+    setError("");
+    try {
+      const next = await api.patchRoom(roomId, { send_now: on });
+      if (!alive.current) return;
+      setRoom((have) => (have ? { ...have, send_now: next.send_now } : have));
+      const left = on ? 0 : (next.on_the_way ?? 0);
+      if (left) setStatus(keep("rooms.room.sendNowOffLeft", { count: left, n: String(left) }));
+      else setStatus(keep(on ? "rooms.room.sendNowOn" : "rooms.room.sendNowOff"));
+    } catch (e) {
+      fail(e);
+    }
+  };
+
   const act = async (d: RoomDispatch, what: "send-again" | "check") => {
     setActing(d.id);
     setError("");
@@ -693,15 +709,18 @@ function RoomBody({ roomId }: { roomId: string }) {
                         )}
                       </p>
                     )}
-                    {m.text &&
-                      (isBot ? (
+                    {m.text && (
+                      <FoldedText text={m.text} newest={m.seq === messages[messages.length - 1].seq}>
+                      {isBot ? (
                         // A bot answers in Markdown (#2527): the structured pane's safe renderer.
                         <div className={styles.txtMd} data-testid="room-bot-markdown">
                           <Markdown text={m.text} />
                         </div>
                       ) : (
                         <p className={styles.txt}>{m.text}</p>
-                      ))}
+                      )}
+                      </FoldedText>
+                    )}
                     {background.watched.has(m.seq) && (
                       <BotBackground
                         sessionKey={background.watched.get(m.seq)!}
@@ -763,6 +782,13 @@ function RoomBody({ roomId }: { roomId: string }) {
                     {asked.map((d) => {
                       const target = names.get(d.target);
                       const nick = target?.nickname ?? t("rooms.room.theBot");
+                      const gone = target?.left ? leftLine(d, nick) : null;
+                      if (gone)
+                        return (
+                          <p key={d.id} className={styles.gone} data-dispatch={d.state}>
+                            {gone}
+                          </p>
+                        );
                       // A paired instance's bot (#2597): its turn runs there; no Send again.
                       const line = dispatchLine(
                         d,
@@ -776,7 +802,13 @@ function RoomBody({ roomId }: { roomId: string }) {
                       return (
                         <div
                           key={d.id}
-                          className={underWay(d) && !live.has(d.id) ? styles.onIt : styles.dispatch}
+                          className={
+                            live.has(d.id)
+                              ? styles.dispatch
+                              : underWay(d)
+                                ? styles.onIt
+                                : `${styles.dispatch} ${styles.missed}`
+                          }
                           data-dispatch={d.state}
                         >
                           {underWay(d) && !live.has(d.id) ? (
@@ -839,6 +871,8 @@ function RoomBody({ roomId }: { roomId: string }) {
                 onPosted={posted}
                 onFail={fail}
                 onRefused={() => void loadRoom()}
+                sendNow={!!room.send_now}
+                onSendNow={(on) => void setSendNow(on)}
               />
             )}
           </section>

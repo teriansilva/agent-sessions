@@ -284,12 +284,12 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         _user: str = Depends(logged_in),
         _csrf: None = Depends(csrf_guard),
     ) -> JSONResponse:
-        body = await _body(request, {"title", "archived", "guardrails"})
+        body = await _body(request, {"title", "archived", "guardrails", "send_now"})
         if not body:
             return _said_json(
                 {
                     "detail": said(
-                        "{title?, archived?, guardrails?} is required",
+                        "{title?, archived?, guardrails?, send_now?} is required",
                         "errorsShares.roomsRoute.patchFieldsRequired",
                     )
                 },
@@ -302,6 +302,8 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             if "guardrails" in body:
                 # Every bot in the room reads them with its next turn (#2605).
                 out = await asyncio.to_thread(rooms.set_guardrails, rid, body["guardrails"])
+            if "send_now" in body:
+                out = await asyncio.to_thread(rooms.set_send_now, rid, body["send_now"])
             if "archived" in body:
                 if not isinstance(body["archived"], bool):
                     return _said_json(

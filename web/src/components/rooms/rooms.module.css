@@ -146,6 +146,41 @@
   border: 1px solid var(--line);
   background: var(--bg-1);
 }
+/* A message a bot did not get or answer: one line beside its actions, not a card of its own. */
+.dispatch.missed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-3);
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.missed .dtxt {
+  flex: 0 1 auto;
+}
+.gone {
+  margin: 0;
+  font-size: var(--fs-meta);
+  line-height: 1.4;
+  color: var(--text-3);
+}
+/* A long message: its first lines, then Show all. */
+.fold {
+  display: grid;
+  justify-items: start;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+.fold > div {
+  max-width: 100%;
+  min-width: 0;
+}
+.folded {
+  max-height: 7.5em;
+  overflow: hidden;
+  mask-image: linear-gradient(to bottom, currentColor 60%, transparent);
+}
 /* A bot that is simply on it (#2866): one line, no card. */
 .onIt {
   display: flex;
@@ -221,6 +256,14 @@
   font: 400 var(--fs-meta) / 1.2 var(--font-mono);
   color: var(--text-2);
   overflow-wrap: anywhere;
+}
+.toLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  min-width: 0;
 }
 .composeRow {
   display: flex;

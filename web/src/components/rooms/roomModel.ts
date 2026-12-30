@@ -214,6 +214,19 @@ const UNDER_WAY = new Set(["pending", "queued", "sent", "working"]);
 export const underWay = (d: { state: string; turn_state?: string | null }): boolean =>
   UNDER_WAY.has(d.state) && d.turn_state !== "awaiting_approval";
 
+/** Whether a message is long enough to fold: more than a paragraph or so. */
+export const isLong = (text: string): boolean =>
+  text.length > 700 || text.split("\n").length > 12;
+
+/** A message a bot never took or answered, once that bot is gone: said in one sentence. Nothing
+ *  can be sent to it again, so there is no reason to read and no button. */
+export function leftLine(d: RoomDispatch, nick: string): string | null {
+  if (d.state === "not_sent") return tr("rooms.dispatch.left", { nick });
+  if (d.state === "uncertain" || d.state === "failed" || d.state === "interrupted")
+    return tr("rooms.dispatch.leftUnanswered", { nick });
+  return null;
+}
+
 export type DispatchTone = "ok" | "warn" | "down" | "hud";
 
 export interface DispatchLine {

@@ -37,7 +37,7 @@ from .error_text import said, said_around
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 BUSY_TIMEOUT_MS = 5000
 
 #: Bounds on the room's own storage and transport. Not a budget: a room limits no session.
@@ -104,7 +104,8 @@ CREATE TABLE rooms (
   created REAL NOT NULL,
   archived REAL,
   next_seq INTEGER NOT NULL DEFAULT 1,
-  guardrails TEXT NOT NULL DEFAULT ''
+  guardrails TEXT NOT NULL DEFAULT '',
+  send_now INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE members (
   id TEXT PRIMARY KEY,
@@ -173,6 +174,7 @@ CREATE TABLE dispatches (
   attachments TEXT,
   turn TEXT,
   mark INTEGER NOT NULL DEFAULT 0,
+  pushed INTEGER NOT NULL DEFAULT 0,
   UNIQUE (room, seq, target)
 );
 CREATE INDEX dispatches_state ON dispatches(state);
@@ -415,6 +417,11 @@ def _ensure_schema(p: Path) -> None:
                 # reported; `CANT_TELL`: reads the room from a build that can't report it.
                 con.execute("ALTER TABLE members ADD COLUMN seen INTEGER")
                 con.execute("ALTER TABLE members ADD COLUMN seen_at REAL")
+            if 1 <= v <= 8:
+                # v9: "Always send now" for a room: a message to a busy bot goes into, or stops,
+                # its running turn instead of waiting for it. `pushed`: it was handed over so.
+                con.execute("ALTER TABLE rooms ADD COLUMN send_now INTEGER NOT NULL DEFAULT 0")
+                con.execute("ALTER TABLE dispatches ADD COLUMN pushed INTEGER NOT NULL DEFAULT 0")
             con.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
             con.execute("COMMIT")
         except BaseException:
@@ -737,6 +744,7 @@ def _room(con: sqlite3.Connection, r: sqlite3.Row) -> dict:
         "members": [_member(m) for m in members],
         # Every bot in the room reads them with each turn (#2605); "" is none.
         "guardrails": r["guardrails"],
+        "send_now": bool(r["send_now"]),
     }
 
 
@@ -848,6 +856,53 @@ def set_guardrails(rid: str, guardrails: object) -> dict:
             )
         con.execute("UPDATE rooms SET guardrails = ? WHERE id = ?", (text, rid))
         return _room(con, _room_row(con, rid))
+
+
+def _claim_send_now(did: str) -> tuple[bool, bool]:
+    """Record that a queued message is about to be handed to its bot's session, only while its
+    room has Always send now on. One transaction with the look at the switch, so switching it off
+    comes either before (nothing is sent) or after, and then sees this record. Returns (whether it
+    may go, whether this is its first time)."""
+    with _tx() as con:
+        d = con.execute(
+            "SELECT d.pushed FROM dispatches d JOIN rooms r ON r.id = d.room"
+            " WHERE d.id = ? AND d.state = ? AND r.send_now = 1 AND r.archived IS NULL",
+            (did, QUEUED),
+        ).fetchone()
+        if d is None:
+            return False, False
+        con.execute("UPDATE dispatches SET pushed = 1 WHERE id = ?", (did,))
+        return True, not d["pushed"]
+
+
+def _unclaim_send_now(did: str) -> None:
+    with _tx() as con:
+        con.execute("UPDATE dispatches SET pushed = 0 WHERE id = ?", (did,))
+
+
+def set_send_now(rid: str, on: object) -> dict:
+    """Always send now for the room: whoever wrote it, a message that queues behind a bot's
+    running turn is sent now (`_send_now`), what the button in the bot's own session does.
+    Switching it off always takes effect at once: nothing is handed over after it. A message
+    handed over before may still be sent, so the answer says how many can (``on_the_way``)."""
+    if not isinstance(on, bool):
+        raise RoomError(said("send_now is true or false", "errorsShares.rooms.sendNowTrueFalse"))
+    with _tx() as con:
+        r = _room_row(con, rid)
+        if r["archived"] is not None:
+            raise RoomError(
+                said("this room is archived", "errorsShares.rooms.roomArchived"), status=409
+            )
+        con.execute("UPDATE rooms SET send_now = ? WHERE id = ?", (int(on), rid))
+        out = _room(con, _room_row(con, rid))
+        if not on:
+            out["on_the_way"] = con.execute(
+                "SELECT COUNT(*) FROM dispatches WHERE room = ? AND state = ? AND pushed = 1",
+                (rid, QUEUED),
+            ).fetchone()[0]
+    if on:
+        poke()  # one that waits already goes now
+    return out
 
 
 def delete(rid: str) -> None:
@@ -2537,7 +2592,8 @@ def _work() -> tuple[list[dict], list[dict]]:
         return [], []
     with _read() as con:
         sel = (
-            "SELECT d.*, m.session_key, m.left AS member_left, r.archived AS room_archived"
+            "SELECT d.*, m.session_key, m.left AS member_left, r.archived AS room_archived,"
+            " r.send_now AS room_send_now"
             " FROM dispatches d JOIN members m ON m.id = d.target JOIN rooms r ON r.id = d.room"
         )
         # Only this instance's bots: a paired instance's own bot (#2597) is run by its owner,
@@ -2738,6 +2794,20 @@ def record_reply(did: str, text: str, tools: dict | None = None) -> bool:
         d = con.execute("SELECT * FROM dispatches WHERE id = ?", (did,)).fetchone()
         if d is None or d["reply_seq"] is not None or d["state"] not in (SENT, QUEUED, UNCERTAIN):
             return False
+        # Sent now into a turn that already carried another message: ONE turn, one answer. The
+        # answer is in the room, so this dispatch takes that message instead of repeating it.
+        same = con.execute(
+            "SELECT reply_seq FROM dispatches WHERE target = ? AND id != ? AND state = ?"
+            " AND reply_seq IS NOT NULL AND COALESCE(turn, attempt) = ? LIMIT 1",
+            (d["target"], did, ANSWERED, d["turn"] or d["attempt"]),
+        ).fetchone()
+        if same is not None:
+            con.execute(
+                "UPDATE dispatches SET state = ?, reply_seq = ?, text = NULL, turn_state = ?,"
+                " updated = ? WHERE id = ?",
+                (ANSWERED, same["reply_seq"], "completed", now, did),
+            )
+            return True
         room = con.execute("SELECT * FROM rooms WHERE id = ?", (d["room"],)).fetchone()
         seq = room["next_seq"]
         con.execute("UPDATE rooms SET next_seq = ? WHERE id = ?", (seq + 1, d["room"]))
@@ -3050,6 +3120,8 @@ async def _observe(d: dict, *, expect: tuple[str, ...] = (SENT, QUEUED)) -> None
         moved = QUEUED if state == "queued" else SENT
         if state != d.get("turn_state") or d["state"] != moved:
             await asyncio.to_thread(_settle, did, expect, state=moved, turn_state=state)
+        if state == "queued" and d.get("room_send_now"):
+            await _send_now(d)
         return
     if state == "completed":
         await asyncio.to_thread(record_reply, did, _reply_text(turn), _tools_of(turn))
@@ -3063,6 +3135,85 @@ async def _observe(d: dict, *, expect: tuple[str, ...] = (SENT, QUEUED)) -> None
         await asyncio.to_thread(
             _settle, did, expect, state=end, turn_state=state, reason=turn.get("reason"), text=None
         )
+
+
+#: How often one queued message is offered to the bot's session, each time against a newer
+#: revision (the session pane's own bound, `AUTO_SEND_TRIES`).
+SEND_NOW_TRIES = 5
+#: dispatch id → (the session revision last tried at, tries).
+_pressed: dict[str, tuple[object, int]] = {}
+
+
+def _send_now_target(snap: dict, op: str) -> str | None:
+    """The running turn a queued message ``op`` can be sent into (or stop) now, else None: the
+    session pane's rule (`autoSendNowHead` + `sendNowTarget`). Only the first queued message,
+    only while nothing else is on its way, never where only a Stop of background work would do."""
+    turns = [t for t in snap.get("turns") or () if t.get("kind") != "agent"]
+    head = next((t for t in turns if t.get("state") == "queued"), None)
+    if head is None or op not in (head.get("operation_id"), head.get("turn_id")):
+        return None
+    if head.get("delivery") or any(
+        t.get("state") == "delivering"
+        or (t.get("state") == "queued" and t.get("delivery") not in (None, "", "interrupt_failed"))
+        for t in turns
+    ):
+        return None
+    native = snap.get("native") or {}
+    if native.get("send_now_state") == "would_stop_background":
+        return None
+    active = snap.get("active_turn")
+    if active:
+        own = any(
+            t.get("kind") == "agent" and t.get("state") == "running"
+            for t in snap.get("turns") or ()
+        )
+        running = next((t for t in turns if t.get("turn_id") == active), None)
+        if own and running and not running.get("reply") and not running.get("tools"):
+            return None  # that message has not started itself: it waits for the agent's own turn
+        return active if native.get("send_now") in ("steer", "interrupt") else None
+    if native.get("send_now_background") == "interrupt":
+        return native.get("background_turn")
+    return None
+
+
+async def _send_now(d: dict) -> None:
+    """Send a queued message now, for a room with Always send now on. The session's own
+    operation, for any author: the message was admitted under its author's authority, `admits`
+    asks again here, and the worker re-checks the message's tokens as it leaves the queue.
+    Nothing is submitted, and a refusal leaves the message queued."""
+    from . import structured_runtime
+
+    did, key, op = d["id"], d["session_key"], d["attempt"]
+    try:
+        snap = await structured_runtime.snapshot(key)
+    except Exception:  # noqa: BLE001 — unreadable: it stays queued
+        return
+    target = _send_now_target(snap, op)
+    revision, tries = _pressed.get(did, (None, 0))
+    if target is None or tries >= SEND_NOW_TRIES or (tries and revision == snap.get("revision")):
+        return
+    if not (await asyncio.to_thread(admits, did))[0]:
+        return
+    # Asked again in the store: the room may have been switched off since this pass began.
+    may, first = await asyncio.to_thread(_claim_send_now, did)
+    if not may:
+        return
+    _pressed[did] = (snap.get("revision"), tries + 1)
+    try:
+        await structured_runtime.send_now(
+            key,
+            # One identity per message and running turn: a repeat after a lost answer or a
+            # restart is the same request, never a second one.
+            operation_id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"{op}:send-now:{target}")),
+            turn_id=target,
+            queued_turn_id=op,
+        )
+    except structured_runtime.StructuredError as exc:
+        log.info("room dispatch %s: not sent now (%s)", did, exc.detail)
+        # Only a clear refusal of the only request takes the record back. No answer (5xx) or a
+        # refused repeat says nothing about the first one: it may still be carried out.
+        if first and exc.status < 500:
+            await asyncio.to_thread(_unclaim_send_now, did)
 
 
 async def pass_once() -> int:
@@ -3085,6 +3236,8 @@ async def pass_once() -> int:
         if todo:  # what was just admitted is observed in this pass too
             with contextlib.suppress(Exception):
                 live = (await asyncio.to_thread(_work))[1]
+        for gone in _pressed.keys() - {d["id"] for d in live}:
+            del _pressed[gone]
         for d in live:
             try:
                 await _observe(d)
@@ -3170,8 +3323,8 @@ async def send_again(rid: str, did: str) -> dict:
                 if attempt not in chain:
                     chain.append(attempt)
                 con.execute(
-                    "UPDATE dispatches SET state = ?, recorded = 0, turn = NULL, attempt = ?,"
-                    " attempts = ?,"
+                    "UPDATE dispatches SET state = ?, recorded = 0, pushed = 0, turn = NULL,"
+                    " attempt = ?, attempts = ?,"
                     " reason = NULL, turn_state = NULL, updated = ? WHERE id = ?",
                     (PENDING, attempt, json.dumps(chain), time.time(), did),
                 )

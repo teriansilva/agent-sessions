@@ -113,6 +113,11 @@ export interface Room {
   members: RoomMember[];
   /** The room's guardrails (#2605): every bot in it reads them with each turn. "" = none. */
   guardrails?: string;
+  /** Always send now: a message to a busy bot goes ahead of its running turn's end, whoever in
+   *  the room wrote it. */
+  send_now?: boolean;
+  /** The answer to switching it off: messages handed over before, which may still go in now. */
+  on_the_way?: number;
   /** `GET /api/rooms/{id}` only: the tag of who is in the room as this answer shows it. */
   roster?: string;
   /** `GET /api/rooms/{id}` only: the dispatches that are not finished. */

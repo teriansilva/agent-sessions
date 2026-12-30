@@ -335,6 +335,9 @@ async def test_a_fetch_is_refused_for_another_revision_digest_or_after_a_revoke(
     try:
         rec = library_file()
         g = await asyncio.to_thread(_grant, p, rec)
+        # The owner's sender would end the grant for good if its round fell into the moment below
+        # where the file is a sign-in (it did, on a CI run); what a fetch answers is the subject.
+        monkeypatch.setattr(SD, "prepare", lambda *_a: None)
         chan = p.b.channel_for(p.a.peer_id)
         good = {
             "grant_id": g.grant_id,

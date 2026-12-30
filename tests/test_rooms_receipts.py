@@ -131,6 +131,8 @@ def test_a_version_7_store_gains_the_columns_in_place():
     con = sqlite3.connect(rooms.db_path())
     con.execute("ALTER TABLE members DROP COLUMN seen")
     con.execute("ALTER TABLE members DROP COLUMN seen_at")
+    con.execute("ALTER TABLE rooms DROP COLUMN send_now")  # v9
+    con.execute("ALTER TABLE dispatches DROP COLUMN pushed")  # v9
     con.execute("PRAGMA user_version=7")
     con.commit()
     con.close()

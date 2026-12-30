@@ -2844,7 +2844,7 @@ export const api = {
     ),
   room: (id: string) => getJsonWithDetail<Room>(roomApiPath(id)),
   createRoom: (title: string) => mutateJson<Room>("POST", ROOMS_API, { title }),
-  patchRoom: (id: string, body: { title?: string; archived?: boolean; guardrails?: string }) =>
+  patchRoom: (id: string, body: { title?: string; archived?: boolean; guardrails?: string; send_now?: boolean }) =>
     mutateJson<Room>("PATCH", roomApiPath(id), body),
   deleteRoom: (id: string) => mutateJson<{ deleted: boolean }>("DELETE", roomApiPath(id)),
   roomMessages: (

@@ -54,6 +54,7 @@ import {
   guardrailsTakeEffect,
 } from "../lib/roomGuardrails";
 import { readerWords, receiptWords, clock, underWay } from "../components/rooms/roomModel";
+import { FoldedText } from "../components/rooms/FoldedText";
 import { OnIt } from "../components/rooms/OnIt";
 import { MessageFoot, Receipt } from "../components/chat/Receipt";
 import { ReadBy } from "../components/chat/ReadBy";
@@ -586,8 +587,9 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
                         )}
                       </p>
                     )}
-                    {m.text &&
-                      (m.author.kind === "bot" ? (
+                    {m.text && (
+                      <FoldedText text={m.text} newest={m.seq === messages[messages.length - 1].seq}>
+                      {m.author.kind === "bot" ? (
                         // A bot answers in Markdown (#2527), through the same safe renderer: no
                         // raw HTML, no image loads, http(s)/mailto links only.
                         <div className={styles.txtMd} data-testid="room-bot-markdown">
@@ -595,7 +597,9 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
                         </div>
                       ) : (
                         <p className={styles.txt}>{m.text}</p>
-                      ))}
+                      )}
+                      </FoldedText>
+                    )}
                     {m.files.length > 0 && (
                       <div className={styles.msgFiles} data-testid="room-files">
                         {m.files.map((name, i) => (

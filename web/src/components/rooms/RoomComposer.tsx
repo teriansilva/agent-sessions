@@ -50,6 +50,8 @@ export function RoomComposer({
   onPosted,
   onFail,
   onRefused,
+  sendNow,
+  onSendNow,
 }: {
   roomId: string;
   /** The bots a message can address now. */
@@ -59,6 +61,9 @@ export function RoomComposer({
   onFail: (e: unknown) => void;
   /** The room no longer matches what this box showed (a picked bot left): read it again. */
   onRefused: () => void;
+  /** Always send now, the room's own setting: it holds for everyone who writes here. */
+  sendNow: boolean;
+  onSendNow: (on: boolean) => void;
 }) {
   const t = useT();
   const [text, setText] = useState("");
@@ -333,6 +338,7 @@ export function RoomComposer({
       }}
     >
       {canAddress.length > 0 && (
+        <div className={styles.toLine}>
         <div className={styles.toRow} role="group" aria-label={t("rooms.composer.to")} data-testid="room-to">
           <span className={styles.toLabel} aria-hidden="true">
             {t("rooms.composer.to")}
@@ -357,6 +363,17 @@ export function RoomComposer({
               );
             })
           )}
+        </div>
+        <button
+          type="button"
+          className={styles.toChip}
+          aria-pressed={sendNow}
+          title={t("rooms.composer.sendNowTitle")}
+          onClick={() => onSendNow(!sendNow)}
+          data-testid="room-send-now"
+        >
+          {t("rooms.composer.sendNow")}
+        </button>
         </div>
       )}
       {(files.length > 0 || uploading > 0) && (

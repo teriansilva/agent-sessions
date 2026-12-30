@@ -787,3 +787,38 @@ test("a peer is a row of its own; End access asks first and ends its grant", asy
   await userEvent.click(within(dialog).getByRole("button", { name: "End access" }));
   await waitFor(() => expect(mocked.endRoomPeer).toHaveBeenCalledWith(RID, GRANT));
 });
+
+test("a long message shows its first lines, and Show all opens it; the newest arrives open", async () => {
+  const long = "A long letter. ".repeat(80);
+  open(room(), pageOf([msg(1, ME, long), msg(2, ME, "short"), msg(3, ME, `${long}!`)]));
+  const all = await screen.findByRole("button", { name: "Show all" });
+  expect(all).toHaveAttribute("aria-expanded", "false");
+  expect(screen.getAllByRole("button", { name: "Show less" })).toHaveLength(1); // the newest
+  await userEvent.click(all);
+  expect(screen.queryByRole("button", { name: "Show all" })).toBeNull();
+});
+
+test("a message to a bot that left is one sentence: no reason, no Send again", async () => {
+  const refused = disp({ state: "not_sent", reason: "guarded work can't run" });
+  const r = room({ dispatches: [refused] });
+  r.members[1].left = 5;
+  open(r, pageOf([msg(1, ME, "@pixel hello")], [refused]));
+  expect(await screen.findByText("pixel left the room before it got this message.")).toBeInTheDocument();
+  expect(screen.queryByText(/guarded work/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Send again" })).toBeNull();
+});
+
+test("Always send now is the room's setting: one press saves it for everyone", async () => {
+  open(room(), pageOf([]));
+  const box = await screen.findByTestId("room-send-now");
+  expect(box).toHaveAttribute("aria-pressed", "false");
+  mocked.patchRoom.mockResolvedValue(room({ send_now: true }));
+  await userEvent.click(box);
+  expect(mocked.patchRoom).toHaveBeenCalledWith(RID, { send_now: true });
+  await waitFor(() => expect(box).toHaveAttribute("aria-pressed", "true"));
+  // Off is never refused; a message handed over before it is named, not hidden.
+  mocked.patchRoom.mockResolvedValue({ ...room({ send_now: false }), on_the_way: 1 });
+  await userEvent.click(box);
+  expect(await screen.findByText(/One was already on its way and may still go in now/)).toBeInTheDocument();
+  expect(box).toHaveAttribute("aria-pressed", "false");
+});

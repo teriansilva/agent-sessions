@@ -154,6 +154,24 @@ Under your message you see what became of it for each bot you addressed:
 | **Failed** | The bot's turn ended without an answer. | Address the bot again in a new message, or open its session. |
 | **Stopped** | The bot's turn was stopped. | Address the bot again in a new message. |
 
+When a bot has left the room, its line says in one sentence that it did not get, or did not answer, the
+message. Long messages show their first lines; **Show all** opens them.
+
+### Always send now
+
+A message to a bot that is busy normally waits until the bot has finished. Turn on **Always send now**
+beside the bots above the message box, and it goes to the bot right away, as in a session. It is the
+room's setting, set by its host: it holds for you, for people on paired instances and for visitors.
+
+What happens to the work in progress depends on the agent. Codex takes the message into the turn that
+is running and answers both together. The other agents stop the running turn and take the new message
+next; the earlier message then shows **Stopped**, even if somebody else wrote it. A message still waits
+while sending it would stop the bot's background work. Bots that run on a paired instance are not
+affected.
+
+You can switch it off at any time. If a message was already on its way to a bot at that moment, it may
+still go in right away, and the room tells you so.
+
 BattleLab never sends a message a second time by itself. **Send again** is always your decision,
 and it is offered only where the bot did not get the message.
 

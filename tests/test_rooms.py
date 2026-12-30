@@ -1070,6 +1070,8 @@ def _before_v7(con: sqlite3.Connection) -> None:
     # v8 (#2866): read positions.
     con.execute("ALTER TABLE members DROP COLUMN seen")
     con.execute("ALTER TABLE members DROP COLUMN seen_at")
+    con.execute("ALTER TABLE rooms DROP COLUMN send_now")  # v9
+    con.execute("ALTER TABLE dispatches DROP COLUMN pushed")  # v9
     for stmt in (
         "ALTER TABLE rooms DROP COLUMN guardrails",
         "ALTER TABLE members DROP COLUMN guardrails",
