@@ -1992,7 +1992,7 @@ async def test_an_install_puts_the_run_limit_on_the_automation_outside_its_conse
         got = astore.get(row["id"])
         assert got["enabled"] and not got["needs_reapproval"]
         assert got["config"]["policy"].get("max_run_minutes") == minutes
-    for bad in (4, 241, True, "30"):
+    for bad in (0, 10**9, True, "30"):
         with pytest.raises(automations.AutomationError, match="max_run_minutes"):
             _set_limit(row["id"], bad)
 

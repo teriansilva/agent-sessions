@@ -193,6 +193,11 @@ export default function WebhookNew() {
                       {relayNote(relay)}
                     </p>
                   )}
+                  {w?.relay_full && (
+                    <p className={styles.hint} data-testid="webhook-relay-full">
+                      {t("webhooks.relayFull")}
+                    </p>
+                  )}
                 </dd>
               </dl>
               <SecretOnce

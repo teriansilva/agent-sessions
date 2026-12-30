@@ -31,23 +31,25 @@ a room (20) had no reason and are gone.
 
 ## Connections and webhooks
 
-The counts on paired instances (64) and HQ's standing instructions (20) had no reason and are gone.
+The counts on webhooks (100), paired instances (64) and HQ's standing instructions (20) had no reason and
+are gone.
 
 | Limit | Value | Where | Reason | Checked in / read by | Test | Verdict |
 |---|---|---|---|---|---|---|
-| Webhooks | 100 | `webhooks.WEBHOOKS_MAX` | None found | create. **Also the relay's list:** `webhook_relay._relayed_ids` cuts silently at 100, and the Home Free agent accepts at most 100 in one `hook_sync` | none | remove (P1) for an instance with its own address; through the relay only once the sync is paged |
+| Webhooks the BattleLab relay carries for one box (Home Free) | 100 | `webhook_relay.RELAYED_MAX`, `homefree/hooklink.REFS_MAX`; the relay's own quota | Safeguard: one relay for everybody, and a box registers its whole list again on every connection | the list the app sends; one past it works at its direct address and says why | `test_webhook_relay.py` | keep; the relay's operator sets it |
 | Rooms one paired instance is in | 200 | `federation/store.ROOM_GRANTS_PER_PEER_MAX` | None found; the guest's build refuses a longer list | inviting | not checked | P5, with the paged list it needs |
 | Accounts per agent | 5 | `agent_account_store.MAX_ACCOUNTS` | Written: it bounds how often accounts are checked; "the operator expects two or three" | adding an account | `test_agent_account_store.py` | decide in P5: space the checks out instead |
 
 ## Automations and missions
 
+The operator picks these for each automation: how often, how many runs a day, how many at once, how
+many failures, how long. The old ceilings (every 5 minutes, 288, 3, 20 and 240 minutes) had no reason
+beyond a day of 5-minute runs; they are now where the wizard says what a value costs
+(`automations.WARN`). The defaults stay: 48 runs a day, one at a time, a pause after 3 failures. The
+limit of 200 automations had no reason and is gone.
+
 | Limit | Value | Where | Reason | Checked in / read by | Test | Verdict |
 |---|---|---|---|---|---|---|
-| Shortest interval | 5 min | `automations.INTERVAL_MIN_MINUTES` | Written (#1201): a tight schedule burns the agent's quota | saving | `test_automations.py` | setting: warn below 5 min (P3) |
-| Runs a day | 48, at most 288 | `automations.MAX_RUNS_PER_DAY_*` | The default has the same reason; the ceiling is one run every 5 minutes | saving; the claim, in one transaction | `test_automations.py` | keep the default, drop the ceiling (P3) |
-| Runs at once | 1; 2 when overlapping is allowed, at most 3 | `automations.MAX_CONCURRENT_MAX` | "A small cap" (#1201); no number was reasoned. The session limit already bounds the host | saving; the claim | `test_automation_queue.py` | keep the default, drop the ceiling (P3) |
-| Minutes a run may take | optional, 5 to 240 | `automations.MAX_RUN_MINUTES_*` | None found for the ceiling. No value already means no limit | saving; the sweep | `test_automation_blocks.py` covers a value, not the ceiling | drop the ceiling (P3) |
-| Failures before it pauses | 3, at most 20 | `automations.PAUSE_AFTER_FAILURES_*` | The default has a reason (stop a broken loop); the ceiling has none | saving; settling a run | `test_automations.py` | keep the default, drop the ceiling (P3) |
 | Mission steps at once | 2, at most 8 | `missions.STEP_CONCURRENCY*` | Written: a resource guard, never a security control (D-1581-4). Set only by an environment variable; a control in Settings was promised in #1581 and is still open | claiming a step | `test_mission_steps.py` | setting in the app, no ceiling (P3) |
 
 Raising how often, how many at once, how many a day or how many failures keeps needing fresh consent

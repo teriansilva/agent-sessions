@@ -1,5 +1,6 @@
 {
   "relayNote": "Über {relay, select, own {das Relay} other {das BattleLab-Relay}}: Es leitet jede Zustellung an diese Box weiter und sieht ihren Inhalt unterwegs. Es speichert ihn nie und hat kein Geheimnis, daher kann es keine Zustellung fälschen.",
+  "relayFull": "Diese Adresse führt direkt zu deiner Box und funktioniert nur, wenn der Absender sie öffnen kann. Das Relay leitet für diese Box schon so viele Webhooks weiter, wie es kann. Lösche einen, den du nicht brauchst, dann bekommt der nächste eine öffentliche Adresse.",
   "noDelivery": "noch keine Zustellung",
   "waiting": "wartet auf erste Zustellung",
   "receiving": "empfängt",

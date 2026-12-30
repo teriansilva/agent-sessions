@@ -46,6 +46,7 @@ import type {
   RunArg,
   RunEnv,
   RunOutputType,
+  AutomationWarnAt,
 } from "../types/automations";
 import type { FlowTrigger } from "../types/automationFlow";
 import type { Session, Template } from "../types/api";
@@ -2008,6 +2009,32 @@ export function deliveryChecks(
           }),
         );
     }
+  return out;
+}
+
+/** What an unusual schedule or limit costs, said beside the field and again in the review. Never
+ *  holds a step: the operator decides (#2994). */
+export function limitWarnings(
+  f: EditorForm,
+  at: AutomationWarnAt | undefined,
+): Record<"when" | "limits", string[]> {
+  const out = { when: [] as string[], limits: [] as string[] };
+  if (!at) return out; // a server from before the warnings
+  const every =
+    f.triggerKind === "schedule" && f.cadenceKind === "interval" && f.every > 0
+      ? f.every * (f.unit === "hours" ? 60 : 1)
+      : null;
+  if (every !== null && every < at.interval_minutes)
+    out.when.push(t("automationForm.warn.interval", { count: every, n: String(every) }));
+  const slots = every === null ? 0 : Math.floor(1440 / every);
+  if (slots > f.maxRunsPerDay)
+    out.limits.push(t("automationForm.warn.capped", { slots: String(slots), perDay: String(f.maxRunsPerDay) }));
+  if (f.maxRunsPerDay > at.runs_per_day)
+    out.limits.push(t("automationForm.warn.perDay", { n: String(f.maxRunsPerDay) }));
+  if (f.concurrency === "allow" && f.maxConcurrent > at.concurrent)
+    out.limits.push(t("automationForm.warn.concurrent", { n: String(f.maxConcurrent) }));
+  if (f.pauseAfterFailures > at.failures)
+    out.limits.push(t("automationForm.warn.failures", { n: String(f.pauseAfterFailures) }));
   return out;
 }
 

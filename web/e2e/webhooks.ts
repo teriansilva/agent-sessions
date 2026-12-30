@@ -18,6 +18,8 @@ export interface FakeHook {
   name: string;
   revision: number;
   path: string;
+  /** One webhook's own read only: the relay carries no more for this box (#2994). */
+  relay_full?: boolean;
   legacy_automation: string | null;
   pickable: boolean;
   secret_set: boolean;

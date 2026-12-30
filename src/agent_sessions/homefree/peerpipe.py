@@ -61,7 +61,8 @@ REQUEST_MAX = 1024
 #: An ``artifact_put`` request carries a manifest (#2190): its own, larger bound, still checked
 #: before a byte is allocated. Every other op is held to REQUEST_MAX after parsing.
 ARTIFACT_REQUEST_MAX = 256 * 1024
-#: A webhook request (#2221 P1b): `hook_sync` lists up to 100 webhook ids (plus `gen`).
+#: A webhook request (#2221 P1b): `hook_sync` lists the relayed webhook ids, at most
+#: `hooklink.REFS_MAX` (plus `gen`).
 HOOK_REQUEST_MAX = 8 * 1024
 #: One pipe frame. The federation channel caps its own frames far below this; the pipe only
 #: needs a bound of its own, and it does not interpret what it carries.

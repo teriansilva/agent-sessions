@@ -54,10 +54,10 @@ BUSY_TIMEOUT_MS = 5000
 #: Run history bounds (retention prunes runs only).
 #: At least the daily cap's maximum, so pruning can never make room under a cap (#1201 review).
 RUNS_KEEP_PER_AUTOMATION = 300
+RUNS_KEEP_FLOOR = 288
 #: Runs this recent are never pruned: the daily cap counts them (a local day is ≤ 25 h).
 RUNS_PROTECTED_S = 26 * 3600
 RUNS_MAX_AGE_S = 90 * 86400
-AUTOMATIONS_MAX = 200
 
 #: Outcomes, and the class each one shows as on the success strip (worst of a day wins).
 OUTCOME_CLASS = {
@@ -1038,16 +1038,6 @@ def create(
                 ),
                 status=409,
             )
-        n = con.execute("SELECT COUNT(*) FROM automations").fetchone()[0]
-        if n >= AUTOMATIONS_MAX:
-            raise StoreError(
-                said(
-                    f"at most {AUTOMATIONS_MAX} automations",
-                    "errorsAutomations.store.tooMany",
-                    automationsMax=AUTOMATIONS_MAX,
-                ),
-                status=409,
-            )
         con.execute(
             "INSERT INTO automations (id, name, config, pins, revision, made_from, created_at, "
             "updated_at) VALUES (?,?,?,?,1,?,?,?)",
@@ -1268,6 +1258,14 @@ def activity_reader():
 def watermark(aid: str) -> dict | None:
     with activity_reader() as reader:
         return reader.watermark(aid)
+
+
+def watermarks() -> dict[str, dict]:
+    """Every automation's :func:`watermark`, in one read, for the scheduler's look at all of them.
+    It may be a moment old: the claim re-reads the row's own inside its transaction."""
+    with _read() as con:
+        rows = con.execute("SELECT * FROM automation_watermarks").fetchall()
+    return {r["automation_id"]: dict(r) for r in rows}
 
 
 # ---- the claim ----------------------------------------------------------------------------------
@@ -2991,8 +2989,9 @@ def prune_runs(
     """Drop run HISTORY past its bounds. Claims and watermarks are never touched here, and
     neither is a run still waiting in the automation queue (#2422): it has not happened yet."""
     ts = time.time() if now is None else now
-    # Floors, not defaults: whatever a caller asks, the daily cap's evidence is never pruned.
-    keep = max(RUNS_KEEP_PER_AUTOMATION if keep is None else keep, model.MAX_RUNS_PER_DAY_MAX)
+    # A floor, not a default. The daily cap's own evidence is what `RUNS_PROTECTED_S` keeps, however
+    # many runs a day the operator allows (#2994).
+    keep = max(RUNS_KEEP_PER_AUTOMATION if keep is None else keep, RUNS_KEEP_FLOOR)
     max_age = RUNS_MAX_AGE_S if max_age_s is None else max_age_s
     with _tx() as con:
         doomed = [

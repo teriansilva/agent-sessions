@@ -36,7 +36,6 @@ from .error_text import said, said_around
 #: How long a rotated-out secret keeps verifying deliveries, so the sender can be updated.
 SECRET_OVERLAP_S = 24 * 3600
 UNSIGNED_WINDOW_S = 24 * 3600
-WEBHOOKS_MAX = 100
 NAME_MAX = 60
 #: Bounds on a delivery's recorded shape.
 SHAPE_MAX_PATHS = 200
@@ -194,15 +193,6 @@ def create(name: object, *, now: float | None = None) -> tuple[dict, str]:
     ts = time.time() if now is None else now
     clean = _name(name)
     with store._tx() as con:
-        if con.execute("SELECT COUNT(*) FROM webhooks").fetchone()[0] >= WEBHOOKS_MAX:
-            raise WebhookError(
-                said(
-                    f"at most {WEBHOOKS_MAX} webhooks",
-                    "errorsAutomations.webhooks.tooMany",
-                    webhooksMax=WEBHOOKS_MAX,
-                ),
-                409,
-            )
         wid = uuid.uuid4().hex[:16]
         con.execute(
             "INSERT INTO webhooks (id, name, revision, created_at, updated_at) "
@@ -306,6 +296,18 @@ def consumers(wid: str, *, include_disabled: bool = False) -> list[str]:
     return out
 
 
+def relay_ids(limit: int) -> list[str]:
+    """The webhooks the relay carries, at most ``limit``: those that have an address there keep it,
+    then the oldest."""
+    with store._read() as con:
+        rows = con.execute(
+            "SELECT id FROM webhooks WHERE legacy_automation IS NULL "
+            "ORDER BY relay_url IS NULL, created_at, id LIMIT ?",
+            (limit,),
+        ).fetchall()
+    return [r["id"] for r in rows]
+
+
 def set_relay(wid: str, public_id: str | None, url: str | None) -> None:
     """The webhook's address on the BattleLab relay (Home Free, #2221 P1b), or none."""
     if public_id is not None and not re.match(r"\A[a-z2-7]{26}\Z", public_id):
@@ -368,16 +370,15 @@ def note_unsigned(wid: str, *, now: float | None = None) -> int:
     return count
 
 
-def _public(r, ts: float, users: list[dict], *, detail: bool) -> dict:
-    with store._read() as con:
-        cur = con.execute(
-            "SELECT created_at FROM webhook_secrets WHERE webhook_id=? AND retire_at IS NULL",
-            (r["id"],),
-        ).fetchone()
-        old = con.execute(
-            "SELECT MAX(retire_at) FROM webhook_secrets WHERE webhook_id=? AND retire_at>?",
-            (r["id"], ts),
-        ).fetchone()[0]
+def _public(con, r, ts: float, users: list[dict], *, detail: bool) -> dict:
+    cur = con.execute(
+        "SELECT created_at FROM webhook_secrets WHERE webhook_id=? AND retire_at IS NULL",
+        (r["id"],),
+    ).fetchone()
+    old = con.execute(
+        "SELECT MAX(retire_at) FROM webhook_secrets WHERE webhook_id=? AND retire_at>?",
+        (r["id"], ts),
+    ).fetchone()[0]
     unsigned = 0
     if r["unsigned_since"] is not None and ts - float(r["unsigned_since"]) < UNSIGNED_WINDOW_S:
         unsigned = int(r["unsigned_count"])
@@ -415,18 +416,34 @@ def _users(wid: str) -> list[dict]:
     return [{"id": a, "name": names.get(a, a)} for a in consumers(wid, include_disabled=True)]
 
 
+def _users_of_all(rows: list) -> dict[str, list[dict]]:
+    """:func:`_users` for every webhook in ``rows``, reading the automations once."""
+    out: dict[str, list[dict]] = {r["id"]: [] for r in rows}
+    legacy = {r["legacy_automation"]: r["id"] for r in rows if r["legacy_automation"]}
+    picked = {r["id"] for r in rows if not r["legacy_automation"]}
+    for a in store.list_all():
+        user = {"id": a["id"], "name": a["name"]}
+        if a["id"] in legacy:
+            out[legacy[a["id"]]].append(user)
+        trig = (a.get("config") or {}).get("trigger") or {}
+        if trig.get("kind") == "webhook" and trig.get("webhook_id") in picked:
+            out[trig["webhook_id"]].append(user)
+    return out
+
+
 def get(wid: str, *, now: float | None = None) -> dict:
     ts = time.time() if now is None else now
+    users = _users(wid)
     with store._read() as con:
-        r = _row(con, wid)
-    return _public(r, ts, _users(wid), detail=True)
+        return _public(con, _row(con, wid), ts, users, detail=True)
 
 
 def list_all(*, now: float | None = None) -> list[dict]:
     ts = time.time() if now is None else now
     with store._read() as con:
         rows = con.execute("SELECT * FROM webhooks ORDER BY created_at").fetchall()
-    return [_public(r, ts, _users(r["id"]), detail=False) for r in rows]
+        users = _users_of_all(rows)
+        return [_public(con, r, ts, users[r["id"]], detail=False) for r in rows]
 
 
 def exists_pickable(wid: str) -> bool:

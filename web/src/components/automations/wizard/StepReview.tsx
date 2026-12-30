@@ -13,6 +13,7 @@ import {
   limitsWords,
   triggerWords,
   type EditorForm,
+  limitWarnings,
 } from "../../../lib/automations";
 import { said, type Said } from "../../../lib/i18n/said";
 import { useT } from "../../../lib/i18n/useT";
@@ -54,6 +55,7 @@ export function StepReview({
   const t = useT();
   const trigger = triggerWords(formTrigger(form));
   const events = eventsWords(form, presets);
+  const unusual = limitWarnings(form, list.limits.warn);
   return (
     <>
       {saved && (
@@ -136,7 +138,7 @@ export function StepReview({
         </p>
       </section>
 
-      <StepIssues problems={problems} testId="editor-problems" />
+      <StepIssues problems={problems} warnings={[...unusual.when, ...unusual.limits]} testId="editor-problems" />
       {error}
       {notice && (
         <div className={`${styles.notice} ${styles.noticeOk}`} role="status" data-testid="editor-notice">

@@ -41,10 +41,8 @@ export const ENGINES = [
 ];
 
 const LIMITS = {
-  interval_min_minutes: 5,
-  max_runs_per_day_max: 288,
-  max_concurrent_max: 3,
-  pause_after_failures_max: 20,
+  interval_min_minutes: 1,
+  warn: { interval_minutes: 5, runs_per_day: 288, concurrent: 3, failures: 20 },
   triggers: ["once", "schedule", "manual"],
   actions: ["start_mission", "start_session", "send_to_session"],
   autonomy: ["propose", "dispatch", "dispatch_auto_choose"],

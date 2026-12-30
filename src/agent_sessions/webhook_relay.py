@@ -50,6 +50,12 @@ RETRY_MIN_S = 60.0
 RETRY_MAX_S = 3600.0
 STARTUP_DELAY_S = 5.0
 ANSWER_MAX = 32 * 1024
+#: Webhooks the relay carries for one box. The relay's own quota (battlelab-cloud
+#: `hook_owner_quota`): it is one server for everybody, and a box registers its whole list again
+#: on every connection. The instance itself has no limit (#2994); a webhook past this one works at
+#: its direct address and says why (:func:`full`). The agent refuses a longer list
+#: (`homefree.hooklink.REFS_MAX`).
+RELAYED_MAX = 100
 
 
 class RelayError(Exception):
@@ -199,7 +205,15 @@ async def _ask_ordered(request: dict) -> dict:
 
 
 def _relayed_ids() -> list[str]:
-    return [w["id"] for w in webhooks.list_all() if w["pickable"]][: webhooks.WEBHOOKS_MAX]
+    return webhooks.relay_ids(RELAYED_MAX)
+
+
+def full(hook: dict) -> bool:
+    """Whether ``hook`` has no address on the relay because the relay carries no more for this
+    box."""
+    if not hook.get("pickable") or hook.get("relay_url") or not available():
+        return False
+    return hook["id"] not in webhooks.relay_ids(RELAYED_MAX)
 
 
 async def sync_all() -> dict:

@@ -186,9 +186,10 @@ class Scheduler:
         except Exception:  # noqa: BLE001 — the due checks below still run
             log.warning("automations: the queue's drain failed", exc_info=True)
         fired: list[dict] = []
+        marks = await asyncio.to_thread(store.watermarks)
         for row in await asyncio.to_thread(store.list_all):
             try:
-                run = await self._due(row, now)
+                run = await self._due(row, now, marks.get(row["id"]))
             except Exception:  # noqa: BLE001 — one automation's failure must not stop the rest
                 log.warning("automations: due check for %s failed", row["id"], exc_info=True)
                 continue
@@ -200,7 +201,7 @@ class Scheduler:
                 await asyncio.to_thread(store.prune_runs, now=now)
         return {"owner": True, "fired": fired}
 
-    async def _due(self, row: dict, now: float) -> dict | None:
+    async def _due(self, row: dict, now: float, mark: dict | None) -> dict | None:
         config = row["config"]
         if (
             config is None
@@ -215,7 +216,6 @@ class Scheduler:
         if expires is not None and now >= expires:
             return None
         if config["trigger"]["kind"] == "once":
-            mark = await asyncio.to_thread(store.watermark, row["id"])
             base = max(float(row["active_since"] or 0), float(mark["fire_at"]) if mark else 0.0)
             if model.next_slot(config["trigger"], base) is None:
                 return None
@@ -256,7 +256,6 @@ class Scheduler:
         trigger = config["trigger"]
         if trigger["kind"] not in ("once", "schedule"):
             return None
-        mark = await asyncio.to_thread(store.watermark, row["id"])
         base = max(
             float(row["active_since"] or row["consented_at"] or now),
             float(mark["fire_at"]) if mark else float("-inf"),

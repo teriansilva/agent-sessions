@@ -1,5 +1,6 @@
 {
   "relayNote": "Through {relay, select, own {the relay} other {the BattleLab relay}}: it forwards each delivery to this box and sees its contents in transit. It never stores them and has no secret, so it can't fake a delivery.",
+  "relayFull": "This address reaches your box directly, so it only works where the sender can open it. The relay already carries as many webhooks as it can for this box. Delete one you don't need and the next one gets a public address.",
   "noDelivery": "no delivery yet",
   "waiting": "waiting for first delivery",
   "receiving": "receiving",

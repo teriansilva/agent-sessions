@@ -75,6 +75,9 @@ relay passes each delivery straight on to your box, where the signature is check
 
 - The relay **sees what a delivery contains while passing it on** (unlike your sessions, which are
   end-to-end encrypted). It **doesn't store it** and has **no secret**, so it can't fake a delivery.
+- The relay carries **up to 100 webhooks** for one box. You can make more. They work at their direct
+  address, and their page says so. When you delete one that has a relay address, the next one gets
+  it within about a minute.
 - If your box is offline, the sender gets an error and can deliver again later. Forgejo has
   **Redeliver** for this.
 - Deleting a webhook removes its relay address first. If the relay can't confirm that, the webhook

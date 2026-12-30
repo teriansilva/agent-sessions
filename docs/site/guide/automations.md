@@ -16,7 +16,7 @@ you open them.
 Choose when it runs:
 
 - **On a schedule.** Once at a set time, every N minutes or hours, daily, weekly or monthly, in a
-  time zone you choose. Every 5 minutes is the shortest schedule. Runs missed while BattleLab was
+  time zone you choose. Every minute is the shortest schedule. Runs missed while BattleLab was
   down are collapsed into one catch-up run.
 - **When a webhook delivers.** Pick a webhook from **Workflows → Automations → Webhooks**, or choose
   **+ New webhook…** to make one. You come back to the wizard with your answers kept and the new
@@ -97,6 +97,12 @@ One line shows the limits, for example "one run at a time · at most 48 runs a d
 - the most runs per day;
 - how many failures in a row pause it;
 - a date it stops on.
+
+You decide how high these go, and you can have any number of automations. For unusual values
+(more often than every 5 minutes, more than 288 runs a day, more than 3 at once, more than 20
+failures) the step says what that costs. Often it is your agent's plan: each run that starts an
+agent uses it. Runs beyond the [session limit](/guide/settings) wait for a free slot. If the
+schedule comes up more often than the runs per day allow, the step says that too.
 
 ### 5. Review & enable
 

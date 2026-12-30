@@ -259,7 +259,6 @@
   "webhooks.revisionNumber": "revision muss eine Zahl sein",
   "webhooks.secretNotStored": "das Geheimnis konnte nicht gespeichert werden ({e})",
   "webhooks.tooLarge": "Anfrage zu groß",
-  "webhooks.tooMany": "höchstens {webhooksMax} Webhooks",
   "webhooks.usedByAutomation": "dieser Webhook wird von einer Automation benutzt; ändere zuerst diese",
   "writeMemory.memoryOff": "das Gedächtnis ist für dieses Projekt aus: Schalte es zuerst unter Bibliothek → Gedächtnis ein",
   "writeMemory.memoryUnchecked": "das Gedächtnis des Projekts kann gerade nicht geprüft werden ({e})",

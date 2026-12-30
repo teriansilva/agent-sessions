@@ -2334,10 +2334,7 @@ class Store:
         INSIDE the write transaction: if the row changed since (revoked by any process,
         re-paired, renamed), nothing is written and :class:`Conflict` is raised. So a revoke
         that succeeded is never undone by a pairing confirmed before it. The pairing flow
-        always passes it; ``None`` (no fence) is for callers with no earlier confirmation.
-
-        The peer cap counts every move INTO the trusted state, a new row and a revoked one
-        alike, in the same transaction."""
+        always passes it; ``None`` (no fence) is for callers with no earlier confirmation."""
         pid = identity.peer_id(public_key)
         name = clean_name(name, fallback=pid[:8])
         now = time.time()

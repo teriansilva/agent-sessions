@@ -2,11 +2,11 @@
  *  says is what is saved: the policy is always sent in full. */
 import { useState } from "react";
 
-import { blankForm, limitsWords } from "../../../lib/automations";
+import { blankForm, limitWarnings, limitsWords } from "../../../lib/automations";
 import { useT } from "../../../lib/i18n/useT";
 import type { AutomationList } from "../../../types/automations";
 import styles from "../automations.module.css";
-import { Fold, type StepProps } from "./bits";
+import { Fold, StepIssues, type StepProps } from "./bits";
 import { fromLocalInput, toLocalInput } from "./time";
 
 export function StepLimits({
@@ -32,6 +32,7 @@ export function StepLimits({
           ? t("automationWizard.limits.defaults", { words: limitsWords(form) })
           : t("automationWizard.limits.limits", { words: limitsWords(form) })}
       </p>
+      <StepIssues problems={[]} warnings={limitWarnings(form, list.limits.warn).limits} />
       <Fold summary={t("automationWizard.limits.change")} open={open} onToggle={setOpen} testId="limits-more">
         <div className={styles.fields}>
           <div className={styles.field}>
@@ -41,25 +42,33 @@ export function StepLimits({
             <select
               id={f("concurrency")}
               className={styles.control}
-              value={form.concurrency === "skip" ? "skip" : `allow-${form.maxConcurrent}`}
+              value={form.concurrency}
               onChange={(e) => {
-                const v = e.target.value;
-                update((x) =>
-                  v === "skip"
-                    ? { ...x, concurrency: "skip" }
-                    : { ...x, concurrency: "allow", maxConcurrent: Number(v.split("-")[1]) },
-                );
+                const v = e.target.value === "skip" ? "skip" : "allow";
+                update((x) => ({ ...x, concurrency: v }));
               }}
               data-testid="limit-concurrency"
             >
               <option value="skip">{t("automationWizard.limits.skip")}</option>
-              {Array.from({ length: list.limits.max_concurrent_max - 1 }, (_, i) => i + 2).map((n) => (
-                <option key={n} value={`allow-${n}`}>
-                  {t("automationWizard.limits.allow", { n: String(n) })}
-                </option>
-              ))}
+              <option value="allow">{t("automationWizard.limits.allow")}</option>
             </select>
           </div>
+          {form.concurrency === "allow" && (
+            <div className={styles.field}>
+              <label className={styles.label} htmlFor={f("at-once")}>
+                {t("automationWizard.limits.atOnce")}
+              </label>
+              <input
+                id={f("at-once")}
+                className={styles.control}
+                type="number"
+                min={1}
+                value={form.maxConcurrent}
+                onChange={(e) => set("maxConcurrent", Number(e.target.value))}
+                data-testid="limit-at-once"
+              />
+            </div>
+          )}
           <div className={styles.field}>
             <label className={styles.label} htmlFor={f("cap")}>
               {t("automationWizard.limits.perDay")}
@@ -69,7 +78,6 @@ export function StepLimits({
               className={styles.control}
               type="number"
               min={1}
-              max={list.limits.max_runs_per_day_max}
               value={form.maxRunsPerDay}
               onChange={(e) => set("maxRunsPerDay", Number(e.target.value))}
               data-testid="limit-per-day"
@@ -84,7 +92,6 @@ export function StepLimits({
               className={styles.control}
               type="number"
               min={1}
-              max={list.limits.pause_after_failures_max}
               value={form.pauseAfterFailures}
               onChange={(e) => set("pauseAfterFailures", Number(e.target.value))}
               data-testid="limit-pause"

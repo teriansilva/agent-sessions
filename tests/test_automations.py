@@ -226,10 +226,33 @@ def test_dst_repeated_local_time_runs_once():
     assert nxt[0] == "2026-10-26T02:30"
 
 
+def test_the_operator_picks_how_much_an_automation_may_do():
+    """#2994: the old ceilings are where the editor warns, never what the server refuses. Any raise
+    still widens what was consented to."""
+    policy = {
+        "concurrency": "allow",
+        "max_concurrent": 40,
+        "max_runs_per_day": 5000,
+        "pause_after_failures": 100,
+        "max_run_minutes": 1500,
+    }
+    got = model.validate_policy(policy)
+    assert {k: got[k] for k in policy} == policy
+    trig = model.validate_trigger(
+        {"kind": "schedule", "cadence": {"kind": "interval", "every": 1, "unit": "minutes"}}
+    )
+    t0 = datetime(2026, 5, 1, 12, 0, 20, tzinfo=UTC).timestamp()
+    assert model.next_slot(trig, t0)[1] == t0 + 40
+    for key in ("max_concurrent", "max_runs_per_day", "pause_after_failures", "max_run_minutes"):
+        for bad in (0, -1, 10**9, True, 1.5):
+            with pytest.raises(model.AutomationError, match="whole number"):
+                model.validate_policy({**policy, key: bad})
+
+
 def test_cadence_vocabulary_is_closed():
-    with pytest.raises(model.AutomationError, match="whole number from 5"):
+    with pytest.raises(model.AutomationError, match="whole number from 1"):
         model.validate_trigger(
-            {"kind": "schedule", "cadence": {"kind": "interval", "every": 4, "unit": "minutes"}}
+            {"kind": "schedule", "cadence": {"kind": "interval", "every": 0, "unit": "minutes"}}
         )
     with pytest.raises(model.AutomationError, match="no cron"):
         model.validate_trigger({"kind": "schedule", "cadence": {"kind": "*/5 * * * *"}})
@@ -1591,8 +1614,9 @@ def test_a_crash_after_the_mission_is_created_and_before_its_link(mission_env, m
 
 
 def test_retention_can_never_make_room_under_the_daily_cap(spawned):
-    aid = _made(_send_config(policy={"max_runs_per_day": 250}))
-    for i in range(250):
+    allowed = store.RUNS_KEEP_FLOOR + 50  # more than the history keeps by count (#2994)
+    aid = _made(_send_config(policy={"max_runs_per_day": allowed}))
+    for i in range(allowed):
         r = store.begin_run(aid, trigger="manual", slot=f"manual:{i}", fire_at=None)["run"]
         store.finish_run(r["id"], "ok")
     assert store.prune_runs(keep=0, max_age_s=0) == 0
@@ -1635,14 +1659,14 @@ def test_the_due_check_flags_a_repointed_project_without_firing(real_project, sp
     assert spawned == []
 
 
-def test_retention_keeps_at_least_the_daily_cap_maximum():
+def test_retention_keeps_at_least_its_floor():
     aid = _made(_send_config())
-    for i in range(model.MAX_RUNS_PER_DAY_MAX + 12):
+    for i in range(store.RUNS_KEEP_FLOOR + 12):
         r = store.begin_run(aid, trigger="manual", slot=f"manual:{i}", fire_at=None, now=1000.0 + i)
         store.finish_run(r["run"]["id"], "ok")
     later = time.time() + 2 * 86400  # all of them outside the protected window
     assert store.prune_runs(now=later, keep=0, max_age_s=1e12) == 12
-    assert store.list_runs(aid)["total"] == model.MAX_RUNS_PER_DAY_MAX
+    assert store.list_runs(aid)["total"] == store.RUNS_KEEP_FLOOR
 
 
 # ---- review round 2 (Hermes) ------------------------------------------------------------------

@@ -385,6 +385,16 @@ export interface UnattendedEngine {
   reason: string;
 }
 
+/** Where the editor starts to warn (`automations.WARN`). */
+export interface AutomationWarnAt {
+  /** Shorter than this many minutes. */
+  interval_minutes: number;
+  /** More than these. */
+  runs_per_day: number;
+  concurrent: number;
+  failures: number;
+}
+
 export interface AutomationList {
   automations: Automation[];
   /** Absent from a server that predates the editor's engine offer. */
@@ -394,9 +404,8 @@ export interface AutomationList {
   queue?: { length: number };
   limits: {
     interval_min_minutes: number;
-    max_runs_per_day_max: number;
-    max_concurrent_max: number;
-    pause_after_failures_max: number;
+    /** Past these the editor says what a value costs (#2994). Advice, never a limit. */
+    warn: AutomationWarnAt;
     triggers: string[];
     actions: string[];
     autonomy: string[];

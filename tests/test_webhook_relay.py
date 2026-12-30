@@ -662,3 +662,52 @@ def test_a_create_that_times_out_behind_an_older_sync_is_registered_by_the_next_
     assert listed is False and due is True  # the older sync didn't settle the newer revision
     assert new["id"] in refs and webhooks.get(new["id"])["relay_url"]
     assert webhook_relay._dirty is False
+
+
+def test_more_webhooks_than_the_relay_carries_work_directly_and_say_why(api, monkeypatch):
+    """#2994: an instance has any number of webhooks. The relay carries `RELAYED_MAX` of them: one
+    that has an address there keeps it, and one that has none says so instead of being cut in
+    silence."""
+    monkeypatch.setattr(webhook_relay, "RELAYED_MAX", 2)
+    monkeypatch.setattr(webhook_relay, "available", lambda: True)
+    asked: list = []
+
+    async def ask(request, timeout=60.0):
+        if request["op"] != "hook_sync":
+            return {"ok": True}
+        asked.append(request["refs"])
+        address = {"public_id": PUB, "url": f"https://{PUB}.hook.x/"}
+        return {"ok": True, "hooks": dict.fromkeys(request["refs"], address), "complete": True}
+
+    monkeypatch.setattr(webhook_relay, "_ask", ask)
+    a, b, c = (api.post("/api/webhooks", json={"name": n}).json()["webhook"] for n in "abc")
+    assert [bool(w["relay_url"]) for w in (a, b, c)] == [True, True, False]
+    assert [w["relay_full"] for w in (a, b, c)] == [False, False, True]
+    assert sorted(asked[-1]) == sorted([a["id"], b["id"]])
+    renamed = api.patch(f"/api/webhooks/{c['id']}", json={"name": "c2"}).json()
+    assert renamed["relay_full"] is True
+
+    assert api.delete(f"/api/webhooks/{a['id']}").status_code == 200
+    asyncio.run(webhook_relay.poll())  # the delete left a sync owed
+    now = api.get(f"/api/webhooks/{c['id']}").json()
+    assert now["relay_url"] and now["relay_full"] is False
+
+
+def test_without_a_relay_nothing_is_said_about_it(api, monkeypatch):
+    monkeypatch.setattr(webhook_relay, "RELAYED_MAX", 0)
+    monkeypatch.setattr(webhook_relay, "available", lambda: False)
+    made = api.post("/api/webhooks", json={"name": "a"}).json()["webhook"]
+    assert made["relay_url"] is None and made["relay_full"] is False
+
+
+def test_the_app_sends_no_longer_list_than_the_agent_takes():
+    from agent_sessions.homefree import peerpipe
+
+    assert webhook_relay.RELAYED_MAX == hooklink.REFS_MAX
+    refs = ["f" * 16] * hooklink.REFS_MAX
+    request = json.dumps({"op": "hook_sync", "refs": refs, "gen": hooklink.GEN_MAX})
+    assert len(request) <= peerpipe.HOOK_REQUEST_MAX
+    hooks = {
+        f"{i:016x}": {"public_id": PUB, "url": "https://" + "x" * 80} for i in range(len(refs))
+    }
+    assert len(json.dumps({"ok": True, "hooks": hooks})) <= webhook_relay.ANSWER_MAX

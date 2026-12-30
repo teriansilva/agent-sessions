@@ -512,3 +512,43 @@ test("captures each step of the wizard", async ({ page }, info) => {
   }
   await toStep(page, "Review and enable");
 });
+
+for (const theme of ["dark", "light"] as const) {
+  test(`unusual limits are allowed, with what they cost said beside them (#2994) · ${theme}`, async ({ page }, info) => {
+    const { fake } = await setup(page);
+    await page.goto(AUTOMATION_NEW_PATH);
+    await page.evaluate((v) => (document.documentElement.dataset.theme = v), theme);
+    await expect(page.getByTestId("step-warnings")).toHaveCount(0);
+    await page.getByTestId("cadence-kind").selectOption("interval-minutes");
+    await page.getByLabel("Every (minutes)").fill("1");
+    await expect(page.getByTestId("step-warnings")).toContainText("Every minute is a lot");
+    await page.screenshot({ path: info.outputPath(`when-${theme}.png`), fullPage: true });
+    await wizardNext(page);
+    await page.getByTestId("mission-project").selectOption(PROJECT.id);
+    await page.getByTestId("message-text").fill("Check the queue");
+    await wizardNext(page);
+    // The schedule fires more often than the daily limit allows: said, and Next is not held.
+    await expect(page.getByTestId("step-warnings")).toContainText("1440 times a day, but the limit is 48");
+    await page.getByTestId("limits-more").locator("summary").click();
+    await expect(page.getByTestId("limit-at-once")).toHaveCount(0);
+    await page.getByTestId("limit-concurrency").selectOption("allow");
+    await page.getByTestId("limit-at-once").fill("8");
+    await page.getByTestId("limit-per-day").fill("1440");
+    await page.getByTestId("limit-pause").fill("50");
+    const warnings = page.getByTestId("step-warnings").getByRole("listitem");
+    await expect(warnings).toHaveCount(3);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: info.outputPath(`limits-${theme}.png`), fullPage: true });
+    await wizardNext(page);
+    await expect(page.getByTestId("step-warnings").getByRole("listitem")).toHaveCount(4);
+    await page.getByLabel("Name", { exact: true }).fill("Watch the queue");
+    await page.getByTestId("editor-save").click();
+    await expect.poll(() => fake.requests.filter((r) => r.method === "POST").length).toBeGreaterThan(0);
+    const sent = fake.requests.find((r) => r.method === "POST")!.body as {
+      policy: Record<string, unknown>;
+      trigger: { cadence: Record<string, unknown> };
+    };
+    expect(sent.policy).toMatchObject({ concurrency: "allow", max_concurrent: 8, max_runs_per_day: 1440, pause_after_failures: 50 });
+    expect(sent.trigger.cadence).toMatchObject({ every: 1, unit: "minutes" });
+  });
+}

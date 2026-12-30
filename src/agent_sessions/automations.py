@@ -49,17 +49,18 @@ TEXT_MAX = 16000
 VALUE_MAX = 4000
 VALUES_MAX = 32
 
-INTERVAL_MIN_MINUTES = 5  # the cadence floor (#1201 §1)
+#: What a policy number may be at all: a value every form and store carries exactly, not a rule
+#: about how much an automation may do (#2994). The operator picks that, and consents to it.
+COUNT_BOUND = 1_000_000
+INTERVAL_MIN_MINUTES = 1  # the cadence's own unit; the loop looks every 30 s
 INTERVAL_MAX_MINUTES = 1440
 INTERVAL_MAX_HOURS = 168
 MAX_RUNS_PER_DAY_DEFAULT = 48
-MAX_RUNS_PER_DAY_MAX = 288
 PAUSE_AFTER_FAILURES_DEFAULT = 3
-PAUSE_AFTER_FAILURES_MAX = 20
-#: The bounds of a run's time limit, in minutes (#2653): the workflow gallery's own.
-MAX_RUN_MINUTES_MIN = 5
-MAX_RUN_MINUTES_MAX = 240
-MAX_CONCURRENT_MAX = 3  # "allow up to a small cap"
+#: Where the editor starts to say what a value costs (#2994). Never checked here: these are the old
+#: ceilings, kept as advice. A short interval uses the plan up fast; many runs a day or at once
+#: start as many agents; many failures let a broken automation go on.
+WARN = {"interval_minutes": 5, "runs_per_day": 288, "concurrent": 3, "failures": 20}
 EXPIRES_MAX = 253402300799  # 9999-12-31T23:59:59Z
 
 TRIGGER_KINDS = ("once", "schedule", "manual", "webhook")
@@ -684,7 +685,7 @@ def validate_policy(raw: object) -> dict:
             )
         max_concurrent = 1
     else:
-        max_concurrent = _int(p.get("max_concurrent", 2), "max_concurrent", 1, MAX_CONCURRENT_MAX)
+        max_concurrent = _int(p.get("max_concurrent", 2), "max_concurrent", 1, COUNT_BOUND)
     expires = p.get("expires_at")
     if expires is not None and (
         not isinstance(expires, int | float)
@@ -707,13 +708,13 @@ def validate_policy(raw: object) -> dict:
             p.get("max_runs_per_day", MAX_RUNS_PER_DAY_DEFAULT),
             "max_runs_per_day",
             1,
-            MAX_RUNS_PER_DAY_MAX,
+            COUNT_BOUND,
         ),
         "pause_after_failures": _int(
             p.get("pause_after_failures", PAUSE_AFTER_FAILURES_DEFAULT),
             "pause_after_failures",
             1,
-            PAUSE_AFTER_FAILURES_MAX,
+            COUNT_BOUND,
         ),
         "expires_at": float(expires) if expires is not None else None,
     }
@@ -722,9 +723,7 @@ def validate_policy(raw: object) -> dict:
     # (`scope_of` names the policy fields it covers): it starts nothing and reaches nothing, it
     # only ends a run, so setting it never asks for approval and never holds a running automation.
     if p.get("max_run_minutes") is not None:
-        out["max_run_minutes"] = _int(
-            p["max_run_minutes"], "max_run_minutes", MAX_RUN_MINUTES_MIN, MAX_RUN_MINUTES_MAX
-        )
+        out["max_run_minutes"] = _int(p["max_run_minutes"], "max_run_minutes", 1, COUNT_BOUND)
     return out
 
 

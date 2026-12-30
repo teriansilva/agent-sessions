@@ -90,6 +90,12 @@ def test_names_are_checked(name):
         webhooks.create(name)
 
 
+def test_there_is_no_limit_on_webhooks():
+    for i in range(105):
+        webhooks.create(f"w{i}")
+    assert len(webhooks.list_all()) == 105
+
+
 def test_a_review_loops_webhook_is_adopted_unchanged(monkeypatch, tmp_path):
     """#2202's per-automation webhook moves into the list as it was: same id, the same envelope
     (still decrypting under its original AAD), the same counters — and a re-run changes nothing."""
@@ -137,6 +143,18 @@ def test_a_review_loops_webhook_is_adopted_unchanged(monkeypatch, tmp_path):
     assert pub["path"] == f"/hooks/a/{aid}" and pub["unsigned_24h"] == 2
     assert pub["last_delivery_at"] == 123.0
     assert webhooks.consumers(aid, include_disabled=True) == [aid]
+    # The list reads every automation once; it must name the same users as one webhook's own read.
+    users = model.validate_config(
+        {
+            "name": "picks it",
+            "trigger": {"kind": "webhook", "webhook_id": (new := webhooks.create("new")[0]["id"])},
+            "action": {"kind": "tell_hq", "message": {"text": "x"}},
+        }
+    )
+    picks = store.create(users, model.compute_pins(users))["id"]
+    listed = {w["id"]: w["used_by"] for w in webhooks.list_all()}
+    assert listed == {w: webhooks.get(w)["used_by"] for w in (aid, new)}
+    assert listed[new] == [{"id": picks, "name": "picks it"}]
     with pytest.raises(webhooks.WebhookError, match="belongs to an automation"):
         webhooks.delete(aid)
     with store._read() as con:

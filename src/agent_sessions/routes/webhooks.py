@@ -56,6 +56,11 @@ async def _body(request: Request) -> dict:
     return body
 
 
+def _one(hook: dict) -> dict:
+    """One webhook as its own page shows it: with ``relay_full``, why it has no relay address."""
+    return {**hook, "relay_full": webhook_relay.full(hook)}
+
+
 def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
     async def _run(fn, *args, status: int = 200):
         try:
@@ -96,11 +101,15 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
                 pub = await asyncio.to_thread(webhooks.get, pub["id"])
             except (webhook_relay.RelayError, TimeoutError):
                 pass
+        try:
+            pub = await asyncio.to_thread(_one, pub)
+        except store.StoreError:
+            pass  # the webhook is made: its secret must still be shown, this once
         return _json({"webhook": pub, "secret": secret}, 201)
 
     @app.get(PREFIX + "/{wid}")
     async def get_webhook(wid: str, _user: str = Depends(logged_in)) -> JSONResponse:
-        return await _run(webhooks.get, wid)
+        return await _run(lambda: _one(webhooks.get(wid)))
 
     @app.patch(PREFIX + "/{wid}")
     async def rename_webhook(
@@ -125,14 +134,14 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
                 )
         except webhooks.WebhookError as e:
             return _err(e)
-        return await _run(lambda: webhooks.rename(wid, body.get("name"), expect_revision=rev))
+        return await _run(lambda: _one(webhooks.rename(wid, body.get("name"), expect_revision=rev)))
 
     @app.post(PREFIX + "/{wid}/rotate")
     async def rotate_webhook(
         wid: str, _user: str = Depends(logged_in), _csrf: None = Depends(csrf_guard)
     ) -> JSONResponse:
         return await _run(
-            lambda: {"secret": webhooks.rotate(wid), "webhook": webhooks.get(wid)}, status=201
+            lambda: {"secret": webhooks.rotate(wid), "webhook": _one(webhooks.get(wid))}, status=201
         )
 
     @app.delete(PREFIX + "/{wid}")

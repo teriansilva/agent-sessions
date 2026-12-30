@@ -67,6 +67,7 @@ RENEW_S = 24 * 3600
 #: The statuses passed back to the relay; anything else from the app is answered 404.
 #: 503: the app can't decide right now (#2479), which is not "no such webhook".
 PASS_STATUSES = frozenset({202, 404, 413, 429, 503})
+#: The relay's quota for one box; the app sends no more (`webhook_relay.RELAYED_MAX`).
 REFS_MAX = 100
 GEN_MAX = 2**63 - 1
 

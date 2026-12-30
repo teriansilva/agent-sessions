@@ -963,9 +963,7 @@ def _list() -> dict:
         },
         "limits": {
             "interval_min_minutes": model.INTERVAL_MIN_MINUTES,
-            "max_runs_per_day_max": model.MAX_RUNS_PER_DAY_MAX,
-            "max_concurrent_max": model.MAX_CONCURRENT_MAX,
-            "pause_after_failures_max": model.PAUSE_AFTER_FAILURES_MAX,
+            "warn": model.WARN,
             "triggers": list(model.TRIGGER_KINDS),
             "actions": list(model.ACTION_KINDS),
             "autonomy": list(model.AUTONOMY),

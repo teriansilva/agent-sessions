@@ -259,7 +259,6 @@
   "webhooks.revisionNumber": "revision must be a number",
   "webhooks.secretNotStored": "the secret could not be stored ({e})",
   "webhooks.tooLarge": "request too large",
-  "webhooks.tooMany": "at most {webhooksMax} webhooks",
   "webhooks.usedByAutomation": "this webhook is used by an automation; change that first",
   "writeMemory.memoryOff": "memory is off for that project: switch it on in Library → Memory first",
   "writeMemory.memoryUnchecked": "the project's memory can't be checked now ({e})",

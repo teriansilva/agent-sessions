@@ -381,3 +381,18 @@ for (const theme of ["dark", "light"] as const) {
     await shot("create");
   });
 }
+
+test("a webhook the relay has no room for says why it has only the direct address (#2994)", async ({
+  page,
+}, info) => {
+  await setup(page, [{ ...STATUS, relay_full: true }, SHOP]);
+  await page.goto(webhookPath(STATUS.id));
+  await expect(page.getByTestId("webhook-url")).toContainText(`/hooks/w/${STATUS.id}`);
+  await expect(page.getByTestId("webhook-relay-full")).toContainText("already carries as many webhooks as it can");
+  await animationsSettled(page);
+  await targetsAndOverflow(page, "main");
+  await page.screenshot({ path: info.outputPath("relay-full.png") });
+  await page.goto(webhookPath(SHOP.id));
+  await expect(page.getByTestId("webhook-url")).toBeVisible();
+  await expect(page.getByTestId("webhook-relay-full")).toHaveCount(0);
+});

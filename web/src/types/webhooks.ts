@@ -24,6 +24,9 @@ export interface Webhook {
   path: string;
   /** On a Home Free box: the webhook's public address on the BattleLab relay, or `null`. */
   relay_url?: string | null;
+  /** No relay address because the relay carries no more webhooks for this box (one webhook's own
+   *  read, never the list). */
+  relay_full?: boolean;
   /** A retired #2202 review loop's own webhook: its automation's id. `null` for a webhook from the
    *  list. */
   legacy_automation: string | null;

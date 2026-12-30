@@ -646,7 +646,6 @@ async def test_two_concurrent_drainers_start_each_run_once(world, monkeypatch):
     limits(monkeypatch, sessions=50)
     aid = _made(_config(world.folder))
     rids = _queued_rows(aid, 3, start=time.time() - 10)
-    monkeypatch.setattr(model, "MAX_CONCURRENT_MAX", 3)
     # Two drainers that do not share the process-local lock (a peer, or a lock bug).
     monkeypatch.setattr(automation_queue, "_lock", lambda: asyncio.Lock())
     await asyncio.gather(

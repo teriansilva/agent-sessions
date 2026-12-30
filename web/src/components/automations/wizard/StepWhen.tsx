@@ -11,11 +11,12 @@ import {
   triggerWords,
   withTrigger,
   type EditorForm,
+  limitWarnings,
 } from "../../../lib/automations";
 import type { Automation, AutomationList, Weekday } from "../../../types/automations";
 import type { Webhook } from "../../../types/webhooks";
 import styles from "../automations.module.css";
-import { Cards, TzField, type StepProps } from "./bits";
+import { Cards, StepIssues, TzField, type StepProps } from "./bits";
 
 type T = (id: string, values?: Record<string, unknown>) => string;
 
@@ -227,6 +228,7 @@ export function StepWhen({
         />
       )}
 
+      <StepIssues problems={[]} warnings={limitWarnings(form, list.limits.warn).when} />
       <p className={styles.callout} data-testid="trigger-callout">
         {when === "webhook"
           ? t("automationWizard.when.calloutWebhook")
@@ -234,7 +236,6 @@ export function StepWhen({
             ? t("automationWizard.when.calloutManual")
             : t("automationWizard.when.calloutSchedule", {
                 detail: draftTrigger.detail,
-                min: String(list.limits.interval_min_minutes),
                 product: brand.name,
               })}
       </p>
