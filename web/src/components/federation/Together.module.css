@@ -72,6 +72,34 @@
 .stripTool {
   flex: none;
 }
+/* The phone's one-line form: a long name and a long end give way, the line never wraps. */
+.stripLine,
+.stripLine .stripMain {
+  flex-wrap: nowrap;
+}
+.stripLine .stripMain {
+  gap: var(--sp-2);
+}
+.strip:has(> .stripLine) {
+  padding-block: 0;
+}
+.stripEnds {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The end stays whole: the name is what gives way first. */
+.stripLine .stripEnds {
+  flex-shrink: 0;
+  max-width: 75%;
+}
+.stripChevron {
+  flex: none;
+  margin-left: auto;
+  color: var(--text-2);
+}
 /* Threads of ENDED shares (#2062): read-only for seven days, so grey, and the line is text,
  * not a control (only its Notes button is). */
 .stripEnded {

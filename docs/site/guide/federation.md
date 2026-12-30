@@ -227,6 +227,8 @@ suggest*, *can send*, or *screen only* for a terminal) and until when.
   tell whether it was revoked or expired.
 - A line says when the other operator has the session open (*…'s operator is here*). The owner
   sees the same about you (*… is watching*). It is one yes or no, kept for 30 seconds.
+- On a phone, the owner's line about the share is folded: the instance, when the share ends, and
+  **Notes**, with a green dot while the other operator watches. Tap it for the rest.
 
 ### Suggesting and sending
 

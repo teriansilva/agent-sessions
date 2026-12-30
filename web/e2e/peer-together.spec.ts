@@ -192,6 +192,7 @@ test("the owner's strip says who is watching, by name only, and stops when the b
   });
   const pane = await ownerPane(page);
   const strip = pane.getByTestId("share-strip");
+  if (isMobile(page)) await strip.getByTestId("strip-toggle").click();
   await expect(strip).toContainText("Shared with");
   await expect(strip.getByTestId("peer-badge")).toHaveText("gpu-box");
   await expect(strip).toContainText("can send");
@@ -210,6 +211,42 @@ test("the owner's strip says who is watching, by name only, and stops when the b
   await expect(strip).toContainText("Shared with");
   await noHorizontalOverflow(page);
   if (isMobile(page)) await controlsAtLeast44(strip);
+});
+
+test("on a phone the strip is one line until it is tapped, and folds again", async ({ page }) => {
+  test.skip(!isMobile(page), "the one-line form is the phone's");
+  await setup(page, (f) => {
+    f.grants = [f.grant(GPU, { level: "send", expires_at: NOW() + 21 * 3600 + 38 * 60, peer_name: "benjamins battlelab" })];
+    f.watching.add(GRANT_1);
+  });
+  const pane = await ownerPane(page);
+  const strip = pane.getByTestId("share-strip");
+  const toggle = strip.getByTestId("strip-toggle");
+  const height = async () => (await strip.boundingBox())!.height;
+  await expect(strip.getByTestId("strip-watching")).toHaveText("benjamins battlelab is watching");
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(strip).toContainText(/ends in 21 h/);
+  // The name gives way, never the end.
+  expect(await strip.getByTestId("strip-ends").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  expect(await height()).toBeLessThanOrEqual(46); // one 44 px touch row and its hairline
+  await controlsAtLeast44(strip);
+  await noHorizontalOverflow(page);
+  // Notes stays one tap away.
+  await strip.getByTestId("strip-notes").click();
+  await expect(drawer(page).getByTestId("notes-title")).toHaveText("Notes with benjamins battlelab");
+  await drawer(page).getByRole("button", { name: "Close notes" }).click();
+
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(toggle).toBeFocused();
+  await expect(strip).toContainText("can send");
+  await expect(strip.getByTestId("strip-open")).toBeVisible();
+  await controlsAtLeast44(strip);
+  await noHorizontalOverflow(page);
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(toggle).toBeFocused();
+  expect(await height()).toBeLessThanOrEqual(46);
 });
 
 test("a session nobody is shared with has no strip", async ({ page }) => {
@@ -874,6 +911,7 @@ test("two grants on the owner: a thread per peer, and nothing typed crosses betw
   const strip = pane.getByTestId("share-strip");
   await expect(strip).toContainText("Shared with 2 instances");
   const rows = strip.getByTestId("strip-row");
+  if (isMobile(page)) await strip.getByTestId("strip-toggle").click(); // one line on a phone
   await expect(rows).toHaveCount(2);
   await expect(rows.nth(0)).toContainText("gpu-box");
   await expect(rows.nth(1)).toContainText("render-box");

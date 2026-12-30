@@ -1,4 +1,4 @@
-import { StickyNote } from "lucide-react";
+import { ChevronDown, ChevronUp, StickyNote } from "lucide-react";
 import { Suspense, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api } from "../../lib/api";
@@ -21,6 +21,7 @@ import {
   type StripRow,
 } from "../../lib/federationTogether";
 import { nowSeconds } from "../../lib/shareFormat";
+import { useIsMobile } from "../../lib/useIsMobile";
 import { Led } from "../hud/Meters";
 import { AnchoredMenu } from "../ui/AnchoredMenu";
 import btn from "../ui/actionButton.module.css";
@@ -48,6 +49,9 @@ const attempt = <T,>(call: () => Promise<T>): Promise<T> => Promise.resolve().th
  *  below the live rows, grey and read-only: one row, or one control with a picker for several.
  *  A bell link to such a thread opens it too.
  *
+ *  **On a phone it starts as one line**: the peer (or the count), the end and Notes, with a green
+ *  LED while somebody watches. Tapping the line lists the whole strip; the arrow folds it again.
+ *
  *  With no live grant and no ended thread it renders nothing. */
 export function ShareStrip({
   sessionKey,
@@ -70,6 +74,19 @@ export function ShareStrip({
   const [ended, setEnded] = useState<EndedThread[]>([]);
   const [now, setNow] = useState(nowSeconds);
   const [open, setOpen] = useState<boolean | null>(null);
+  const isMobile = useIsMobile();
+  // Folding swaps the control that was pressed for its counterpart: focus goes along with it.
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const refocus = useRef(false);
+  useLayoutEffect(() => {
+    if (!refocus.current) return;
+    refocus.current = false;
+    toggleRef.current?.focus({ preventScroll: true });
+  }, [open]);
+  const fold = (next: boolean) => {
+    refocus.current = true;
+    setOpen(next);
+  };
   const [notes, dispatch] = useReducer(notesReduce, notesInit);
   const [thread, setThread] = useState<{
     grantId: string;
@@ -139,8 +156,11 @@ export function ShareStrip({
     };
   }, [sessionKey, sharesOpen, threadOpen, ticket]);
 
-  const strip = stripState(grants, now, open);
+  const strip = stripState(grants, now, isMobile ? open === true : open);
   const rows = strip.rows;
+  // A phone's one-line form, for any number of grants, until the operator opens it.
+  const phoneLine = isMobile && open !== true && rows.length > 0;
+  const only = rows.length === 1 ? rows[0] : null;
 
   // A bell entry for a note names its grant (`?notes=<grant id>`): that thread opens, once.
   const [params, setParams] = useSearchParams();
@@ -239,17 +259,56 @@ export function ShareStrip({
     </div>
   );
 
+  // The phone line keeps Notes as an icon; its name is the accessible one.
+  const noteTool = phoneLine
+    ? `${btn.icon} ${btn.compact} ${styles.stripTool}`
+    : `${btn.ghost} ${btn.compact} ${styles.stripTool}`;
   const notesButton = (row: StripRow) => (
     <button
       type="button"
-      className={`${btn.ghost} ${btn.compact} ${styles.stripTool}`}
+      className={noteTool}
       aria-label={t("peers.notes.title", { name: row.peer })}
       data-testid="strip-notes"
       data-grant={row.grantId}
       onClick={(e) => setThread({ grantId: row.grantId, peer: row.peer, trigger: e.currentTarget })}
     >
-      <StickyNote size={13} aria-hidden="true" /> {t("peers.common.notes")}
+      <StickyNote size={13} aria-hidden="true" /> {!phoneLine && t("peers.common.notes")}
     </button>
+  );
+  const notesPicker = (
+    <AnchoredMenu
+      label={t("peers.strip.pick")}
+      trigger={
+        <>
+          <StickyNote size={13} aria-hidden="true" /> {!phoneLine && t("peers.common.notes")}
+        </>
+      }
+      triggerClassName={noteTool}
+      triggerTestId="strip-notes-pick"
+      menuTestId="strip-notes-picker"
+      focus="first-item"
+      portal
+      classes={{ wrap: styles.pickerWrap, panel: styles.pickerPanel, items: styles.pickerItems }}
+    >
+      {(close, trigger) =>
+        rows.map((row) => (
+          <button
+            key={row.grantId}
+            type="button"
+            role="menuitem"
+            className={menu.item}
+            data-grant={row.grantId}
+            onClick={() => {
+              close();
+              setThread({ grantId: row.grantId, peer: row.peer, trigger: trigger() });
+            }}
+          >
+            <PeerBadge name={row.peer} />
+            <span className={styles.pickerCount}>{noteCountWords(row.notes)}</span>
+          </button>
+        ))
+      }
+    </AnchoredMenu>
   );
   const watching = (row: StripRow) =>
     row.watching && (
@@ -263,7 +322,49 @@ export function ShareStrip({
     <>
       {rows.length > 0 && (
         <div className={styles.strip} role="note" aria-label={t("peers.strip.aria")} data-testid="share-strip">
-          {rows.length === 1 ? (
+          {phoneLine ? (
+            <div
+              className={`${styles.stripRow} ${styles.stripLine}`}
+              data-testid={only ? "strip-row" : undefined}
+              data-grant={only?.grantId}
+            >
+              <button
+                ref={toggleRef}
+                type="button"
+                className={styles.stripMain}
+                aria-expanded={false}
+                data-testid="strip-toggle"
+                onClick={() => fold(true)}
+              >
+                {rows.some((row) => row.watching) && (
+                  <span className={styles.state} data-testid="strip-watching">
+                    <Led tone="up" />
+                    <span className="sr-only">
+                      {rows
+                        .filter((row) => row.watching)
+                        .map((row) => watchingLine(row.peer))
+                        .join(", ")}
+                    </span>
+                  </span>
+                )}
+                {only ? (
+                  <>
+                    {rich(t("peers.strip.sharedWith", protect({ peer: only.peer })), [
+                      (s) => <span className="sr-only">{s}</span>,
+                      (s) => <PeerBadge name={s} />,
+                    ])}
+                    <span className={styles.stripEnds} data-testid="strip-ends">
+                      {only.until.text}
+                    </span>
+                  </>
+                ) : (
+                  <span className={styles.stripEnds}>{strip.summary}</span>
+                )}
+                <ChevronDown className={styles.stripChevron} size={16} aria-hidden="true" />
+              </button>
+              {only ? notesButton(only) : notesPicker}
+            </div>
+          ) : rows.length === 1 ? (
             <div className={styles.stripRow} data-testid="strip-row" data-grant={rows[0].grantId}>
               <button
                 type="button"
@@ -279,6 +380,19 @@ export function ShareStrip({
                   · {rows[0].access} · {rows[0].until.countdown ? <b>{rows[0].until.text}</b> : rows[0].until.text}
                 </span>
               </button>
+              {isMobile && (
+                <button
+                  ref={toggleRef}
+                  type="button"
+                  className={`${btn.icon} ${btn.compact} ${styles.stripTool}`}
+                  aria-expanded
+                  aria-label={t("peers.strip.hide")}
+                  data-testid="strip-toggle"
+                  onClick={() => fold(false)}
+                >
+                  <ChevronUp size={16} aria-hidden="true" />
+                </button>
+              )}
               {watching(rows[0])}
               {notesButton(rows[0])}
             </div>
@@ -293,52 +407,17 @@ export function ShareStrip({
                 >
                   {strip.summary}
                 </button>
-                {
-                  <button
-                    type="button"
-                    className={`${btn.ghost} ${btn.compact} ${styles.stripTool}`}
-                    aria-expanded={!strip.collapsed}
-                    data-testid="strip-toggle"
-                    onClick={() => setOpen(strip.collapsed)}
-                  >
-                    {strip.collapsed ? t("peers.strip.show") : t("peers.strip.hide")}
-                  </button>
-                }
-                {strip.collapsed && (
-                  <AnchoredMenu
-                    label={t("peers.strip.pick")}
-                    trigger={
-                      <>
-                        <StickyNote size={13} aria-hidden="true" /> {t("peers.common.notes")}
-                      </>
-                    }
-                    triggerClassName={`${btn.ghost} ${btn.compact} ${styles.stripTool}`}
-                    triggerTestId="strip-notes-pick"
-                    menuTestId="strip-notes-picker"
-                    focus="first-item"
-                    portal
-                    classes={{ wrap: styles.pickerWrap, panel: styles.pickerPanel, items: styles.pickerItems }}
-                  >
-                    {(close, trigger) =>
-                      rows.map((row) => (
-                        <button
-                          key={row.grantId}
-                          type="button"
-                          role="menuitem"
-                          className={menu.item}
-                          data-grant={row.grantId}
-                          onClick={() => {
-                            close();
-                            setThread({ grantId: row.grantId, peer: row.peer, trigger: trigger() });
-                          }}
-                        >
-                          <PeerBadge name={row.peer} />
-                          <span className={styles.pickerCount}>{noteCountWords(row.notes)}</span>
-                        </button>
-                      ))
-                    }
-                  </AnchoredMenu>
-                )}
+                <button
+                  ref={toggleRef}
+                  type="button"
+                  className={`${btn.ghost} ${btn.compact} ${styles.stripTool}`}
+                  aria-expanded={!strip.collapsed}
+                  data-testid="strip-toggle"
+                  onClick={() => fold(strip.collapsed)}
+                >
+                  {strip.collapsed ? t("peers.strip.show") : t("peers.strip.hide")}
+                </button>
+                {strip.collapsed && notesPicker}
               </div>
               {!strip.collapsed &&
                 rows.map((row) => (
@@ -357,7 +436,7 @@ export function ShareStrip({
           )}
         </div>
       )}
-      {endedStrip}
+      {!phoneLine && endedStrip}
       <Suspense fallback={null}>
         {thread && (
           <NotesDrawer
