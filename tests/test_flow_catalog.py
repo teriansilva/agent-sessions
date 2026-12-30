@@ -19,6 +19,7 @@ from agent_sessions import (
     engines,
     flow_catalog,
     mcp_registry,
+    model_grades,
     projects,
     specialists,
     specialists_store,
@@ -28,6 +29,7 @@ from agent_sessions.actions import manifest as mf
 from agent_sessions.actions import plugins, registry
 from agent_sessions.connectors import candidates
 from agent_sessions.connectors import store as connectors
+from agent_sessions.playbooks import schema
 from agent_sessions.routes import automations as routes
 from agent_sessions.routes import flows
 from test_connectors_messengers import (  # noqa: F401 — the fixture
@@ -51,7 +53,8 @@ def _read(pid: str | None = None) -> tuple[dict, dict]:
         assert set(n["now"]) | set(n["later"]) <= set(flow_catalog.ROLES)
         assert n["ready"] is (n["reason"] is None)
         assert n["reason"] is None or n["reason"] in flow_catalog.REASONS, n
-        assert bool(n["now"]) is (n["saves_as"] is not None), n["type"]
+        assert bool(set(n["now"]) - {"step"}) is (n["saves_as"] is not None), n["type"]
+        assert ("step" in n["now"]) is (n["step"] is not None), n["type"]
     for s in out["sources"]:
         assert s["reason"] is None or s["reason"] in flow_catalog.SOURCE_REASONS
     return by, {s["id"]: s for s in out["sources"]}
@@ -247,7 +250,38 @@ def test_a_specialist_says_why_it_cannot_work(monkeypatch):
         "specialist": {"specialist_id": ok["id"], "version": 1}
     }
     monkeypatch.setattr(engines.registry, "can_start", lambda p: False)
-    assert _read()[0][f"specialist:{ok['id']}"]["reason"] == "agent_unavailable"
+    n = _read()[0][f"specialist:{ok['id']}"]
+    assert n["reason"] == "agent_unavailable"
+    # A playbook names skills, never an agent: as a step it is still good (#3013).
+    assert n["step"]["reason"] is None and by[f"specialist:{gone['id']}"]["step"]["reason"] is None
+    assert by[f"specialist:{bare['id']}"]["step"]["reason"] == "skills_missing"
+    assert by[f"specialist:{old['id']}"]["step"]["reason"] == "archived"
+
+
+def test_the_kinds_of_step_are_the_ones_a_playbook_can_hold():
+    by, _ = _read()
+    kinds = [n for n in by.values() if n["source"] == "step"]
+    assert {n["step"]["actor"]["kind"] for n in kinds} == schema.ACTOR_KINDS
+    assert all(n["ready"] and n["step"]["reason"] is None for n in kinds)
+
+
+def test_a_specialist_as_a_step_is_its_skills_and_grade(monkeypatch):
+    lib = {f"s{i}": "r1" for i in range(12)}
+    monkeypatch.setattr(specialists, "library_revisions", lambda: dict(lib))
+    monkeypatch.setattr(engines.registry, "can_start", lambda p: p is not None)
+    skills = [{"id": k, "revision": "r1"} for k in lib]
+    most = specialists_store.create(_body(skills=skills[: schema.MAX_SKILLS]))
+    more = specialists_store.create(_body(title="Many", skills=skills))
+    model_grades.apply_patch({most["current"]["engine"]: {most["current"]["model"]: "strong"}})
+    by, _ = _read()
+    n = by[f"specialist:{most['id']}"]
+    assert n["step"] == {
+        "actor": {"kind": "agent"},
+        "role": {"skills": [s["id"] for s in skills[: schema.MAX_SKILLS]], "min_grade": "strong"},
+        "reason": None,
+    }
+    n = by[f"specialist:{more['id']}"]
+    assert n["ready"] and n["step"]["reason"] == "too_many_skills" and n["fix"]["id"] == more["id"]
 
 
 def test_a_specialist_whose_skills_cannot_be_checked_is_not_ready(monkeypatch):

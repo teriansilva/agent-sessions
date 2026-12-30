@@ -1120,7 +1120,7 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
     )
     # Library → Actions (#2248 P1): the action gallery, read-only, same login as automations.
     actions_routes.register(app, logged_in=_logged_in)
-    flows_routes.register(app, logged_in=_logged_in)
+    flows_routes.register(app, logged_in=_logged_in, csrf_guard=_csrf_guard)
     # Workflows (#2604): one-step setup over the automation, project and folder stores.
     workflows_routes.register(app, logged_in=_logged_in, csrf_guard=_csrf_guard, registry=registry)
     # The webhook addresses (#2221): NO cookie, CSRF or Origin — each delivery authenticates

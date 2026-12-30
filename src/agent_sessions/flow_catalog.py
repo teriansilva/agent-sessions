@@ -9,6 +9,11 @@ playbook or a specialist appears here because it exists.
 (``saves_as``). Saving and running go through that part's own checks, which this read never
 replaces. ``now`` holds the roles a flow can save today, ``later`` those that wait for format 6.
 
+**As a playbook's step** (#3013) a node carries ``step``: the actor and role the playbook would
+hold, and its own ``reason``, apart from ``ready`` (whether an automation could use it). A playbook
+names skills and a grade, never a specialist or an agent, so a specialist whose agent isn't
+installed here is still a good step.
+
 **Nothing is left out silently.** A part that can't be used is a node with ``ready: False`` and a
 closed ``reason``. A source that can't be read is reported as such and costs the others nothing.
 
@@ -58,6 +63,7 @@ REASONS = frozenset(
         "agent_missing",
         "agent_unavailable",
         "skills_missing",
+        "too_many_skills",  # more than a playbook's step may name
     }
 )
 
@@ -99,6 +105,7 @@ def _node(
     fix: dict | None = None,
     saves_as: dict | None = None,
     depends_on: list[str] | None = None,
+    step: dict | None = None,
     outside: bool = False,
 ) -> dict:
     """The one descriptor. ``op`` is a closed word of its owner's that the SPA names in the
@@ -122,13 +129,43 @@ def _node(
         "ready": reason is None,
         "reason": reason,
         "depends_on": depends_on or [],
-        "fix": fix if reason is not None else None,
+        "fix": fix if reason is not None or (step and step["reason"]) else None,
         "saves_as": saves_as if now else None,
+        "step": step,
         "outside": outside,
     }
 
 
 # ---- the sources --------------------------------------------------------------------------------
+
+
+def _step(actor: str, role: dict | None = None, reason: str | None = None) -> dict:
+    """What a playbook would hold for a node placed as its step."""
+    return {"actor": {"kind": actor}, "role": role, "reason": reason}
+
+
+def _steps(_pid: str | None) -> list[dict]:
+    """The kinds of step a playbook can hold."""
+    from .playbooks import schema
+
+    return [
+        _node(
+            "step",
+            kind,
+            "",
+            op=kind,
+            group="step",
+            icon="step",
+            now=("step",),
+            step=_step(kind, {"skills": []} if kind == schema.ACTOR_AGENT else None),
+        )
+        for kind in (
+            schema.ACTOR_AGENT,
+            schema.ACTOR_OPERATOR,
+            schema.ACTOR_EXTERNAL,
+            schema.ACTOR_NONE,
+        )
+    ]
 
 
 def _starts(_pid: str | None) -> list[dict]:
@@ -364,6 +401,30 @@ def _playbooks(pid: str | None) -> list[dict]:
     ]
 
 
+def _skills_reason(spec: dict, library: dict[str, str] | None) -> str | None:
+    skills = spec["current"].get("skills") or []
+    if skills and library is None:
+        return "unreadable"  # whether it still has them is unknown, and unknown is not ready
+    if any(s.get("id") not in library for s in skills):
+        return "skills_missing"
+    return None
+
+
+def _as_step(spec: dict, library: dict[str, str] | None, grades: dict) -> dict:
+    """The role this specialist fills: its skills and its grade, never its agent."""
+    from . import model_grades
+    from .playbooks import schema
+
+    cur = spec["current"]
+    skills = [s["id"] for s in cur.get("skills") or []]
+    grade = model_grades.grade_of(cur.get("engine", ""), cur.get("model"), grades)
+    reason = "archived" if spec.get("archived") else _skills_reason(spec, library)
+    if reason is None and len(skills) > schema.MAX_SKILLS:
+        reason = "too_many_skills"
+    role = {"skills": skills, **({"min_grade": grade} if grade else {})}
+    return _step(schema.ACTOR_AGENT, role, reason)
+
+
 def _specialist_reason(
     spec: dict, library: dict[str, str] | None, startable: Callable
 ) -> str | None:
@@ -373,16 +434,11 @@ def _specialist_reason(
     state = startable(cur.get("engine"))
     if state is not None:
         return state
-    skills = cur.get("skills") or []
-    if skills and library is None:
-        return "unreadable"  # whether it still has them is unknown, and unknown is not ready
-    if any(s.get("id") not in library for s in skills):
-        return "skills_missing"
-    return None
+    return _skills_reason(spec, library)
 
 
 def _specialists(_pid: str | None) -> list[dict]:
-    from . import engines, specialists, specialists_store
+    from . import engines, model_grades, specialists, specialists_store
 
     try:
         library = specialists.library_revisions()
@@ -399,6 +455,7 @@ def _specialists(_pid: str | None) -> list[dict]:
                 asked[engine] = None if engines.registry.can_start(prov) else "agent_unavailable"
         return asked[engine]
 
+    grades = model_grades.get()
     rows = {s["id"]: s for s in specialists_store.list_all()}
     out = []
     for sid in specialists_store.ids():
@@ -416,8 +473,7 @@ def _specialists(_pid: str | None) -> list[dict]:
                 sid,
                 cur["title"],
                 detail=cur.get("summary"),
-                now=("attach",),
-                later=("step",),
+                now=("attach", "step"),
                 inputs=[],
                 outputs=[],
                 reason=_specialist_reason(spec, library, startable),
@@ -425,6 +481,7 @@ def _specialists(_pid: str | None) -> list[dict]:
                     "action": "start_session",
                     "inputs": {"specialist": {"specialist_id": sid, "version": cur["version"]}},
                 },
+                step=_as_step(spec, library, grades),
                 **common,
             )
         )
@@ -434,6 +491,7 @@ def _specialists(_pid: str | None) -> list[dict]:
 #: Where nodes come from, in the order a palette lists them. A new source is a row here; a new PART
 #: of a source needs no change at all.
 SOURCES: dict[str, Callable[[str | None], list[dict]]] = {
+    "step": _steps,
     "start": _starts,
     "webhook": _webhooks,
     "action": _actions,

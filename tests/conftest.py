@@ -115,6 +115,7 @@ STORE_ENV_PATHS: dict[str, str] = {
     "AGENT_SESSIONS_SESSION_SKILLS": ".config/agent-sessions/session-skills.json",  # #2849
     "AGENT_SESSIONS_SESSION_DRIVER": ".config/agent-sessions/session-driver.json",  # #2397
     "AGENT_SESSIONS_CLUSTERS": ".config/agent-sessions/clusters.json",  # #1997
+    "AGENT_SESSIONS_FLOW_LAYOUTS": ".config/agent-sessions/flow-layouts.json",  # #3013
     "AGENT_SESSIONS_LINEAGE": ".config/agent-sessions/lineage.json",  # #2325
     # #2718: BattleLab's opencode plugin and the registry it writes. The plugin dir defaults to
     # `$XDG_CONFIG_HOME/opencode/plugin`; pinned anyway, so no test can install into a real one.
@@ -830,6 +831,7 @@ def _isolate_prefs(tmp_path, monkeypatch) -> None:
         ("AGENT_SESSIONS_SESSION_SKILLS", "session-skills.json"),  # #2849
         ("AGENT_SESSIONS_SESSION_DRIVER", "session-driver.json"),  # #2397: who drives a session
         ("AGENT_SESSIONS_CLUSTERS", "clusters.json"),  # #1997
+        ("AGENT_SESSIONS_FLOW_LAYOUTS", "flow-layouts.json"),  # #3013
         ("AGENT_SESSIONS_LINEAGE", "lineage.json"),  # #2325
         ("AGENT_SESSIONS_SESSION_INDEX", "session-index.db"),  # #2373
         ("AGENT_SESSIONS_VOICE_CALLBACKS", "voice-callbacks.json"),  # #2341 call me back
