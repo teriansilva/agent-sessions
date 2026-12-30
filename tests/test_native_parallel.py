@@ -175,7 +175,8 @@ async def test_failed_skip_start_can_retry_alongside_a_console(host, project, mo
         _, completed = await settle(key, turn)
         assert completed["reply"] == "echo:hello"
         methods = [f["frame"].get("method") for f in frames(project)]
-        assert methods.count("thread/start") == 1 and methods.count("thread/resume") == 1
+        # The first generation took no message, so Codex stored no thread to resume.
+        assert methods.count("thread/start") == 2 and methods.count("thread/resume") == 0
         await runtime.stop(key)
 
 

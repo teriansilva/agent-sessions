@@ -265,6 +265,10 @@ already have instead of starting another copy.
 
 ## Organising the list
 
+On a desktop, the button at the top right of the list closes it to a narrow strip on the left. The
+strip opens the list again or starts a new session. On a phone, the button beside the logo opens
+the list.
+
 Titles, project assignment, favourites and archive state all live in BattleLab's own metadata
 sidecar, keyed by the engine-qualified id — never in the engine's store. Favourited (`sticky`)
 sessions pin to the top of the list. `POST /api/sessions/archive-older` bulk-archives everything

@@ -41,7 +41,8 @@ for (const [name, path] of ROUTES) {
 test("a session route still has its sidebar — the removal is Library-specific", async ({ page }) => {
   await mock(page);
   await page.goto(NEW_SESSION_PATH);
-  await expect(page.locator("header .navToggle")).toHaveCount(1);
+  // A desktop's list carries its own button; a phone's is in the top bar.
+  await expect(page.locator('header .navToggle, [data-testid="list-close"]')).toHaveCount(1);
   if ((await page.locator("aside.sidebar").isHidden()) && (await page.locator("header .navToggle").count())) {
     // On a phone the session list is the off-canvas drawer: open it to see it.
     await page.locator("header .navToggle").click();

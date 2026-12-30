@@ -63,7 +63,8 @@ export function RoomComposer({
   const t = useT();
   const [text, setText] = useState("");
   const [caret, setCaret] = useState(0);
-  /** The bots picked in the To row (member ids). They stay picked for the next message. */
+  /** The bots the next message goes to (member ids): picked in the To row, or named in the last
+   *  message. A follow-up without the `@name` used to reach nobody. */
   const [picked, setPicked] = useState<string[]>([]);
   const [files, setFiles] = useState<RoomFile[]>([]);
   const [uploading, setUploading] = useState(0);
@@ -140,10 +141,13 @@ export function RoomComposer({
     if ((!body && !sent.length) || sending || slots.current.inFlight > 0) return;
     // Only the picked ones: a bot the text names is addressed by the server from the text.
     const to = picked.filter((id) => canAddress.some((m) => m.id === id));
+    const asked = goesTo;
     const names = sent.map((f) => f.stored);
     // Recorded before it leaves, as typed, so a message that goes missing can be restored.
     const record = appendSent({ text: submitted, attachments: names, session: `room:${roomId}` });
     setHistory(readSent());
+    // Now, not when the answer arrives: a bot let go or picked while this one is on its way stays so.
+    setPicked((have) => [...have, ...asked.filter((id) => !have.includes(id))]);
     setSending(true);
     try {
       const out = await api.postRoomMessage(roomId, body, to, names);
@@ -151,6 +155,7 @@ export function RoomComposer({
       if (!alive.current) return;
       setHistory(readSent());
       onPosted(out);
+      if (!asked.length && canAddress.length) say(keep("rooms.composer.askedNobody"));
       // Clear only what was sent: text typed and files added while it was on its way stay.
       const now = draft.current;
       if (now === submitted) {

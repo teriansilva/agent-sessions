@@ -313,7 +313,7 @@ async def list_connectors(turn: TurnConnectors) -> tuple[dict, dict]:
                 "can_send": store.sendable(i, bundled),
                 "email": "sender" in i,
                 "folders": [f["name"] for f in i.get("folders") or []],
-                "files_into": store.filing_folders(i, bundled),
+                "can_file": store.writable(i, ("x",), bundled),
                 "account": store.account_shown(i),
                 "collections": [
                     {**c, "change": store.collection_open(i, c["path"], write=True)}
@@ -329,7 +329,7 @@ async def list_connectors(turn: TurnConnectors) -> tuple[dict, dict]:
         listed = await asyncio.to_thread(rows)
     except store.StoreUnreadable:
         raise Refused("refused: the connector store cannot be read", "store_unreadable") from None
-    named = any(r["category"] in ("mail", "calendar") or r["files_into"] for r in listed)
+    named = any(r["category"] in ("mail", "calendar") or r["can_file"] for r in listed)
     secrets = await asyncio.to_thread(_secrets) if named else []
     # A ref stays good while its connector is the same one at the same index: listing again used
     # to throw every ref away, and the next read was refused.
@@ -350,13 +350,8 @@ async def list_connectors(turn: TurnConnectors) -> tuple[dict, dict]:
         row["search_kinds"] = list(CATEGORY_KINDS.get(r["category"], ()))
         if r["category"] == "storage":
             row["root"] = turn.mint(n, "folder:")  # list it with connector_list
-            into = [
-                {"ref": turn.mint(n, f"folder:{f}/"), "path": f"/{f}"}
-                for f in r["files_into"]
-                if _clean(f, secrets)
-            ]
-            if into:  # propose_storage (#2875), in the account named here
-                row["files_into"] = into
+            if r["can_file"]:  # propose_storage (#2875), in the account named here
+                row["can_file"] = True
                 row["account"] = _guard(r["account"], 100, secrets)
         if r["category"] == "mail":
             row["folders"] = [
@@ -869,11 +864,49 @@ def sendable_now(listed: dict) -> dict:
 
 
 async def list_recipients(turn: TurnConnectors, args: dict) -> tuple[dict, dict]:
-    """The recipients the Commander allowed on one messenger, by index, for `propose_message`."""
+    """Whom HQ can write to on one messenger now, by index, for `propose_message` (#2494): the
+    saved recipients first, then every other chat or room the bot can use. A server that can't be
+    asked leaves the saved ones, and says so. Matrix comes in pages: ``next_offset`` asks for the
+    next, whose rows are added to this turn's, so every index given stays good. Mail has no list:
+    `propose_message` takes any address."""
+    from . import candidates
+
     idx, listed = _listed(turn, args)
     inst = await asyncio.to_thread(sendable_now, listed)
     secrets = await asyncio.to_thread(_secrets)
-    rows = [dict(r) for r in inst["recipients"]]
+    offset = args.get("offset", 0)
+    if not isinstance(offset, int) or isinstance(offset, bool) or not 0 <= offset <= 100_000:
+        raise Refused("refused: offset is the next_offset this tool returned", "bad_arguments")
+    held = turn.recipients.get(idx) if offset else None
+    rows = held if held is not None else [dict(r) for r in inst["recipients"]]
+    first = len(rows) if held is not None else 0
+    more: dict = {}
+    if "sender" in inst:
+        more["note"] = "saved addresses; propose_message also takes any other address"
+    else:
+        try:
+            live, after = await candidates.reachable(inst, offset)
+        except connector_http.ConnectorError as e:
+            more["note"] = f"only the saved ones: the server could not be asked now ({e.code})"
+        else:
+            blocked = {r["id"] for r in live if r.get("unavailable")}
+            known = {r["id"] for r in rows}
+            if held is None:  # a later page never moves an index HQ was given
+                rows = [r for r in rows if r["id"] not in blocked]
+            rows = rows + [
+                {k: r[k] for k in ("id", "label", "kind")}
+                for r in live
+                if r["id"] not in known | blocked
+            ]
+            cannot = [
+                {"label": _guard(r["label"], 100, secrets), "why": r["unavailable"]}
+                for r in live
+                if r.get("unavailable")
+            ]
+            if cannot:
+                more["cannot_use"] = cannot
+            if after is not None:
+                more["next_offset"] = after
     turn.recipients[idx] = rows
     shown = [
         {
@@ -884,5 +917,6 @@ async def list_recipients(turn: TurnConnectors, args: dict) -> tuple[dict, dict]
             **({"address": _guard(r["id"], 254, secrets)} if r["kind"] == store.EMAIL_KIND else {}),
         }
         for n, r in enumerate(rows)
+        if n >= first
     ]
-    return {"connector_index": idx, "recipients": shown}, {"count": len(shown)}
+    return {"connector_index": idx, "recipients": shown, **more}, {"count": len(shown)}

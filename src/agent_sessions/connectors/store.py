@@ -81,9 +81,8 @@ EMAIL_KEYS = frozenset({"sender"})
 #: lists them under. ``wake``: new mail there may wake HQ on its own.
 MAIL_KEYS = frozenset({"folders"})
 MAIL_FOLDERS_MAX = 20
-#: The folders of a storage connector HQ may file into (#2875), as paths in the account the current
-#: test signed in to. The key exists only once a folder was chosen, so a store without one is what
-#: an older build reads.
+#: The folders a storage connector was once limited to (#2875). Nothing reads or writes them any
+#: more: HQ files anywhere the account may. Still accepted, so a store that has them stays readable.
 WRITE_KEYS = frozenset({"write_folders"})
 #: The calendars and address books the Commander picked (#2881), ``[{path, name, kind, write}]``;
 #: ``path`` is ``calendars/<name on the server>`` or ``books/<…>`` in the tested account.
@@ -490,12 +489,7 @@ def _valid_messenger(inst: dict) -> bool:
         return False
     if len({r["id"] for r in rs}) != len(rs):
         return False
-    b = inst["bound"]
-    if b is not None and not (
-        isinstance(b, dict)
-        and set(b) == {"origin", "identity"}
-        and all(isinstance(v, str) and len(v) <= 300 for v in b.values())
-    ):
+    if inst["bound"] is not None and not _valid_binding(inst["bound"]):
         return False
     off = inst["send_off"]
     return off is None or (
@@ -619,6 +613,14 @@ def _valid_notify(inst: dict) -> bool:
     )
 
 
+def _valid_binding(b: object) -> bool:
+    return (
+        isinstance(b, dict)
+        and set(b) == {"origin", "identity"}
+        and all(isinstance(v, str) and len(v) <= 300 for v in b.values())
+    )
+
+
 def _valid_instance(inst: object) -> bool:
     # `account` (#1829) is present only on a `basic` connector, so a store holding none of them is
     # byte-for-byte what an older build reads.
@@ -629,6 +631,11 @@ def _valid_instance(inst: object) -> bool:
     notify = keys is not None and "notify" in keys and MESSENGER_KEYS <= keys
     if notify:
         keys = keys - {"notify"}
+    # Whom sending was switched on for (#2494): on a messenger only, from its first switch-on.
+    if keys is not None and "send_for" in keys and MESSENGER_KEYS <= keys:
+        if not _valid_binding(inst["send_for"]):
+            return False
+        keys = keys - {"send_for"}
     if keys not in (
         _INSTANCE_KEYS,
         _INSTANCE_KEYS | {"account"},
@@ -983,26 +990,17 @@ def writable(
     inst: dict, paths: tuple[str, ...], bundled: dict[str, manifest_mod.Manifest] | None = None
 ) -> bool:
     """Whether HQ may write at every one of ``paths`` now (#2875): approved (`kinds`), the adapter
-    writes, a token, the last successful test is of THIS generation, and each path lies INSIDE a
-    folder the Commander chose. A chosen folder, or one that holds a chosen one, is not: moving
-    it would move what was chosen.
-    Reading is its own switch."""
+    writes, and the connector is on (`readable`: one switch for reading and filing). Anywhere the
+    account itself may write; the Commander limits it with the account's rights on the server."""
     if not kinds.STORAGE_WRITE_APPROVED or not paths:
         return False
-    m = (bundled if bundled is not None else _bundled()).get(inst["manifest_id"])
-    chosen = inst.get("write_folders") or []
+    bundled = _bundled() if bundled is None else bundled
+    m = bundled.get(inst["manifest_id"])
     return (
         m is not None
         and m.adapter in kinds.STORAGE_WRITERS
-        and bool(inst["origin"])
-        and "token" in inst["envelopes"]
-        and tested_current(inst, bundled)
-        and all(
-            valid_path(p)
-            and any(p.startswith(f + "/") for f in chosen)
-            and not any(f"{f}/".startswith(p + "/") for f in chosen)
-            for p in paths
-        )
+        and readable(inst, bundled)
+        and all(p != "" and valid_path(p) for p in paths)
     )
 
 
@@ -1028,13 +1026,6 @@ def account_shown(inst: dict) -> str:
     return str(inst.get("account") or (inst["tested"] or {}).get("login") or "")
 
 
-def filing_folders(
-    inst: dict, bundled: dict[str, manifest_mod.Manifest] | None = None
-) -> list[str]:
-    """The folders HQ may file into now (#2875); [] while it may not."""
-    return [f for f in inst.get("write_folders") or [] if writable(inst, (f + "/x",), bundled)]
-
-
 def binding_current(inst: dict, bundled: dict[str, manifest_mod.Manifest] | None = None) -> bool:
     """The saved recipients were chosen for THIS bot at THIS origin (#1832): `bound` equals the
     current origin and the identity the current test named. A rotation of the same bot's token
@@ -1050,18 +1041,32 @@ def binding_current(inst: dict, bundled: dict[str, manifest_mod.Manifest] | None
 
 
 def sendable(inst: dict, bundled: dict[str, manifest_mod.Manifest] | None = None) -> bool:
-    """Whether HQ may propose (and, #1833, a tap may send) through this instance now: send
-    switched on, a current test, at least one recipient, and the recipients bound to this bot and
-    origin. A read-only connector is never sendable."""
+    """Whether HQ may send through this instance now (#2494): send switched on and a current test.
+    To any chat, room or address the account reaches (`may_reach`); the Commander limits that with
+    the account itself. A read-only connector is never sendable."""
     return (
         MESSENGER_KEYS <= set(inst)
         and bool(inst["enabled"].get("send"))
         and bool(inst["origin"])
         and "token" in inst["envelopes"]
-        and bool(inst["recipients"])
         and inst.get("sender", "-") != ""  # an email connector needs its From address (#1836)
-        and binding_current(inst, bundled)
+        and tested_current(inst, bundled)
     )
+
+
+def sendable_saved(inst: dict, bundled: dict[str, manifest_mod.Manifest] | None = None) -> bool:
+    """Whether an AUTOMATION may send through this instance now: `sendable`, and the saved
+    recipients, the only ones it may name, were chosen for this bot at this origin."""
+    return sendable(inst, bundled) and bool(inst["recipients"]) and binding_current(inst, bundled)
+
+
+def may_reach(inst: dict, recipient_id: object) -> bool:
+    """Whether ``recipient_id`` is one HQ may send to through this instance: one plain address for
+    mail, else an id in the shape the store holds. Whether the bot is really in that room is asked
+    of the server right before the send (`ask_messages._live_ineligible`)."""
+    if "sender" in inst:
+        return valid_address(recipient_id)
+    return isinstance(recipient_id, str) and RECIPIENT_ID_RE.fullmatch(recipient_id) is not None
 
 
 # ---- notify routes (#1841) ----------------------------------------------------------------------
@@ -1264,7 +1269,9 @@ def _public_messenger(
         "recipients_bound": current,
         "recipients_chosen_for": (inst["bound"] or {}).get("identity"),
         "send": bool(sendable(inst, bundled)),
-        "send_off": dict(inst["send_off"]) if inst["send_off"] else None,
+        "send_off": (
+            dict(inst["send_off"]) if inst["send_off"] and not inst["enabled"]["send"] else None
+        ),
         **_public_notify(inst, bundled, sources),
     }
 
@@ -1273,11 +1280,6 @@ def _public_folders(inst: dict) -> list[dict]:
     from .. import connector_imap
 
     return [{**f, "label": connector_imap.folder_shown(f["name"])} for f in inst["folders"]]
-
-
-def _writes_files(inst: dict, bundled: dict[str, manifest_mod.Manifest]) -> bool:
-    m = bundled.get(inst["manifest_id"])
-    return kinds.STORAGE_WRITE_APPROVED and m is not None and m.adapter in kinds.STORAGE_WRITERS
 
 
 def public(
@@ -1312,12 +1314,6 @@ def public(
                 "may_change": kinds.CALENDAR_WRITE_APPROVED,
             }
             if "collections" in inst
-            else {}
-        ),
-        # Only where writing is approved (#2875): its absence hides the whole section.
-        **(
-            {"write_folders": list(inst.get("write_folders") or [])}
-            if _writes_files(inst, bundled)
             else {}
         ),
         "created_at": inst["created_at"],
@@ -1545,9 +1541,6 @@ def patch(iid: str, body: dict) -> dict:
         if "folders" in inst and (origin_changed or account_changed):
             # Ticked in another mailbox (#2869): a folder of the same name here is no consent.
             inst["folders"] = []
-        if origin_changed or account_changed:
-            # Chosen in another account (#2875): a folder of the same name here is no consent.
-            inst.pop("write_folders", None)
         inst["generation"] += 1
         inst["credential_revision"] += 1
         inst["tested"] = None
@@ -1597,14 +1590,17 @@ def snapshot_for_test(iid: str) -> dict:
 
 
 def _rebind_check(doc: dict, inst: dict, now: float) -> None:
-    """After a passing test of a messenger (#1832): recipients chosen for another bot or origin
-    are no consent for this one. Sending is switched OFF in this same locked write, the reason is
-    kept on the instance, and only a fresh save of recipients re-binds them. The audit row is the
+    """After a passing test of a messenger (#1832): sending switched on for another bot or origin
+    is no consent for this one. It is switched OFF in this same locked write and the reason is kept
+    on the instance, at EVERY such change; only the Commander's switch turns it on again, for the
+    account as it is then (``send_for``, #2494). That is apart from the saved recipients' own
+    binding (``bound``), which automations and notifications need (`sendable_saved`). An instance
+    switched on before ``send_for`` existed was switched on for ``bound``. The audit row is the
     ordinary `disabled` one, so the store's audit trail keeps the shape older builds read."""
-    if not MESSENGER_KEYS <= set(inst) or inst["bound"] is None:
+    if not MESSENGER_KEYS <= set(inst):
         return
-    b, identity = inst["bound"], inst["tested"]["login"]
-    if b == {"origin": inst["origin"], "identity": identity}:
+    b, identity = inst.get("send_for") or inst["bound"], inst["tested"]["login"]
+    if b is None or b == {"origin": inst["origin"], "identity": identity}:
         return  # the same bot at the same origin: a token rotation keeps the consent
     reason = "origin_changed" if b["origin"] != inst["origin"] else "identity_changed"
     was = b["origin"] if reason == "origin_changed" else b["identity"]
@@ -1704,9 +1700,9 @@ def set_capability(iid: str, read: bool) -> dict:
 
 
 def set_send(iid: str, send: bool) -> dict:
-    """Switch sending on or off (#1832). Off always succeeds, at once. On needs everything
-    `sendable` needs except the switch itself: a current test, recipients, and recipients bound
-    to this bot and origin (a re-binding save after any change of either)."""
+    """Switch sending on or off (#1832). Off always succeeds, at once. On needs a
+    current test, and is for the account that test named (`_rebind_check`). No saved recipient is
+    needed: those are what automations and notifications may name."""
     if not isinstance(send, bool):
         raise Refused(
             said("send must be true or false", "errorsConnectors.store.sendTrueFalse"), "bad_body"
@@ -1728,23 +1724,8 @@ def set_send(iid: str, send: bool) -> dict:
                     ),
                     "needs_test",
                 )
-            if not inst["recipients"]:
-                raise Refused(
-                    said(
-                        "save at least one recipient first",
-                        "errorsConnectors.store.saveLeastOneRecipient",
-                    ),
-                    "needs_recipients",
-                )
-            if not binding_current(inst):
-                raise Refused(
-                    said(
-                        "the recipients were chosen for another bot or address; list and save them "
-                        "again first",
-                        "errorsConnectors.store.recipientsChosenListAgain",
-                    ),
-                    "recipients_unbound",
-                )
+            inst["send_for"] = {"origin": inst["origin"], "identity": inst["tested"]["login"]}
+            inst["send_off"] = None
         if inst["enabled"]["send"] != send:
             inst["enabled"]["send"] = send
             _audit(doc, "enabled" if send else "disabled", inst, now)
@@ -2002,79 +1983,6 @@ def set_folders(iid: str, rows: object, generation: object, listed: set[str]) ->
     return _mutate(apply)  # type: ignore[return-value]
 
 
-def set_write_folders(iid: str, paths: object, generation: object, listed: set[str]) -> dict:
-    """Save which folders HQ may file into (#2875). Each must be one the server just named
-    (``listed``, read at ``generation`` without this lock) or already chosen. The generation does
-    not move: `writable` is asked at every token fetch, so removing a folder counts at once."""
-    if not _int(generation):
-        raise Refused(
-            said(
-                "send the generation the page shows",
-                "errorsConnectors.store.sendGenerationPageShows",
-            ),
-            "bad_body",
-        )
-    if paths != [] and not _valid_write_folders(paths):
-        raise Refused(
-            said(
-                f"send at most {WRITE_FOLDERS_MAX} folders, each once",
-                "errorsConnectors.store.sendMostFoldersEach",
-                writeFoldersMax=WRITE_FOLDERS_MAX,
-            ),
-            "bad_body",
-        )
-    out = list(paths)  # type: ignore[call-overload]
-
-    def apply(doc: dict, now: float) -> dict:
-        inst = _find(doc, iid)
-        m = _bundled().get(inst["manifest_id"])
-        if m is None or m.adapter not in kinds.STORAGE_WRITERS:
-            raise Refused(
-                said(
-                    "this connector writes no files", "errorsConnectors.store.connectorWritesFiles"
-                ),
-                "bad_body",
-            )
-        if out and not kinds.STORAGE_WRITE_APPROVED:
-            raise Refused(
-                said(
-                    "writing files is not available yet",
-                    "errorsConnectors.store.writingFilesAvailableYet",
-                ),
-                "not_approved",
-            )
-        if inst["generation"] != generation:
-            raise Refused(
-                said(
-                    "the connector changed; look at it again",
-                    "errorsConnectors.store.connectorChangedLookAgain",
-                ),
-                "stale_candidates",
-            )
-        if out and not tested_current(inst):
-            raise Refused(
-                said("test this connector first", "errorsConnectors.store.testConnectorFirst"),
-                "needs_test",
-            )
-        known = listed | set(inst.get("write_folders") or [])
-        if any(p not in known for p in out):
-            raise Refused(
-                said(
-                    "that folder isn't in the account; reload the list",
-                    "errorsConnectors.store.folderAccountReloadList",
-                ),
-                "unknown_folder",
-            )
-        if out:
-            inst["write_folders"] = out
-        else:
-            inst.pop("write_folders", None)
-        _audit(doc, "changed", inst, now)
-        return dict(inst)
-
-    return _mutate(apply)  # type: ignore[return-value]
-
-
 def set_collections(iid: str, rows: object, generation: object, listed: dict[str, dict]) -> dict:
     """Save which calendars and address books HQ may read and change (#2881), as ``[{path,
     write}]``. Each must be one the server just named (``listed``, by path, read at ``generation``
@@ -2168,15 +2076,16 @@ def set_collections(iid: str, rows: object, generation: object, listed: dict[str
     return _mutate(apply)  # type: ignore[return-value]
 
 
-def take_send(iid: str, generation: int, recipient_id: str) -> None:
+def take_send(iid: str, generation: int, recipient_id: str, *, saved: bool = False) -> None:
     """Claim one send (#1833) under the store lock: the instance must still be sendable at
-    ``generation`` with ``recipient_id`` allowed, and fewer than `SEND_RATE_MAX` sends claimed in
-    the last `SEND_RATE_WINDOW_S`. The claim is recorded in the same write. Refused otherwise:
-    `stale` (changed, not sendable, recipient gone) or `rate_limited`."""
+    ``generation`` with ``recipient_id`` one it may reach (``saved``, an automation's send: one of
+    the saved recipients), and fewer than `SEND_RATE_MAX` sends claimed in the
+    last `SEND_RATE_WINDOW_S`. The claim is recorded in the same write. Refused otherwise: `stale`
+    (changed, not sendable, recipient gone) or `rate_limited`."""
 
     def apply(doc: dict, now: float) -> None:
         inst = _find(doc, iid)
-        if inst["generation"] != generation or not sendable(inst):
+        if inst["generation"] != generation or not (sendable_saved if saved else sendable)(inst):
             raise Refused(
                 said(
                     "the connector changed since this was proposed",
@@ -2184,7 +2093,8 @@ def take_send(iid: str, generation: int, recipient_id: str) -> None:
                 ),
                 "stale",
             )
-        if recipient_id not in {r["id"] for r in inst["recipients"]}:
+        allowed = recipient_id in _recipient_ids(inst) if saved else may_reach(inst, recipient_id)
+        if not allowed:
             raise Refused(
                 said(
                     "that recipient is no longer allowed",
@@ -2605,8 +2515,8 @@ def token_for(
             "stale",
         )
     if for_write:
-        # A write into storage (#2875), and the reads that check it, are fenced on the chosen
-        # folders NOW, never on reading: the paths are the ones the request names.
+        # A write into storage (#2875), and the reads that check it, are fenced on the
+        # connector's switch NOW; the paths are the ones the request names.
         if not writable(inst, for_write):
             raise Refused(
                 said("HQ may not file there now", "errorsConnectors.store.hqMayFileThere"),
@@ -2656,8 +2566,8 @@ def token_for(
                 why,
             )
     elif for_send:
-        # A SEND (#1833) is fenced on sending, never on reading: switched on, tested, recipients
-        # bound to this bot — checked at the last point before the request leaves.
+        # A SEND (#1833) is fenced on sending, never on reading: switched on and tested, checked
+        # at the last point before the request leaves.
         if not sendable(inst):
             raise Refused(
                 said(

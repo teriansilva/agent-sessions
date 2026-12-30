@@ -1,16 +1,17 @@
 """HQ proposes a message; the Commander taps Send (#1833, #1746 P2a, D7).
 
 ``propose_message`` stages a card (``ask_store`` proposal kind ``message``) and a sidecar entry:
-the connector, a recipient the Commander allowed (#1832, picked by the index `list_recipients`
-returned this turn), and the exact text. The card is what is SHOWN; the entry is what a tap sends,
-bound to the card by a keyed digest over instance, generation, recipient and text.
+the connector, a recipient its account reaches (#2494: picked by the index `list_recipients`
+returned this turn, or for mail a typed address), and the exact text. The card is what is SHOWN;
+the entry is what a tap sends, bound to the card by a keyed digest over instance,
+generation, recipient and text.
 
 **The tap** (``decide_locked``, under the conversation's decide lock, owned from the route):
 
 1. only a ``pending`` entry can be decided; any other state is returned as it is, so a second tap
    from another tab or worker never sends;
 2. re-checked: the binding (recomputed, and equal to the card's), the connector still sendable at
-   the card's generation, the recipient still allowed, the text still clean against the secrets
+   the card's generation, the recipient one it reaches, the text still clean against the secrets
    known NOW; any failure is ``stale`` and nothing is sent;
 3. the rate claim (`store.take_send`) is taken BEFORE ``deciding`` is written, so a crash between
    the two can only make the cap stricter;
@@ -141,10 +142,18 @@ async def stage(*, cid: str, turn_id: str, turn, args: dict, append_card) -> dic
     """Stage one message card. ``turn`` is this turn's `connectors.hq.TurnConnectors`."""
     idx, listed = connector_hq._listed(turn, args)
     rows = turn.recipients.get(idx)
-    if rows is None:
+    typed = args.get("address")
+    if typed is None and rows is None:
         raise Refused("refused: call list_recipients for this connector first", "unknown_recipient")
     ri = args.get("recipient_index")
-    if not isinstance(ri, int) or isinstance(ri, bool) or not 0 <= ri < len(rows):
+    if typed is not None:
+        if ri is not None:
+            raise Refused("give recipient_index or address, not both", "bad_arguments")
+        try:
+            address = connector_store.normalize_address(typed)
+        except connector_store.Refused as e:
+            raise Refused(f"refused: {e}", "bad_arguments") from None
+    elif not isinstance(ri, int) or isinstance(ri, bool) or not 0 <= ri < len(rows):
         raise Refused(
             "refused: use a recipient_index list_recipients returned in this turn",
             "unknown_recipient",
@@ -156,9 +165,15 @@ async def stage(*, cid: str, turn_id: str, turn, args: dict, append_card) -> dic
         inst = await asyncio.to_thread(connector_hq.sendable_now, listed)
     except connector_hq.Refused as e:
         raise Refused(str(e), e.code) from None
-    recipient = rows[ri]
-    if recipient["id"] not in {r["id"] for r in inst["recipients"]}:
-        raise Refused("refused: that recipient is no longer allowed", "unknown_recipient")
+    if typed is not None:
+        if "sender" not in inst:
+            raise Refused("refused: only an email connector takes an address", "bad_arguments")
+        saved = next((r for r in inst["recipients"] if r["id"] == address), None)
+        recipient = saved or {"id": address, "label": address, "kind": connector_store.EMAIL_KIND}
+    else:
+        recipient = rows[ri]
+    if not connector_store.may_reach(inst, recipient["id"]):
+        raise Refused("refused: that connector can't send there", "unknown_recipient")
     m = manifest_mod.bundled()[inst["manifest_id"]]
     text = normalize(raw)
     limit = kinds.SEND_MAX_CHARS.get(m.adapter, 0)
@@ -278,8 +293,8 @@ def precheck(cid: str, row: dict) -> str | None:
         return f"{row.get('connector') or 'the connector'} may not send now; nothing was sent"
     if inst["generation"] != row["generation"]:
         return f"{row.get('connector')} changed since this was proposed; nothing was sent"
-    if rec["id"] not in {r["id"] for r in inst["recipients"]}:
-        return f"{rec.get('label')} is no longer an allowed recipient; nothing was sent"
+    if not connector_store.may_reach(inst, rec["id"]):
+        return f"{rec.get('label')} is not one {row.get('connector')} can send to; nothing was sent"
     if (sender is not None) != ("sender" in inst):
         return "this message is not for that connector; nothing was sent"
     if sender is not None:
@@ -525,7 +540,7 @@ def _final_check(row: dict) -> connector_http.FinalCheck:
                 refuse("send_disabled")
             if inst["generation"] != row["generation"]:
                 refuse("connector_changed")
-            if rid not in {r["id"] for r in inst["recipients"]}:
+            if not connector_store.may_reach(inst, rid):
                 refuse("recipient_withdrawn")
             try:
                 clean = ask_store.guard_text(text, len(text)) == text

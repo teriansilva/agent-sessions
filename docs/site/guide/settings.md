@@ -331,9 +331,9 @@ link, `/settings/appearance#hq-contact`, also redirects here.
 - **Connectors** — the services [HQ uses](/guide/hq#connectors), including Forgejo, GitHub,
   Nextcloud, Calendar and contacts, Mailbox, Telegram, Matrix and Email. Each keeps its address, write-only credentials,
   test, read permission, recipient selection and messaging opt-in. A Mailbox also has the folders
-  [HQ may read](/guide/hq#mailbox), Nextcloud the folders
-  [HQ may file into](/guide/hq#nextcloud-filing), and Calendar and contacts the
-  [calendars and address books](/guide/hq#calendar). None is chosen at first. Changing the address requires the
+  [HQ may read](/guide/hq#mailbox), and Calendar and contacts the
+  [calendars and address books](/guide/hq#calendar). None is chosen at first. Into a
+  connected Nextcloud [HQ also files](/guide/hq#nextcloud-filing). Changing the address requires the
   token again; changing the bot's identity revokes the messaging opt-in.
 
 Autonomy changes save with the revision you loaded. A concurrent change reloads the latest policy

@@ -88,15 +88,18 @@ METHODS = {
     "telegram-bot": frozenset({"GET"}),
     "matrix-cs": frozenset({"GET"}),
 }
-#: The writes a storage kind may send (#2875), each with the header that makes the SERVER refuse to
-#: replace anything. A closed table: DELETE, COPY, PROPPATCH and every other method have no row, so
-#: nothing for a file can delete. A calendar entry or contact (#2881) is replaced or removed only
-#: under the version named in ``If-Match``, which its rows REQUIRE (`_write_once`).
+#: The writes a storage kind may send (#2875). A closed table: COPY, PROPPATCH and every other
+#: method have no row. What makes something new carries the header that makes the SERVER refuse to
+#: replace anything; what replaces or removes a file, a calendar entry or a contact (#2881) goes
+#: only under the version named in ``If-Match``, which those rows REQUIRE (`_write_once`). Nextcloud
+#: checks no version of a folder and its LOCK is a stub, so there is no row that deletes one.
 WRITES = {
     "nextcloud": {
         "upload": ("PUT", {"If-None-Match": "*"}),
         "mkdir": ("MKCOL", {}),
         "move": ("MOVE", {"Overwrite": "F"}),
+        "replace": ("PUT", {}),
+        "delete": ("DELETE", {}),
     },
     "caldav": {
         "add": ("PUT", {"If-None-Match": "*"}),
@@ -106,9 +109,9 @@ WRITES = {
 }
 #: Which steps carry bytes, which need a version, and the statuses that say it happened as meant.
 #: Any other 2xx would mean something else was replaced.
-_CARRIES = frozenset({"upload", "add", "change"})
-_NEEDS_VERSION = frozenset({"change", "remove"})
-_WRITTEN = {"change": frozenset({200, 204}), "remove": frozenset({200, 204})}
+_CARRIES = frozenset({"upload", "replace", "add", "change"})
+_NEEDS_VERSION = frozenset({"change", "remove", "replace", "delete"})
+_WRITTEN = dict.fromkeys(("change", "remove", "replace", "delete"), frozenset({200, 204}))
 #: An entity tag as it may stand in ``If-Match``: one strong or weak tag, nothing else.
 ETAG_RE = re.compile(r'(?:W/)?"[!#-~]{1,120}"')
 #: The PROPFIND bodies, fixed per kind and named by the adapter; it never supplies one.
@@ -124,13 +127,6 @@ PROPFIND_BODIES = {
             b'<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"'
             b' xmlns:oc="http://owncloud.org/ns"><d:prop>'
             b"<d:resourcetype/><d:getcontentlength/><d:getetag/><oc:fileid/>"
-            b"</d:prop></d:propfind>"
-        ),
-        # What the page that chooses folders shows of one (#2875): who else sees it.
-        "folders": (
-            b'<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"'
-            b' xmlns:oc="http://owncloud.org/ns"><d:prop>'
-            b"<d:resourcetype/><oc:permissions/><oc:share-types/>"
             b"</d:prop></d:propfind>"
         ),
     },
@@ -793,9 +789,9 @@ async def _write_once(
 
     The method and its precondition come from `WRITES`; an adapter names the step only. The
     binding's paths are checked against the request's (`_own_path`) and, at the token fetch,
-    against the folders chosen NOW (`store.writable`). ``gate`` is the caller's own last word, asked
-    after the name lookup and the token fetch, with nothing awaited before the request goes: what it
-    raises stops the write."""
+    against the connector's switch NOW (`store.writable`). ``gate`` is the caller's own last word,
+    asked after the name lookup and the token fetch, with nothing awaited before the request goes:
+    what it raises stops the write."""
     row = WRITES.get(bound.adapter, {}).get(op)
     pim = bound.adapter == "caldav"
     if row is None or not (bound.collection and bound.for_change if pim else bound.for_write):
@@ -847,6 +843,12 @@ async def _write_once(
                         "errorsConnectors.http.pathConnectorWrites",
                     ),
                 )
+    # Only a file is deleted: a folder would take along whatever was put into it since.
+    if op == "delete" and path.endswith("/"):
+        raise ConnectorError(
+            "refused",
+            said("not a write this connector does", "errorsConnectors.http.writeConnectorDoes"),
+        )
     url = f"{bound.origin}{path}"
     host = urlsplit(url).netloc
     try:

@@ -20,9 +20,9 @@ import {
   useRef,
   useState,
 } from "react";
-import { Link, NavLink, useLocation, useMatch, useNavigate } from "react-router-dom";
+import { Link, NavLink, useMatch, useNavigate } from "react-router-dom";
 import { useConfig } from "../../app/config";
-import { MAP_PATH, useMapWindows } from "../../app/workspaceWindows";
+import { useMapWindows } from "../../app/workspaceWindows";
 import { useSessionsStore } from "../../app/sessionsStore";
 import { useRemoteShares, useRemoteSharesStatus } from "../../app/remoteShares";
 import { searchRemoteShares } from "../../lib/federation";
@@ -61,6 +61,7 @@ import {
 } from "./Subagents";
 import { useSubagentMode, type SubagentMode } from "./subagentMode";
 import { FiltersBar } from "./Filters";
+import { useNewSessionLink } from "./newSessionLink";
 import { ScopeTags } from "./ScopeTags";
 import { RowMenu } from "./RowMenu";
 import { MatchSnippet, SearchNote } from "./SearchMatch";
@@ -643,32 +644,7 @@ export function SessionList({
   hidden = false,
 }: SessionListProps = {}) {
   const t = useT();
-  // Does "+ New session" hand its result back to the map? Only when a map is actually up and
-  // can host a window — the same single boolean the rows use, so the two entrances can never
-  // disagree about whether window mode is available.
-  const mapWindows = useMapWindows();
-  const newSessionReturnsToMap = mapWindows?.mapReady ?? false;
-  // On the map, "+ New session" opens the form OVER the map (#1648), so no window disconnects.
-  // Keyed on the ROUTE, not `mapReady`: a phone shows the map but cannot host a window, and it
-  // gets the sheet too. A modified click (new tab or window) keeps the link.
-  const onMap = useLocation().pathname === MAP_PATH;
-  const openNewSessionHere = (e: React.MouseEvent<HTMLAnchorElement>) => {
-    if (
-      !onMap ||
-      !mapWindows ||
-      e.button !== 0 ||
-      e.metaKey ||
-      e.ctrlKey ||
-      e.shiftKey ||
-      e.altKey
-    ) {
-      onNavigate?.();
-      return;
-    }
-    e.preventDefault();
-    onNavigate?.(); // a phone's drawer closes, as for any navigation
-    mapWindows.openNewSession(e.currentTarget);
-  };
+  const newSession = useNewSessionLink(onNavigate);
   const {
     sessions,
     total,
@@ -1062,9 +1038,9 @@ export function SessionList({
         `returnTo` idiom is the topbar Settings link's, reused rather than reinvented. */}
       <Link
         to={SESSIONS_PATH}
-        state={newSessionReturnsToMap ? { returnTo: MAP_PATH } : undefined}
+        state={newSession.state}
         className={`${styles.newBtn} shine`}
-        onClick={openNewSessionHere}
+        onClick={newSession.onClick}
       >
         <Plus size={16} />
         {t("sidebar.list.newSession")}

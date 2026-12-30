@@ -2310,7 +2310,13 @@ def _start_sync_admitted(
                     intent = native_ownership.lookup(record["session_key"], wait=True)
                     if intent is not None and intent.native_id is not None:
                         record["native_id"] = intent.native_id
-                if record["adapter"] == "codex-app-server" and record.get("native_id"):
+                if record.get("native_id") and _never_stored(
+                    prov, binding.source, session_id, record
+                ):
+                    source = native_ownership.source_identity(binding.source)
+                    if source is not None:
+                        _start_thread_over(session_id, record, source)
+                elif record["adapter"] in _ADOPTED and record.get("native_id"):
                     mode = "resume"
                 elif record["adapter"] == "claude-stream-json" and _claude_history_exists(
                     binding.source, record["native_id"]
@@ -2971,6 +2977,85 @@ def _claude_history_exists(source, native_id: str) -> bool:
     return root is not None and any(Path(root).glob(f"projects/*/{native_id}.jsonl"))
 
 
+def _never_stored(prov, source, session_id: str, record: dict) -> bool:
+    """Whether the agent holds nothing of this session's native history. Codex answers
+    `thread/start`, and Copilot `session/new`, with an id but store the conversation only with
+    its first turn, so a generation that ended before one (a model switch, a Stop, enabling Skip
+    permissions) leaves an id the CLI refuses to resume ("no rollout found", "Session … not
+    found"). opencode 1.x and 2.x store it at once; Claude's id is ours (`_claude_history_exists`).
+
+    Both must hold: no message in the journal may have reached the agent, and the store has no
+    conversation, live or archived, for the id. Anything unreadable answers False, and the resume
+    says what it finds. The caller has proved every generation gone."""
+    adapter, native_id = record["adapter"], record["native_id"]
+    if adapter not in ("codex-app-server", "copilot-acp"):
+        return False
+    try:
+        journal = native_journal.read(_journal_root(prov), session_id)
+        if any(
+            op.request.get("action") == "submit" and (op.ever_sent or op.handoff != "not_sent")
+            for op in journal.operations.values()
+        ):
+            return False
+        root = source.store_root()
+        if root is None:
+            return False
+        if adapter == "copilot-acp":
+            # Its directory exists from `session/new` on; the event log is the conversation.
+            return not any(
+                _stored(tree / native_id / "events.jsonl")
+                for tree in (Path(root), Path(root).parent / "session-state-archive")
+            )
+        for store in (Path(root), Path(root).parent / "archived_sessions"):
+            # os.walk with onerror, never a glob: a glob skips a directory it can't read.
+            for _, _, names in os.walk(store, onerror=_unreadable_store):
+                if any(name.startswith("rollout-") and native_id in name for name in names):
+                    return False
+    except (native_journal.JournalError, OSError):
+        return False
+    return True
+
+
+def _stored(path: Path) -> bool:
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def _unreadable_store(exc: OSError) -> None:
+    if not isinstance(exc, FileNotFoundError):  # no store yet: nothing was ever stored
+        raise exc
+
+
+def _start_thread_over(session_id: str, record: dict, source) -> None:
+    """Make a session whose thread was never stored an unbound creation again, so its next
+    generation starts a thread of its own (`unbind_unused`).
+
+    ``unstored`` on the record keeps that retryable: when this generation fails too (no login,
+    say), or a Stop discharges the reservation, the next message comes back here instead of
+    being refused as a creation that never completed. Reserving is an exact repeat while the row
+    exists. Ledger first: after a crash in between, the same steps run again as no-ops."""
+    with storage.locked("launch", wait=30):
+        native_ownership.reserve(
+            record["session_key"],
+            source,
+            operation_id=session_id,
+            request=dict(record["request"]),
+            owner_token=record["owner_token"],
+        )
+        if record.get("native_id") is not None:
+            native_ownership.unbind_unused(
+                record["session_key"],
+                operation_id=session_id,
+                owner_token=record["owner_token"],
+                native_id=record["native_id"],
+            )
+    record["native_id"], record["unstored"] = None, True
+    native_state.write_session(session_id, record)
+
+
 def _relaunch_sync(
     engine_id: str,
     session_id: str,
@@ -3108,7 +3193,7 @@ def _relaunch_sync_admitted(
             if intent is not None and intent.native_id is not None:
                 record["native_id"] = intent.native_id
                 native_state.write_session(session_id, record)
-        if record.get("native_id") is None:
+        if record.get("native_id") is None and record.get("unstored") is not True:
             raise NativeError(
                 409,
                 said(
@@ -3130,6 +3215,18 @@ def _relaunch_sync_admitted(
         ):
             # Claude writes no history until a first turn: --resume of an id it never wrote
             # fails, while --session-id of one it did collides. Ask the store, not the journal.
+            mode = "create"
+        elif record["native_id"] is None or _never_stored(prov, binding.source, session_id, record):
+            source = native_ownership.source_identity(binding.source)
+            if source is None:
+                raise NativeError(
+                    409,
+                    said(
+                        "the native source has no recognised history store",
+                        "errorsApiSessions.runtime.nativeSourceRecognisedHistory",
+                    ),
+                )
+            _start_thread_over(session_id, record, source)
             mode = "create"
         with _session_slot(record["session_key"]):
             if authority is None:

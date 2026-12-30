@@ -158,6 +158,11 @@ case to fit the argv model. See [`CLAUDE.md`](CLAUDE.md) for the other project i
 (engine-qualified identity, single-writer session lock, the PWA service-worker denylist, the auth
 model).
 
+## Product philosophy
+
+Maximum user autonomy, minimum necessary restrictions: [`docs/product-philosophy.md`](docs/product-philosophy.md).
+A PR that adds or keeps a restriction a user can run into says why it is needed.
+
 ## PR conventions
 
 - One logical change per PR; keep the diff scoped.

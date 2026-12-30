@@ -5,11 +5,10 @@ under the instance's origin.
 * ``PROPFIND Depth:1 /remote.php/dav/files/<id>/<path>/`` — a folder
 * ``GET /ocs/v2.php/search/providers/files/search?term=`` — search by name
 * ``PROPFIND Depth:0`` then ``GET /remote.php/dav/files/<id>/<path>`` — one text file
-* ``PROPFIND Depth:0`` and ``Depth:1`` for the page where the Commander chooses folders: names,
-  and whether others see a folder
-* writing, only inside folders the Commander chose (`store.writable`): ``PUT`` with
+* writing, anywhere the account may, while the connector is on (`store.writable`): ``PUT`` with
   ``If-None-Match: *``, ``MKCOL``, ``MOVE`` with ``Overwrite: F``, and the ``PROPFIND Depth:0`` and
-  ``GET`` that check them
+  ``GET`` that check them; ``PUT`` and ``DELETE`` of the exact version HQ saw (``If-Match``), and
+  ``DELETE`` of a folder nothing in changed since
 
 ``<id>`` is the user ID Nextcloud names in the probe, which can differ from the login name the
 app password signs in with (LDAP, e-mail logins); it is kept as ``tested.login`` and reaches the
@@ -26,7 +25,6 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import xml.etree.ElementTree as ET
 from dataclasses import replace
 from email.utils import parsedate_to_datetime
 from urllib.parse import unquote, urlsplit
@@ -330,9 +328,10 @@ def _entries_self(root_el) -> dict:
 
 # ---- writing (#2875) ----------------------------------------------------------------------------
 #
-# NEVER OVERWRITES: the server refuses, through the request's own precondition; the look before it
-# only makes the answer clearer (and catches a server that ignores the precondition). NEVER
-# DELETES: there is no such request. NEVER REPEATS: an ambiguous end is settled by looking.
+# An upload, a new folder and a move NEVER OVERWRITE: the server refuses, through the request's own
+# precondition; the look before it only makes the answer clearer (and catches a server that ignores
+# the precondition). Saving over and deleting go to ONE FILE, only under the version HQ saw. NEVER
+# REPEATS: an ambiguous end is settled by looking.
 #
 # Every function answers ``{outcome, code, …}``:
 #   ``done``         the server said HQ made it, and it was checked. Only this may offer Undo.
@@ -468,6 +467,60 @@ async def _upload(bound: Bound, sent: _Sent, path: str, data: bytes) -> dict:
     return _end(_ours(got), sha256=want, size=len(data), etag=now["etag"], file_id=now["file_id"])
 
 
+async def replace_file(
+    bound: Bound, path: str, data: bytes, *, file_id: str, etag: str, gate=None
+) -> dict:
+    """Save over the FILE that ``path`` was when HQ read it, and read it back."""
+
+    async def work(b: Bound, sent: _Sent) -> dict:
+        was = await facts(b, path)
+        if was is None:
+            return _end("failed", "not_found")
+        if was["dir"] or not _same(was, file_id, etag):
+            return _end("failed", "changed")
+        dav = _dav_path(b.principal, path, folder=False)
+        got = await _send(b, sent, "replace", dav, content=data, if_match=was["etag"])
+        if got["outcome"] == "failed":
+            return _end("failed", got["code"])
+        want = hashlib.sha256(data).hexdigest()
+        try:
+            raw = await connector_http._request(b, "GET", dav, reply="text")
+        except ConnectorError as e:
+            return _end("unconfirmed", got["code"] or e.code[:40])
+        if not isinstance(raw, bytes) or hashlib.sha256(raw).hexdigest() != want:
+            return _end("unconfirmed", "mismatch")
+        return _end(_ours(got), sha256=want, size=len(data))
+
+    return await _operation(bound, (path,), work, gate)
+
+
+async def delete(bound: Bound, path: str, *, file_id: str, etag: str, gate=None) -> dict:
+    """Delete the FILE ``path`` was when HQ read it. Never a folder: Nextcloud checks no version of
+    one in the request, so what someone put into it a moment before would go along."""
+
+    async def work(b: Bound, sent: _Sent) -> dict:
+        was = await facts(b, path)
+        if was is None:
+            return _end("failed", "not_found")
+        if not was["file_id"] or (was["file_id"], was["etag"]) != (file_id, etag):
+            return _end("failed", "changed")
+        if was["dir"]:
+            return _end("failed", "refused")
+        dav = _dav_path(b.principal, path, folder=False)
+        got = await _send(b, sent, "delete", dav, if_match=was["etag"])
+        if got["outcome"] == "failed":
+            return _end("failed", got["code"])
+        try:
+            left = await facts(b, path)
+        except ConnectorError as e:
+            return _end("unconfirmed", got["code"] or e.code[:40])
+        if left is not None:
+            return _end("unconfirmed", got["code"] or "mismatch")
+        return _end(_ours(got))
+
+    return await _operation(bound, (path,), work, gate)
+
+
 async def make_folder(bound: Bound, path: str, *, gate=None) -> dict:
     """Make ONE new folder; its parent must exist."""
     return await _operation(bound, (path,), lambda b, sent: _make_folder(b, sent, path), gate)
@@ -585,80 +638,3 @@ async def put_away(bound: Bound, path: str, folder: str, *, file_id: str, etag: 
         return _end("failed", "exists")
 
     return await _operation(bound, (path, folder, *names), work)
-
-
-# ---- choosing folders (#2875) -------------------------------------------------------------------
-
-
-def _seen_by_others(response) -> bool:
-    """Whether a folder is shared: by the account itself, with it, or mounted from elsewhere."""
-    types = _prop(response, "share-types", OC)
-    perms = _prop(response, "permissions", OC)
-    letters = (perms.text or "") if perms is not None else ""
-    return (types is not None and len(types) > 0) or "S" in letters or "M" in letters
-
-
-async def _look(bound: Bound, path: str, depth: str):
-    root_el = await connector_http._request(
-        bound,
-        "PROPFIND",
-        _dav_path(bound.principal, path, folder=True) if path else _root(bound.principal) + "/",
-        propfind="folders",
-        depth=depth,
-        reply="xml",
-    )
-    if root_el.tag != f"{DAV}multistatus":
-        raise ConnectorError(
-            "bad_reply",
-            said(
-                "the server did not answer as WebDAV does",
-                "errorsConnectorAdapters.nextcloud.notWebdav",
-            ),
-        )
-    return root_el
-
-
-async def folder_state(bound: Bound, path: str) -> dict:
-    """``{gone, shared}`` of one folder. ``shared`` also when a folder above it is."""
-    shared = False
-    parts = path.split("/")
-    for n in range(1, len(parts) + 1):
-        try:
-            root_el = await _look(bound, "/".join(parts[:n]), "0")
-        except ConnectorError as e:
-            if e.code == "not_found":
-                return {"gone": True, "shared": False}
-            raise
-        response = root_el.find(f"{DAV}response")
-        rt = _prop(response, "resourcetype") if response is not None else None
-        if rt is None or rt.find(f"{DAV}collection") is None:
-            return {"gone": True, "shared": False}
-        shared = shared or _seen_by_others(response)
-    return {"gone": False, "shared": shared}
-
-
-async def subfolders(bound: Bound, path: str) -> dict:
-    """``{shared, folders: [{path, name, shared}], complete}`` of one open folder."""
-    shared = False
-    if path:
-        state = await folder_state(bound, path)
-        if state["gone"]:
-            raise ConnectorError(
-                "not_found",
-                said(
-                    "that folder isn't there any more",
-                    "errorsConnectorAdapters.nextcloud.folderGone",
-                ),
-            )
-        shared = state["shared"]
-    root_el = await _look(bound, path, "1")
-    out = []
-    for response in root_el.findall(f"{DAV}response"):
-        one = ET.Element(root_el.tag)
-        one.append(response)
-        for e in _entries(one, bound.principal, path):
-            if e["type"] == "dir":
-                mine = shared or _seen_by_others(response)
-                out.append({"path": e["path"], "name": e["name"], "shared": mine})
-    out.sort(key=lambda f: f["name"].casefold())
-    return {"shared": shared, "folders": out[:DIR_MAX], "complete": len(out) <= DIR_MAX}

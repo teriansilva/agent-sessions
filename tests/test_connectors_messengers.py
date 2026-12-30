@@ -363,17 +363,30 @@ def test_a_generation_that_moved_between_list_and_save_is_stale(fakes):
 # ---- the send switch and its binding -------------------------------------------------------------
 
 
-def test_send_needs_a_test_and_bound_recipients(fakes):
-    inst = _telegram()
+def test_send_needs_only_a_test_and_an_automation_also_a_saved_recipient(fakes):
+    untested = store.add("telegram")
     with pytest.raises(store.Refused) as e:
-        store.set_send(inst["id"], True)
-    assert e.value.code == "needs_recipients"
+        store.set_send(untested["id"], True)
+    assert e.value.code == "needs_test"
+    store.remove(untested["id"])
+    inst = _telegram()
+    store.set_send(inst["id"], True)
+    now = store.read()["instances"][0]
+    assert store.sendable(now) and not store.sendable_saved(now)
+    # HQ may write to a chat nobody saved; an automation may not.
+    store.take_send(inst["id"], now["generation"], "42")
+    with pytest.raises(store.Refused) as e:
+        store.take_send(inst["id"], now["generation"], "42", saved=True)
+    assert e.value.code == "stale"
     run(candidates.list_candidates(inst["id"]))
     _save(inst["id"], ["42"])
     store.set_send(inst["id"], True)
     view = _view(inst["id"])
     assert view["send"] is True and view["recipients_bound"] is True
-    assert store.sendable(store.read()["instances"][0])
+    assert store.sendable_saved(store.read()["instances"][0])
+    store.take_send(inst["id"], now["generation"], "42", saved=True)
+    with pytest.raises(store.Refused):
+        store.take_send(inst["id"], now["generation"], "-1009", saved=True)
     store.set_send(inst["id"], False)
     assert _view(inst["id"])["send"] is False
 
@@ -406,17 +419,19 @@ def test_a_different_bot_switches_send_off_and_never_back_by_itself(fakes):
     stored = store.read()["instances"][0]
     assert stored["enabled"]["send"] is False  # off IN THE STORE, not just in the view
     assert store.read()["audit"][-1]["op"] in ("disabled", "tested")
-    # A second passing test does not bring it back; switching on is refused until a re-save.
+    # A second passing test does not bring it back. The Commander may switch it on for HQ at once
+    # and it stays on; automations wait for a re-save.
     assert run(service.run_test(inst["id"]))["status"] == "ok"
     assert _view(inst["id"])["send"] is False
-    with pytest.raises(store.Refused) as e:
-        store.set_send(inst["id"], True)
-    assert e.value.code == "recipients_unbound"
-    run(candidates.list_candidates(inst["id"]))
-    _save(inst["id"], ["42"])
     store.set_send(inst["id"], True)
+    assert run(service.run_test(inst["id"]))["status"] == "ok"
     view = _view(inst["id"])
     assert view["send"] is True and view["send_off"] is None
+    assert not store.sendable_saved(store.read()["instances"][0])
+    run(candidates.list_candidates(inst["id"]))
+    _save(inst["id"], ["42"])
+    assert store.sendable_saved(store.read()["instances"][0])
+    view = _view(inst["id"])
     assert view["recipients_chosen_for"] == "other_bot"
 
 
@@ -434,6 +449,56 @@ def test_a_homeserver_move_is_a_new_consent(fakes, monkeypatch):
     assert run(service.run_test(inst["id"]))["status"] == "ok"
     view = _view(inst["id"])
     assert view["send"] is False and view["send_off"]["reason"] == "origin_changed"
+
+
+def _swap(inst: dict, token: str) -> dict:
+    store.patch(inst["id"], {"token": token})
+    assert run(service.run_test(inst["id"]))["status"] == "ok"
+    return store.read()["instances"][0]
+
+
+def test_every_change_of_bot_switches_send_off_with_nothing_saved(fakes):
+    """#2494 (Hermes on PR 2987): what counts is the bot sending was switched on for, not the saved
+    recipients' binding; there may be none. Each later change switches it off again."""
+    inst = _telegram()
+    store.set_send(inst["id"], True)
+    assert _swap(inst, TG_TOKEN)["enabled"]["send"] is True  # the same bot's token again
+    now = _swap(inst, OTHER_BOT_TOKEN)
+    assert now["enabled"]["send"] is False and now["bound"] is None
+    assert (now["send_off"]["was"], now["send_off"]["now"]) == ("hq_bot", "other_bot")
+    store.set_send(inst["id"], True)
+    assert run(service.run_test(inst["id"]))["status"] == "ok"
+    assert store.read()["instances"][0]["enabled"]["send"] is True
+    now = _swap(inst, TG_TOKEN)  # and back: a change like any other
+    assert now["enabled"]["send"] is False
+    assert (now["send_off"]["was"], now["send_off"]["now"]) == ("other_bot", "hq_bot")
+
+
+def test_a_change_after_switching_on_again_counts_with_old_recipients_saved(fakes):
+    """The saved recipients still name the first bot, and the third change goes back to it: it
+    matches THEIR binding, and still not the bot sending was switched on for."""
+    inst = _telegram()
+    run(candidates.list_candidates(inst["id"]))
+    _save(inst["id"], ["42"])
+    store.set_send(inst["id"], True)
+    assert _swap(inst, OTHER_BOT_TOKEN)["enabled"]["send"] is False
+    store.set_send(inst["id"], True)
+    now = _swap(inst, TG_TOKEN)
+    assert now["enabled"]["send"] is False and store.binding_current(now)
+
+
+def test_a_store_from_before_send_for_was_switched_on_for_its_recipients(fakes):
+    inst = _telegram()
+    run(candidates.list_candidates(inst["id"]))
+    _save(inst["id"], ["42"])
+    store.set_send(inst["id"], True)
+
+    def older(doc, now):
+        del doc["instances"][0]["send_for"]
+
+    store._mutate(older)
+    assert store.sendable(store.read()["instances"][0])
+    assert _swap(inst, OTHER_BOT_TOKEN)["enabled"]["send"] is False
 
 
 def test_a_replacement_bot_cannot_keep_a_chat_it_cannot_see(fakes):
@@ -457,9 +522,8 @@ def test_a_replacement_bot_cannot_keep_a_chat_it_cannot_see(fakes):
     assert e.value.code == "unknown_recipient"
     view = _view(inst["id"])
     assert view["send_off"]["reason"] == "identity_changed" and view["recipients_bound"] is False
-    with pytest.raises(store.Refused) as e:
-        store.set_send(inst["id"], True)
-    assert e.value.code == "recipients_unbound"
+    store.set_send(inst["id"], True)
+    assert not store.sendable_saved(store.read()["instances"][0])
 
 
 def test_a_moved_homeserver_cannot_keep_a_room_it_does_not_list(fakes, monkeypatch):
@@ -602,8 +666,6 @@ def test_the_recipient_routes_need_login_csrf_and_exact_bodies(fakes, auth_cfg):
     # A client can't supply a label (or anything else): only ids.
     r = c.put(f"{base}/recipients", json={"ids": ["42"], "labels": {"42": "Boss"}}, headers=hdr)
     assert r.status_code == 422
-    r = c.post(f"{base}/capabilities", json={"send": True}, headers=hdr)
-    assert r.status_code == 422 and r.json()["code"] == "needs_recipients"
     r = c.put(f"{base}/recipients", json={"ids": ["42"]}, headers=hdr)
     assert r.status_code == 200 and r.json()["recipients"][0]["label"] == "Marcus (@marcus)"
     r = c.post(f"{base}/capabilities", json={"send": True}, headers=hdr)

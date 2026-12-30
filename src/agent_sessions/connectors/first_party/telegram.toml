@@ -1,5 +1,5 @@
 # The bundled Telegram connector (#1832): a bot the Commander creates with @BotFather. It reads
-# nothing; it lists the chats the bot can see, and (#1833) sends what the Commander taps. Every
+# nothing; it lists the chats the bot can see, and (#1833) sends HQ's messages to them. Every
 # value is a member of a set in connectors/kinds.py; an unknown field anywhere refuses it.
 contract = 1
 

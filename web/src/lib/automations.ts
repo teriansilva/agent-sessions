@@ -47,6 +47,7 @@ import type {
   RunEnv,
   RunOutputType,
 } from "../types/automations";
+import type { FlowTrigger } from "../types/automationFlow";
 import type { Session, Template } from "../types/api";
 import type { Specialist } from "../types/specialists";
 import type { ShapeField, WebhookPreset } from "../types/webhooks";
@@ -255,7 +256,7 @@ export function onceWords(at: string): string {
   return `${wd} ${d} ${mon} ${y} ${hm}`;
 }
 
-export function triggerWords(tr: Trigger | null): {
+export function triggerWords(tr: FlowTrigger | null): {
   label: string;
   detail: string;
 } {

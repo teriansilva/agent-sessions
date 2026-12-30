@@ -16,6 +16,7 @@ be CHECKED: a 403, a timeout or any other failure of that lookup makes the room 
 
 from __future__ import annotations
 
+import asyncio
 import re
 
 from ... import connector_http
@@ -25,6 +26,8 @@ from .common import seg, text
 
 API = "/_matrix/client/v3"
 ROOMS_MAX = 30
+#: Rooms looked up at the same time (three requests each).
+LOOKUPS_AT_ONCE = 6
 ROOM_ID_RE = re.compile(r"![A-Za-z0-9._=+/-]{1,200}:[A-Za-z0-9.-]{1,200}(?::[0-9]{1,5})?")
 USER_ID_RE = re.compile(r"@[a-z0-9._=/+-]{1,200}:[A-Za-z0-9.-]{1,200}(?::[0-9]{1,5})?")
 
@@ -101,21 +104,30 @@ async def room_facts(bound: Bound, room_id: str) -> dict:
     }
 
 
-async def candidates(bound: Bound) -> list[dict]:
-    """``[{id, label, kind, members, unavailable}]`` for the rooms the bot has joined."""
+async def page(bound: Bound, offset: int = 0) -> tuple[list[dict], int | None]:
+    """``([{id, label, kind, members, unavailable}], the next offset or None)`` (#2494): at most
+    `ROOMS_MAX` of the rooms the bot has joined, in the order of their ids, which stays the same
+    from page to page. A few rooms are looked up at a time."""
     got = await _get(bound, "joined_rooms")
     rooms = got.get("joined_rooms") if isinstance(got, dict) else None
-    out: list[dict] = []
-    for rid in rooms if isinstance(rooms, list) else []:
-        if not valid_room(rid):
-            continue
-        facts = await room_facts(bound, rid)
+    ids = sorted({r for r in rooms if valid_room(r)} if isinstance(rooms, list) else ())
+    some = asyncio.Semaphore(LOOKUPS_AT_ONCE)
+
+    async def one(rid: str) -> dict:
+        async with some:
+            facts = await room_facts(bound, rid)
         if not facts["label"].isprintable():
             facts["label"] = rid
-        out.append({"id": rid, "kind": "room", **facts})
-        if len(out) >= ROOMS_MAX:
-            break
-    return out
+        return {"id": rid, "kind": "room", **facts}
+
+    end = offset + ROOMS_MAX
+    rows = await asyncio.gather(*(one(r) for r in ids[offset:end]))
+    return list(rows), end if end < len(ids) else None
+
+
+async def candidates(bound: Bound) -> list[dict]:
+    """The first `page` of the rooms the bot has joined."""
+    return (await page(bound))[0]
 
 
 #: One `/sync` long poll (#2739): seconds the homeserver may hold it, and events per batch.

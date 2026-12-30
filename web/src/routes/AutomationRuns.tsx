@@ -48,7 +48,7 @@ import { queueLine, queueNoticeBody, queueOutcome } from "../lib/automationQueue
 import { sessionPathFromKey } from "../lib/format";
 import { openSessionLimit } from "../lib/sessionLimit";
 import { missionLink } from "../lib/missionLink";
-import { AUTOMATIONS_PATH, automationEditPath, automationPath } from "../lib/routes";
+import { AUTOMATIONS_PATH, automationEditPath, automationFlowPath, automationPath } from "../lib/routes";
 import type { Automation, AutomationRun, RunStep } from "../types/automations";
 import styles from "../components/automations/automations.module.css";
 
@@ -300,6 +300,9 @@ function RunsPage({ id }: { id: string }) {
             </div>
             {a && (
               <div className={styles.headActions}>
+                <Link className={styles.ghost} to={automationFlowPath(a.id, params.get("run") ?? undefined)} data-testid="runs-flow">
+                  {t("flow.open")}
+                </Link>
                 <Link className={styles.ghost} to={automationEditPath(a.id)}>
                   {t("automations.why.edit")}
                 </Link>

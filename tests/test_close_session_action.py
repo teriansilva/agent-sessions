@@ -196,6 +196,9 @@ async def _deliver(aid: str, payload: dict) -> dict:
     await webhook_actions.handle(aid, json.dumps(payload).encode(), {}, registry=None, source=wid)
     while automation_runner._TASKS:
         await asyncio.gather(*list(automation_runner._TASKS))
+        # A real yield: a done task leaves the set in a callback the loop runs one turn later, and
+        # awaiting a finished gather does not yield on Python 3.12 (this hung a CI run).
+        await asyncio.sleep(0)
     runs = store.list_runs(aid)["runs"]
     return store.get_run(runs[0]["id"]) if runs else {}
 

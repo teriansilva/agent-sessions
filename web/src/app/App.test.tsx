@@ -157,10 +157,9 @@ test("the bottom bar carries no host-wide agent count — the dashboard's scoped
   expect(bar).not.toHaveTextContent(/AGENTS LIVE/);
 });
 
-test("desktop: the single command-bar toggle collapses then re-expands the sidebar (#132/#211)", async () => {
-  // jsdom has no matchMedia → isMobile defaults false → desktop path. One topbar toggle is the
-  // sole collapse affordance: it collapses when expanded ("Collapse…") and expands when
-  // collapsed ("Open…").
+test("desktop: the list closes from its own head to a strip, which opens it again (#132/#211)", async () => {
+  // jsdom has no matchMedia → isMobile defaults false → desktop path. The buttons live with the
+  // list, not in the top bar, and focus follows from one to the other.
   const { container } = render(<App />);
   const app = container.querySelector(".app");
   expect(app).not.toHaveClass("collapsed");
@@ -169,11 +168,16 @@ test("desktop: the single command-bar toggle collapses then re-expands the sideb
     await screen.findByRole("button", { name: "Collapse session list" }),
   );
   expect(app).toHaveClass("collapsed");
+  expect(container.querySelector("header .navToggle")).toBeNull();
+  const open = screen.getByRole("button", { name: "Open session list" });
+  expect(open).toHaveFocus();
+  // The strip starts a session too, and the list behind it stays mounted (#1007).
+  expect(screen.getByTestId("list-strip-new")).toHaveAttribute("href", NEW_SESSION_PATH);
+  expect(container.querySelector("aside.sidebar")).not.toBeNull();
 
-  await userEvent.click(
-    screen.getByRole("button", { name: "Open session list" }),
-  );
+  await userEvent.click(open);
   expect(app).not.toHaveClass("collapsed");
+  expect(screen.getByRole("button", { name: "Collapse session list" })).toHaveFocus();
 });
 
 test("the command topbar names every work section, Library last, the map under Sessions (#1058, #1069, #1294)", async () => {

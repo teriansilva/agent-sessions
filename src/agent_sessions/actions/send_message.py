@@ -123,7 +123,7 @@ def check_save(config: dict) -> None:
                 "errorsAutomations.sendMessage.noMessenger",
             )
         )
-    if not cstore.sendable(inst):
+    if not cstore.sendable_saved(inst):
         raise model.AutomationError(
             said(
                 f"{_label(inst)} can't send now: test it, allow a recipient and switch sending on "
@@ -296,7 +296,7 @@ def _final_check(run: dict, inst0: dict, rid: str, sender: str | None, text: str
                 inst = _instance(inst0["id"])
             except cstore.StoreUnreadable:
                 refuse("send_disabled")
-            if inst is None or not cstore.sendable(inst):
+            if inst is None or not cstore.sendable_saved(inst):
                 refuse("send_disabled")
             if inst["generation"] != inst0["generation"] or inst.get("sender") != sender:
                 refuse("connector_changed")
@@ -344,7 +344,7 @@ def effect(run: dict, config: dict, pins_: dict) -> tuple[str, str]:
     if inst is None:
         return "refused", _s("that messenger was removed; nothing was sent", "runs.message.removed")
     label = _label(inst)
-    if not cstore.sendable(inst):
+    if not cstore.sendable_saved(inst):
         return (
             "refused",
             _s(
@@ -386,7 +386,7 @@ def effect(run: dict, config: dict, pins_: dict) -> tuple[str, str]:
     if stop:
         return stop
     try:
-        cstore.take_send(iid, inst["generation"], rid)
+        cstore.take_send(iid, inst["generation"], rid, saved=True)
     except cstore.Refused as e:
         return "refused", f"{e}; nothing was sent"
     bound = ask_messages._bound(inst)

@@ -73,6 +73,26 @@ def forget(iid: str) -> None:
         _SNAP.pop(iid, None)
 
 
+async def reachable(inst: dict, offset: int = 0) -> tuple[list[dict], int | None]:
+    """``(the chats or rooms this messenger's bot can see now, the offset of the next page or
+    None)``, each fitted to the stored shape. Only Matrix has pages."""
+    m = manifest_mod.bundled()[inst["manifest_id"]]
+    adapter, after = ADAPTERS[m.adapter], None
+    if m.adapter == "matrix-cs":
+        found, after = await adapter.page(_bound(inst), offset)
+    else:
+        found = await adapter.candidates(_bound(inst))
+    rows = []
+    for r in found:
+        fit = store.fit_recipient(r.get("id"), r.get("label"), r.get("kind"))
+        if fit is not None:  # an id or kind the store can't hold is never offered
+            r = {k: v for k, v in r.items() if k != "member_ids"}  # who is joined stays here
+            rows.append({**r, **fit})
+        if len(rows) >= CANDIDATES_MAX:
+            break
+    return rows, after
+
+
 async def list_candidates(iid: str) -> dict:
     """``{candidates: [{id, label, kind, members?, unavailable?, allowed}]}`` for a messenger."""
     inst = await asyncio.to_thread(store.snapshot_for_test, iid)
@@ -93,14 +113,7 @@ async def list_candidates(iid: str) -> dict:
             ),
             "bad_body",
         )
-    rows = []
-    for r in await ADAPTERS[m.adapter].candidates(_bound(inst)):
-        fit = store.fit_recipient(r.get("id"), r.get("label"), r.get("kind"))
-        if fit is not None:  # an id or kind the store can't hold is never offered
-            r = {k: v for k, v in r.items() if k != "member_ids"}  # who is joined stays here
-            rows.append({**r, **fit})
-        if len(rows) >= CANDIDATES_MAX:
-            break
+    rows, _more = await reachable(inst)
     _keep(iid, inst["generation"], rows)
     allowed = {r["id"] for r in inst["recipients"]}
     return {

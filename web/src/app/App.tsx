@@ -32,7 +32,9 @@ import {
   requestHqComposerFocus,
   type AskPanel,
 } from "../components/ask/askPanel";
+import { ListStrip } from "../components/sidebar/ListStrip";
 import { SessionList } from "../components/sidebar/SessionList";
+import actionButton from "../components/ui/actionButton.module.css";
 import { MissionRailSlotProvider } from "../components/pulse/railSlot";
 import { setHqListDrawer, useHqList } from "../components/hq/hqListStore";
 import { useModalDrawer } from "../components/pulse/useModalDrawer";
@@ -191,6 +193,10 @@ const AutomationRuns = lazyWithReload(
   () => import("../routes/AutomationRuns"),
   "automation-runs",
 );
+const AutomationFlow = lazyWithReload(
+  () => import("../routes/AutomationFlow"),
+  "automation-flow",
+);
 const AutomationEditor = lazyWithReload(
   () => import("../routes/AutomationEditor"),
   "automation-editor",
@@ -264,14 +270,14 @@ const COLLAPSE_KEY = "tr-sidebar-collapsed";
 const LEGACY_VIEW_KEY = "tr-sidebar-view";
 
 /** App shell — tactical-HUD framework (#211 redux). Three grid rows: a full-width command
- *  TOPBAR (brand + SYS/MISSION telemetry + overview/settings actions, carrying the single
- *  collapse/drawer toggle), a floating-panel DECK (a session-list sidebar panel + the routed
+ *  TOPBAR (brand + SYS/MISSION telemetry + overview/settings actions, on a phone also the
+ *  drawer's button), a floating-panel DECK (a session-list sidebar panel + the routed
  *  main/terminal panel — both framed with margins so they float on the NIGHTJAR atmosphere,
- *  #1531), and a full-width CLASSIFICATION footer. The one command-bar toggle drives
+ *  #1531), and a full-width CLASSIFICATION footer. The list button drives
  *  whichever surface the viewport exposes:
- *  - Desktop (>800px): it collapses the 320px sidebar column (persisted in localStorage);
- *    collapsed → the pane spans full width (one affordance, #132).
- *  - Mobile (≤800px): the sidebar is an off-canvas drawer the same toggle opens, and the
+ *  - Desktop (>800px): the sidebar column carries its own button, as HQ's list does; closed, it
+ *    leaves a 60px strip that opens it (persisted in localStorage).
+ *  - Mobile (≤800px): the sidebar is an off-canvas drawer the top bar's button opens, and the
  *    topbar's overview/settings actions collapse into the drawer. The drawer auto-closes after
  *    navigating.
  *  Settings (#1129) is the one route that renders WITHOUT the sidebar at every width — it is a
@@ -453,7 +459,7 @@ function Layout() {
     localStorage.removeItem(LEGACY_VIEW_KEY);
   }, []);
 
-  // The header toggle drives ONLY the current surface: the mobile drawer (≤800px) or the
+  // The list button drives ONLY the current surface: the mobile drawer (≤800px) or the
   // desktop collapse (>800px). This stops the mobile hamburger from mutating/persisting
   // the desktop-collapse flag (Hermes #128).
   const toggle = () => {
@@ -466,8 +472,20 @@ function Layout() {
         else if (call.snap.phase !== "idle") call.dismiss();
       }
       setNavOpen((o) => !o);
-    } else setCollapsed((c) => !c);
+    } else {
+      refocusToggle.current = true;
+      setCollapsed((c) => !c);
+    }
   };
+  // On a desktop the button that closes the list and the one that opens it are two elements (the
+  // list's head, the strip), and pressing one removes it: keyboard focus moves to the other.
+  const refocusToggle = useRef(false);
+  const deskToggleRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (!refocusToggle.current) return;
+    refocusToggle.current = false;
+    deskToggleRef.current?.focus();
+  }, [collapsed]);
   // "Open" state of whichever surface the toggle controls (for the icon + aria-expanded).
   const surfaceOpen = isMobile ? navOpen : !collapsed;
 
@@ -491,6 +509,13 @@ function Layout() {
   const missionRoute =
     location.pathname === MISSION_PATH || location.pathname === LEGACY_MISSION_PATH;
   const railInSidebar = missionRoute;
+  const listToggleLabel = railInSidebar
+    ? surfaceOpen
+      ? t("app.nav.collapseMissions")
+      : t("app.nav.openMissions")
+    : surfaceOpen
+      ? t("app.nav.collapseSessions")
+      : t("app.nav.openSessions");
   /** SETTINGS RENDERS WITHOUT THE SESSION SIDEBAR (#1129), at every width. Settings is a
    *  utility surface, not a work section (#1058) — the shell carries no session list there in
    *  either of its two viewport forms: not the docked column, not the off-canvas drawer (the
@@ -756,25 +781,15 @@ function Layout() {
               {hasLockup ? <BrandLockup height={28} /> : <BrandWordmark height={13} />}
             </span>
           </Link>
-          {/* The list toggle sits AFTER the logo (operator, 2026-10-24): the brand leads the bar, and
-              the toggle is a corner-tile plate like HQ and the bell, lit while its list is open.
-              No toggle on Settings (#1129): the surface it drives does not exist there in either
-              viewport form, and a live hamburger on a settings page would only mutate the
-              persisted collapse pref for nothing. */}
-          {!noSidebar && (
+          {/* A PHONE's list button, after the logo, opening the drawer. On a desktop the list carries
+              its own (in its head, or on the strip it closes to), as HQ's does (operator,
+              2026-12-30). None on Settings (#1129): the surface it drives does not exist there. */}
+          {!noSidebar && isMobile && (
             <button
               type="button"
               className="navToggle nj-plate"
               ref={navToggleRef}
-              aria-label={
-                railInSidebar
-                  ? surfaceOpen
-                    ? t("app.nav.collapseMissions")
-                    : t("app.nav.openMissions")
-                  : surfaceOpen
-                    ? t("app.nav.collapseSessions")
-                    : t("app.nav.openSessions")
-              }
+              aria-label={listToggleLabel}
               aria-expanded={surfaceOpen}
               onClick={toggle}
             >
@@ -950,6 +965,20 @@ function Layout() {
                 </span>
               </>
             )}
+            {!isMobile && !collapsed && (
+              <button
+                type="button"
+                className={`${actionButton.icon} list-toggle`}
+                ref={deskToggleRef}
+                aria-label={listToggleLabel}
+                title={listToggleLabel}
+                aria-expanded
+                onClick={toggle}
+                data-testid="list-close"
+              >
+                <PanelLeftClose size={18} aria-hidden="true" />
+              </button>
+            )}
           </header>
           {/* No action row here any more (#1085): Help and Settings live in the operator menu,
               which stays in the top bar at every width, and the drawer does not repeat the
@@ -990,6 +1019,16 @@ function Layout() {
             )}
           </footer>
         </aside>
+        {/* The closed list on a desktop: a strip in the list's place that opens it, as HQ's list
+            closes to (#2850). The aside above stays mounted and hidden. */}
+        {!isMobile && collapsed && !noSidebar && (
+          <ListStrip
+            openLabel={listToggleLabel}
+            onOpen={toggle}
+            openRef={deskToggleRef}
+            newSession={!railInSidebar}
+          />
+        )}
         {/* Desktop sidebar resize handle (#507): a focusable separator in the gutter between the
           sidebar and pane panels. Not rendered on mobile (the drawer is fixed-width), while
           collapsed (no sidebar to size), or on Settings (#1129 — no sidebar there either). */}
@@ -1068,6 +1107,7 @@ function Layout() {
                   <Route path={AUTOMATIONS_PATH} element={<Automations />} />
                   <Route path={AUTOMATION_NEW_PATH} element={<AutomationEditor />} />
                   <Route path={`${AUTOMATIONS_PATH}/:id`} element={<AutomationRuns />} />
+                  <Route path={`${AUTOMATIONS_PATH}/:id/flow`} element={<AutomationFlow />} />
                   <Route path={`${AUTOMATIONS_PATH}/:id/edit`} element={<AutomationEditor />} />
                   <Route path={DASHBOARD_PATH} element={<Dashboard />} />
                   {/* Ask's old page (#1171). `/ask` meant "ask HQ": since #1776 it opens HQ's

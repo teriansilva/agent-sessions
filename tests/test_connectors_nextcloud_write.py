@@ -1,11 +1,11 @@
-"""Writing into the Commander's Nextcloud (#2875): upload, make a folder, move and rename.
+"""Writing into the Commander's Nextcloud (#2875): upload, folders, move, save over and delete.
 
 Against a fake Nextcloud with its own rules for preconditions:
 
 * switched off: nothing can be chosen and no write gets the credential;
-* nothing is ever overwritten, also when a name is taken between the look and the write, and no
-  method that deletes exists;
-* only inside the folders chosen now, both ends of a move, and never a chosen folder itself;
+* an upload or a move never overwrites, also when a name is taken between the look and the write;
+* saving over and deleting go to one file under the version that was read, never to a folder;
+* anywhere the account may write, only while the connector is on, never outside the account;
 * `done` means the server said HQ made it, and it was checked; after a lost answer the result is
   looked up, never repeated, and never counts as HQ's own;
 * one write at a time per connector, under one deadline.
@@ -25,7 +25,6 @@ from agent_sessions.connectors.adapters import nextcloud
 from test_connectors_nextcloud import (
     HOST_IP,
     ORIGIN,
-    PASSWORD,
     ROOT,
     UID,
     Nextcloud,
@@ -112,8 +111,18 @@ class Writable(Nextcloud):
 
     def write(self, request: httpx.Request, rel: str) -> httpx.Response:
         h, there = request.headers, rel in self.tree
-        if rel.rpartition("/")[0] not in self.tree:
+        if (parent := rel.rpartition("/")[0]) and parent not in self.tree:
             return httpx.Response(409)
+        if request.method in ("PUT", "DELETE") and h.get(
+            "if-match", there and f'"v{self.tree[rel]["v"]}"'
+        ) != (there and f'"v{self.tree[rel]["v"]}"'):
+            return httpx.Response(412)
+        if request.method == "DELETE":
+            if not there:
+                return httpx.Response(404)
+            for p in [p for p in self.tree if p == rel or p.startswith(rel + "/")]:
+                del self.tree[p]
+            return httpx.Response(204)
         if request.method == "PUT":
             if there and h.get("if-none-match") == "*" and not self.careless:
                 return httpx.Response(412)
@@ -155,11 +164,10 @@ def approved(monkeypatch):
     monkeypatch.setattr(kinds, "STORAGE_WRITE_APPROVED", True)
 
 
-def chosen(*folders: str) -> connector_http.Bound:
+def connected() -> connector_http.Bound:
     from dataclasses import replace
 
     inst = _ready()
-    store.set_write_folders(inst["id"], list(folders), inst["generation"], set(folders))
     return replace(service._bound(inst), principal=UID)
 
 
@@ -175,11 +183,7 @@ def test_switched_off_a_store_that_says_otherwise_changes_nothing(cloud, monkeyp
     # On since the Commander's own comment on #2875 (171084); this is the switch itself.
     assert kinds.STORAGE_WRITE_APPROVED is True
     monkeypatch.setattr(kinds, "STORAGE_WRITE_APPROVED", False)
-    inst = _ready()
-    with pytest.raises(store.Refused, match="not available yet"):
-        store.set_write_folders(inst["id"], [DOC], inst["generation"], {DOC})
-    monkeypatch.setattr(kinds, "STORAGE_WRITE_APPROVED", True)
-    bound = chosen(DOC)
+    bound = connected()
     monkeypatch.setattr(kinds, "STORAGE_WRITE_APPROVED", False)
     before = len(cloud.requests)
     with pytest.raises(connector_http.ConnectorError) as e:
@@ -188,66 +192,71 @@ def test_switched_off_a_store_that_says_otherwise_changes_nothing(cloud, monkeyp
     assert len(cloud.requests) == before, "no request left"
 
 
-def test_there_is_no_method_that_deletes_copies_or_edits_properties():
-    assert {m for m, _h in connector_http.WRITES["nextcloud"].values()} == {"PUT", "MKCOL", "MOVE"}
+def test_the_writes_are_a_closed_table_and_a_file_goes_only_with_its_version(cloud, approved):
+    from dataclasses import replace
+
+    rows = connector_http.WRITES["nextcloud"]
+    assert {m for m, _h in rows.values()} == {"PUT", "MKCOL", "MOVE", "DELETE"}
+    assert {"replace", "delete"} <= connector_http._NEEDS_VERSION
+    path = f"{DOC}/bill.pdf"
+    mine = replace(connected(), for_write=(path,))
+    dav = nextcloud._dav_path(UID, path, folder=False)
+    for op, more in (
+        ("replace", {"content": b"x"}),
+        ("delete", {}),
+        ("replace", {"content": b"x", "if_match": 'W/"v1"'}),
+    ):
+        with pytest.raises(connector_http.ConnectorError):
+            run(connector_http._write_once(mine, op, dav, **more))
+    assert not cloud.writes
     assert kinds.STORAGE_WRITERS == {"nextcloud"}
     assert connector_http.METHODS["nextcloud"] == {"GET", "PROPFIND"}
 
 
-# ---- the folders ------------------------------------------------------------------------------
+# ---- where it may write -----------------------------------------------------------------------
 
 
-def test_folders_are_ones_the_server_named_for_the_current_account(cloud, approved):
-    inst = _ready()
-    assert "write_folders" not in store.read()["instances"][0], "an older build reads this store"
-
-    def save(paths, *, gen=inst["generation"], listed=frozenset({DOC})):
-        return store.set_write_folders(inst["id"], paths, gen, set(listed))
-
-    for bad in ("", "../x", "a//b", None, 3):
-        with pytest.raises(store.Refused):
-            save([bad], listed={bad})
-    with pytest.raises(store.Refused, match="reload the list"):
-        save(["Private"])
-    with pytest.raises(store.Refused, match="changed"):
-        save([DOC], gen=inst["generation"] + 1)
-    assert save([DOC])["write_folders"] == [DOC]
-    # Another account: a folder of the same name there is no consent.
-    store.patch(inst["id"], {"account": "ben", "token": PASSWORD})
-    assert "write_folders" not in store.read()["instances"][0]
+def test_a_connected_nextcloud_is_writable_anywhere_without_choosing(cloud, approved):
+    bound = connected()
+    for path in ("x.txt", "Private/x.txt", f"{DOC}/2026/x.txt"):
+        assert run(nextcloud.upload(bound, path, b"x"))["outcome"] == "done", path
+        assert cloud.tree[path]["data"] == b"x"
+    assert run(nextcloud.make_folder(bound, "New"))["outcome"] == "done"
+    diary = fid(cloud, "Private/diary.txt")
+    got = run(nextcloud.move(bound, "Private/diary.txt", "diary.txt", **diary))
+    assert got["outcome"] == "done"
 
 
-def test_only_inside_the_chosen_folders_and_removing_one_counts_at_once(cloud, approved):
-    bound = chosen(DOC, f"{DOC}/2026")
+def test_a_folder_list_from_before_limits_nothing_and_stays_readable(cloud, approved):
+    bound = connected()
+
+    def limit(doc, now):
+        doc["instances"][0]["write_folders"] = [DOC]
+
+    store._mutate(limit)
+    assert store.read()["instances"][0]["write_folders"] == [DOC]
+    assert run(nextcloud.upload(bound, "Private/x.txt", b"x"))["outcome"] == "done"
+
+
+def test_no_path_leaves_the_account_and_switching_off_counts_at_once(cloud, approved):
+    bound = connected()
     before = dict(cloud.tree)
-    for path in ("Private/x.txt", "x.txt", "Documents/x.txt", "Documents/AccountingX/x", DOC):
-        with pytest.raises(connector_http.ConnectorError) as e:
-            run(nextcloud.upload(bound, path, b"x"))
-        assert e.value.code == "write_disabled", path
-    bill = fid(cloud, f"{DOC}/bill.pdf")
-    for src, to in (
-        (f"{DOC}/bill.pdf", "Private/bill.pdf"),
-        ("Private/diary.txt", f"{DOC}/diary.txt"),
-        (f"{DOC}/2026", f"{DOC}/2027"),  # a chosen folder itself
-    ):
-        with pytest.raises(connector_http.ConnectorError) as e:
-            run(nextcloud.move(bound, src, to, **bill))
-        assert e.value.code == "write_disabled", src
     for path in ("", "../Private/x", f"{DOC}/../../Private/x"):
         with pytest.raises(connector_http.ConnectorError):
             run(nextcloud.upload(bound, path, b"x"))
-    store.set_write_folders(bound.instance_id, [], bound.generation, set())
-    with pytest.raises(connector_http.ConnectorError):
+    store.set_capability(bound.instance_id, False)
+    with pytest.raises(connector_http.ConnectorError) as e:
         run(nextcloud.upload(bound, f"{DOC}/new.txt", b"x"))
+    assert e.value.code == "write_disabled"
     assert cloud.tree == before and not cloud.writes
 
 
-def test_a_folder_removed_between_the_look_and_the_write_stops_the_write(cloud, approved):
-    bound = chosen(DOC)
+def test_switching_off_between_the_look_and_the_write_stops_the_write(cloud, approved):
+    bound = connected()
     real, seen = connector_http._write_once, []
 
     async def late(*a, **k):
-        store.set_write_folders(bound.instance_id, [], bound.generation, set())
+        store.set_capability(bound.instance_id, False)
         seen.append(1)
         return await real(*a, **k)
 
@@ -259,11 +268,10 @@ def test_a_folder_removed_between_the_look_and_the_write_stops_the_write(cloud, 
     assert seen and got == {"outcome": "failed", "code": "write_disabled"} and not cloud.writes
 
 
-def test_a_write_binding_reaches_no_other_path_and_does_not_need_reading(cloud, approved):
+def test_a_write_binding_reaches_no_other_path(cloud, approved):
     from dataclasses import replace
 
-    bound = chosen(DOC)
-    store.set_capability(bound.instance_id, False)
+    bound = connected()
     assert run(nextcloud.upload(bound, f"{DOC}/a.txt", b"x"))["outcome"] == "done"
     mine = replace(bound, for_write=(f"{DOC}/a.txt",))
     other = nextcloud._dav_path(UID, "Private/diary.txt", folder=False)
@@ -273,11 +281,64 @@ def test_a_write_binding_reaches_no_other_path_and_does_not_need_reading(cloud, 
         run(connector_http._write_once(mine, "upload", other, content=b"x"))
 
 
+# ---- saving over and deleting -------------------------------------------------------------------
+
+
+def test_a_file_is_saved_over_or_deleted_only_as_it_was_seen(cloud, approved):
+    bound, path = connected(), f"{DOC}/bill.pdf"
+    seen = fid(cloud, path)
+    got = run(nextcloud.replace_file(bound, path, b"new", **seen))
+    assert got["outcome"] == "done" and cloud.tree[path]["data"] == b"new"
+    for act in (
+        lambda: nextcloud.replace_file(bound, path, b"again", **seen),
+        lambda: nextcloud.delete(bound, path, **seen),
+    ):
+        assert run(act()) == {"outcome": "failed", "code": "changed"}
+    # Changed between the look and the request: the server's own check stops it.
+    now = fid(cloud, path)
+    cloud.before = lambda: cloud.put(path, b"his edit")
+    for act in (
+        lambda: nextcloud.replace_file(bound, path, b"again", **now),
+        lambda: nextcloud.delete(bound, path, **fid(cloud, path)),
+    ):
+        assert run(act()) == {"outcome": "failed", "code": "changed"}
+    cloud.before = None
+    assert cloud.tree[path]["data"] == b"his edit"
+    assert run(nextcloud.delete(bound, path, **fid(cloud, path)))["outcome"] == "done"
+    assert path not in cloud.tree
+
+
+def test_a_folder_is_never_deleted_so_a_late_file_in_it_stays(cloud, approved):
+    from dataclasses import replace
+
+    bound, seen = connected(), fid(cloud, "Private")
+    before = dict(cloud.tree)
+    assert run(nextcloud.delete(bound, "Private", **seen)) == {
+        "outcome": "failed",
+        "code": "refused",
+    }
+    mine = replace(bound, for_write=("Private",))
+    dav = nextcloud._dav_path(UID, "Private", folder=True)
+    with pytest.raises(connector_http.ConnectorError):
+        run(connector_http._write_once(mine, "delete", dav, if_match=seen["etag"]))
+    assert "delete_folder" not in connector_http.WRITES["nextcloud"]
+    assert cloud.tree == before and not cloud.writes
+
+
+def test_a_lost_answer_to_a_delete_is_never_called_done(cloud, approved):
+    bound, path = connected(), f"{DOC}/bill.pdf"
+    cloud.after = httpx.ReadTimeout("gone")
+    assert run(nextcloud.delete(bound, path, **fid(cloud, path)))["outcome"] == "present"
+    cloud.after, cloud.write = None, lambda request, rel: httpx.Response(502)
+    diary = "Private/diary.txt"
+    assert run(nextcloud.delete(bound, diary, **fid(cloud, diary)))["outcome"] == "unconfirmed"
+
+
 # ---- upload -----------------------------------------------------------------------------------
 
 
 def test_an_upload_is_done_once_the_same_bytes_were_read_back(cloud, approved):
-    bound = chosen(DOC)
+    bound = connected()
     data = bytes(range(256)) * 8000  # over the 1 MiB a normal reply may have
     got = run(nextcloud.upload(bound, f"{DOC}/2026/Müll #1 %2F.pdf", data))
     assert got["outcome"] == "done" and got["size"] == len(data)
@@ -288,7 +349,7 @@ def test_an_upload_is_done_once_the_same_bytes_were_read_back(cloud, approved):
 
 
 def test_a_taken_name_is_never_overwritten_not_even_in_a_race(cloud, approved):
-    bound = chosen(DOC)
+    bound = connected()
     path = f"{DOC}/bill.pdf"
     assert run(nextcloud.upload(bound, path, b"other")) == {"outcome": "failed", "code": "exists"}
     assert not cloud.writes, "seen before anything was sent"
@@ -299,7 +360,7 @@ def test_a_taken_name_is_never_overwritten_not_even_in_a_race(cloud, approved):
 
 
 def test_a_server_that_replaced_something_is_never_reported_as_done(cloud, approved):
-    bound = chosen(DOC)
+    bound = connected()
     cloud.careless = True
     cloud.before = lambda: cloud.put(f"{DOC}/race.pdf", b"theirs")
     got = run(nextcloud.upload(bound, f"{DOC}/race.pdf", b"mine"))
@@ -307,7 +368,7 @@ def test_a_server_that_replaced_something_is_never_reported_as_done(cloud, appro
 
 
 def test_other_bytes_on_the_server_are_never_reported_as_done(cloud, approved, monkeypatch):
-    bound = chosen(DOC)
+    bound = connected()
 
     def damaged(request, rel):
         cloud.put(rel, request.content[:-1])
@@ -320,7 +381,7 @@ def test_other_bytes_on_the_server_are_never_reported_as_done(cloud, approved, m
 
 @pytest.mark.parametrize("answer", [httpx.ReadTimeout("x"), httpx.RemoteProtocolError("x"), 502])
 def test_a_lost_answer_is_looked_up_and_nothing_is_sent_twice(cloud, approved, answer):
-    bound = chosen(DOC)
+    bound = connected()
     cloud.after = answer
     src = f"{DOC}/bill.pdf"
     for got in (
@@ -335,7 +396,7 @@ def test_a_lost_answer_is_looked_up_and_nothing_is_sent_twice(cloud, approved, a
 def test_the_same_thing_made_by_someone_else_is_never_taken_for_hqs_own(
     cloud, approved, monkeypatch
 ):
-    bound = chosen(DOC)
+    bound = connected()
     real = cloud.write
 
     def raced(request, rel):
@@ -350,7 +411,7 @@ def test_the_same_thing_made_by_someone_else_is_never_taken_for_hqs_own(
 
 
 def test_one_write_at_a_time_and_one_deadline_for_all_of_it(cloud, approved, monkeypatch):
-    bound = chosen(DOC)
+    bound = connected()
     monkeypatch.setattr(nextcloud, "OPERATION_TIMEOUT_S", 0.3)
     real = connector_http._request
     slow = {"on": "PROPFIND"}
@@ -390,7 +451,7 @@ def test_one_write_at_a_time_and_one_deadline_for_all_of_it(cloud, approved, mon
 
 
 def test_what_cannot_be_confirmed_says_so(cloud, approved, monkeypatch):
-    bound = chosen(DOC)
+    bound = connected()
 
     def lost(request, rel):
         raise httpx.ReadTimeout("x")
@@ -410,14 +471,14 @@ def test_what_cannot_be_confirmed_says_so(cloud, approved, monkeypatch):
     [(401, "rejected"), (403, "forbidden"), (423, "locked"), (507, "no_space"), (302, "redirect")],
 )
 def test_a_refused_write_changed_nothing_and_says_why(cloud, approved, monkeypatch, status, code):
-    bound = chosen(DOC)
+    bound = connected()
     monkeypatch.setattr(cloud, "write", lambda request, rel: httpx.Response(status))
     got = run(nextcloud.upload(bound, f"{DOC}/a.txt", b"x"))
     assert got == {"outcome": "failed", "code": code}
 
 
 def test_a_missing_parent_and_a_file_over_the_limit(cloud, approved):
-    bound = chosen(DOC)
+    bound = connected()
     got = run(nextcloud.upload(bound, f"{DOC}/none/a.txt", b"x"))
     assert got == {"outcome": "failed", "code": "no_folder"}
     with pytest.raises(connector_http.ConnectorError) as e:
@@ -429,7 +490,7 @@ def test_a_missing_parent_and_a_file_over_the_limit(cloud, approved):
 
 
 def test_a_folder_is_made_once(cloud, approved):
-    bound = chosen(DOC)
+    bound = connected()
     got = run(nextcloud.make_folder(bound, f"{DOC}/2027"))
     assert got["outcome"] == "done" and cloud.tree[f"{DOC}/2027"]["data"] is None
     again = run(nextcloud.make_folder(bound, f"{DOC}/2027"))
@@ -437,7 +498,7 @@ def test_a_folder_is_made_once(cloud, approved):
 
 
 def test_a_file_and_a_folder_move_and_come_back(cloud, approved):
-    bound = chosen(DOC)
+    bound = connected()
     src, to = f"{DOC}/bill.pdf", f"{DOC}/2026/bill.pdf"
     got = run(nextcloud.move(bound, src, to, **fid(cloud, src)))
     assert got["outcome"] == "done" and src not in cloud.tree
@@ -452,7 +513,7 @@ def test_a_file_and_a_folder_move_and_come_back(cloud, approved):
 @pytest.mark.parametrize("answer", [None, 504])
 def test_a_folder_swapped_right_before_the_move_is_never_called_done(cloud, approved, answer):
     """A folder's request carries no version, so the server moves whatever stands there."""
-    bound, src, to = chosen(DOC), f"{DOC}/2026", f"{DOC}/Old"
+    bound, src, to = connected(), f"{DOC}/2026", f"{DOC}/Old"
     read = fid(cloud, src)
 
     def swapped():
@@ -466,7 +527,7 @@ def test_a_folder_swapped_right_before_the_move_is_never_called_done(cloud, appr
 
 
 def test_a_move_never_replaces_and_never_moves_what_changed(cloud, approved):
-    bound = chosen(DOC)
+    bound = connected()
     src = f"{DOC}/bill.pdf"
     read = fid(cloud, src)
     cloud.put(f"{DOC}/taken.pdf", b"theirs")
@@ -488,7 +549,7 @@ def test_a_move_never_replaces_and_never_moves_what_changed(cloud, approved):
 
 
 def test_only_a_plain_version_reaches_the_request(cloud, approved):
-    bound = chosen(DOC)
+    bound = connected()
     from dataclasses import replace
 
     a, b = f"{DOC}/bill.pdf", f"{DOC}/b.pdf"

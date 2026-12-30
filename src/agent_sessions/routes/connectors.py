@@ -303,50 +303,6 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         out = await _run(store.set_collections, iid, rows, body["generation"], listed)
         return _json(await asyncio.to_thread(_public_one, out))
 
-    @app.get(PREFIX + "/instances/{iid}/write-folders")
-    async def write_folders(iid: str, path: str | None = None, _user: str = Depends(logged_in)):
-        """Choosing where HQ may file (#2875), read from the server now: one open folder
-        (``?path=``, "" the top), or without it the chosen folders' own state."""
-        if path is None:
-            return _json({"chosen": await _asked(service.write_folder_states(iid))})
-        return _json(await _asked(service.write_folders(iid, path)))
-
-    @app.put(PREFIX + "/instances/{iid}/write-folders")
-    async def put_write_folders(
-        iid: str,
-        request: Request,
-        _user: str = Depends(logged_in),
-        _csrf: None = Depends(csrf_guard),
-    ):
-        """Which folders HQ may file into (#2875): ``{folders: [path], generation}``. One that is
-        new must be a folder of the account now. Only the Commander's own request."""
-        if asgi_call.in_process(request.scope):
-            raise _BadRequest("only you can change this, in Settings", 403, "locked_from_hq")
-        body = await _body(request)
-        if set(body) != {"folders", "generation"}:
-            raise _BadRequest(
-                said(
-                    "send exactly {folders: [path], generation}",
-                    "errorsConnectors.route.sendExactlyFoldersPath",
-                )
-            )
-        inst = await _run(_instance, iid)
-        paths, listed = body["folders"], set()
-        if paths != [] and not store._valid_write_folders(paths):
-            raise _BadRequest(
-                said(
-                    f"send at most {store.WRITE_FOLDERS_MAX} folders, each once",
-                    "errorsConnectors.route.sendMostFoldersEach",
-                    writeFoldersMax=str(store.WRITE_FOLDERS_MAX),
-                )
-            )
-        new = [p for p in paths if p not in (inst.get("write_folders") or [])]
-        if new:
-            states = await _asked(service.write_folder_states(iid, new))
-            listed = {s["path"] for s in states if not s["gone"]}
-        out = await _run(store.set_write_folders, iid, paths, body["generation"], listed)
-        return _json(await asyncio.to_thread(_public_one, out))
-
     @app.put(PREFIX + "/instances/{iid}/recipients")
     async def put_recipients(
         iid: str,

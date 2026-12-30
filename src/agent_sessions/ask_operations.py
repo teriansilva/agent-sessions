@@ -1271,11 +1271,11 @@ def changed(before: dict, now: dict | None) -> str:
         "notebook_generation"
     ):
         return _why("notebook", "its notebook was cleared")
-    # Where a filing step writes (#2875): another account or server, or a folder taken back.
+    # Where a filing step writes (#2875): another account or server, or switched off.
     if "connection" in before and before["connection"] != now.get("connection"):
         return _why("connection", "the connector changed")
     if "chosen" in before and before["chosen"] != now.get("chosen"):
-        return _why("chosen", "the folders HQ may file into changed")
+        return _why("chosen", "HQ may no longer file through this connector")
     if "picked" in before and before["picked"] != now.get("picked"):  # (#2881)
         return _why("picked", "what HQ may change in that calendar or address book changed")
     if "bypass" in before and before["bypass"] != now.get("bypass"):
@@ -1717,7 +1717,7 @@ async def stage(
             raise Refused("refused: the draft contains a stored secret", "credential") from None
         except ask_store.StoreRefused as e:
             raise Refused(f"refused: {e}", "not_recorded") from None
-    if files and op.id not in ("session.send", "storage.upload"):
+    if files and op.id not in ("session.send", "storage.upload", "storage.replace"):
         raise Refused("refused: only a send or an upload carries files", "bad_arguments")
     bind = await asyncio.to_thread(binding, op.id, target, fields, facts, sha, files)
     summary = op.describe(fields, facts)

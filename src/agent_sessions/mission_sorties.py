@@ -223,6 +223,17 @@ def _plan(now: dict, record: dict, bundle: dict, index: int, team: dict | None) 
     )
 
 
+def preview(project_id: str, flow_id: str, team: dict) -> tuple[dict, str | None]:
+    """`(plan document, why)`: the plan a run of this procedure would start with now, for showing
+    only (#2981). When `team` no longer names the procedure's agent steps, the steps as they are
+    now without a team, and the reason. `SortieError` when there is no procedure to show."""
+    now, record, bundle, index = _snapshot(project_id, flow_id)
+    try:
+        return _plan(now, record, bundle, index, team), None
+    except SortieError as e:
+        return _plan(now, record, bundle, index, None), str(e)
+
+
 def _procedure_pin(record: dict, bundle: dict, flow_id: str) -> dict:
     flow = bundle["flows"][flow_id]
     return {
@@ -998,6 +1009,7 @@ __all__ = [
     "launch_hold",
     "open_unattended",
     "parse_repo",
+    "preview",
     "procedures",
     "routine_close",
     "sync_authority",

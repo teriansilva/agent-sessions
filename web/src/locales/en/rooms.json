@@ -139,6 +139,7 @@
   "people.peerOptions": "Peer options",
   "people.botOptions": "Bot options",
   "composer.waitForSend": "Wait until this message is sent before attaching another file.",
+  "composer.askedNobody": "Posted to the room. No bot was asked: pick one under To.",
   "composer.maxFiles": "A message carries at most {max} files.",
   "composer.tooLarge": "{name}: file too large (max 25 MB).",
   "composer.uploadFailed": "A file could not be uploaded.",

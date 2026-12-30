@@ -1,3 +1,4 @@
+import type { AutomationFlow } from "../types/automationFlow";
 import type { MissionApproval } from "../types/missionApproval";
 import type { MissionBudget, MissionSteps, StepRun } from "../types/missionSteps";
 import type { MissionTeam, TeamChoices, TeamOp } from "../types/missionTeam";
@@ -98,7 +99,7 @@ import type {
   SharedList,
 } from "./librarySharing";
 import type { RemoteFrameAnswer } from "./federationScreen";
-import type { Collection, ConnectorCatalog, ConnectorDelivery, ConnectorInstance, ConnectorTestResult, MailFolder, NotifyBody, RecipientCandidate, WriteFolder, WriteFolderState } from "./connectors";
+import type { Collection, ConnectorCatalog, ConnectorDelivery, ConnectorInstance, ConnectorTestResult, MailFolder, NotifyBody, RecipientCandidate } from "./connectors";
 import { parseHqInbound } from "./connectors";
 import type { DeploymentReceipt, DeploymentRemoval, DeploymentReview, DeploymentStatus, PlaybookInputs } from "../types/playbookDeployment";
 // Typed client for the FastAPI `/api/*` surface. Same-origin; cookie session auth.
@@ -2142,15 +2143,6 @@ export const api = {
       folders,
       generation,
     }),
-  // Where HQ may file (#2875): one open folder of the account, the chosen ones' state, the choice.
-  connectorWriteFolders: (id: string, path: string) =>
-    getJsonWithDetail<{ path: string; shared: boolean; folders: WriteFolder[]; complete: boolean }>(
-      `/api/connectors/instances/${enc(id)}/write-folders?path=${enc(path)}`,
-    ),
-  connectorWriteFolderStates: (id: string) =>
-    getJsonWithDetail<{ chosen: WriteFolderState[] }>(
-      `/api/connectors/instances/${enc(id)}/write-folders`,
-    ),
   // The calendars and address books HQ reads and changes (#2881): the account's own, and the choice.
   connectorCollections: (id: string) =>
     getJsonWithDetail<{ collections: Collection[] }>(
@@ -2163,11 +2155,6 @@ export const api = {
   ) =>
     mutateJson<ConnectorInstance>("PUT", `/api/connectors/instances/${enc(id)}/collections`, {
       collections,
-      generation,
-    }),
-  setConnectorWriteFolders: (id: string, folders: string[], generation: number) =>
-    mutateJson<ConnectorInstance>("PUT", `/api/connectors/instances/${enc(id)}/write-folders`, {
-      folders,
       generation,
     }),
   setConnectorSend: (id: string, send: boolean) =>
@@ -4848,6 +4835,11 @@ export const api = {
   automationRuns: (id: string, limit = 50, offset = 0) =>
     getJsonWithDetail<{ runs: AutomationRun[]; total: number }>(
       `${autoPath(id)}/runs?limit=${limit}&offset=${offset}`,
+    ),
+  /** One automation as a flow (#2981): what a run would do now, or what `run` did. */
+  automationFlow: (id: string, run?: string | null) =>
+    getJsonWithDetail<AutomationFlow>(
+      `${autoPath(id)}/flow${run ? `?run=${encodeURIComponent(run)}` : ""}`,
     ),
   automationRun: (runId: string) =>
     getJsonWithDetail<AutomationRun>(

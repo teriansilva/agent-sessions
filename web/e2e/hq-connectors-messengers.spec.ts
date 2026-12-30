@@ -48,17 +48,19 @@ test("Telegram: test the bot, pick chats the server listed, save, then switch se
   await expect(c.getByRole("checkbox", { name: "Let HQ read through this connector" })).toHaveCount(0);
 
   const rec = c.getByTestId("connector-recipients");
-  const send = rec.getByRole("checkbox", { name: "Let HQ propose messages" });
-  await expect(send).toBeDisabled();
+  const send = rec.getByRole("checkbox", { name: "Let HQ send messages" });
+  // A passing test is all it takes: no recipient has to be chosen first (#2494).
+  await expect(send).toBeEnabled();
+  await send.check();
+  await expect(c.getByTestId("connector-status")).toHaveText("HQ may send messages");
+  await expect(rec.getByText(/HQ can write to every chat or room this bot can use/)).toBeVisible();
+  // The saved list is what automations and notifications may name.
   await rec.getByRole("button", { name: "Refresh" }).click();
   await expect(rec.getByTestId("connector-recipient")).toHaveCount(2);
   await rec.getByRole("checkbox", { name: /Marcus/ }).check();
   await rec.getByRole("button", { name: "Save recipients" }).click();
   expect(srv.saves).toEqual([{ ids: ["42"] }]); // ids only: the label is the server's
-  await expect(send).toBeEnabled();
-  await send.check();
-  await expect(c.getByTestId("connector-status")).toHaveText("HQ may propose messages");
-  await expect(rec.getByText(/HQ never sends a proposed message on its own/)).toBeVisible();
+  await expect(send).toBeChecked();
 
   // Keyboard: Tab walks the recipients, then Refresh (Save is disabled until something changes).
   await rec.getByRole("checkbox", { name: /Marcus/ }).focus();
@@ -117,7 +119,7 @@ test("an encrypted room can't be chosen, and a saved room that became unusable i
   ];
   await open(page);
   const rec = card(page).getByTestId("connector-recipients");
-  await expect(rec.getByText(/Invite the bot to a room/).first()).toBeVisible();
+  await expect(rec.getByText(/To add a room, invite the bot to it/)).toBeVisible();
   await rec.getByRole("button", { name: "Refresh" }).click();
   const ops = rec.getByRole("checkbox", { name: /Ops/ });
   await expect(ops).toBeDisabled();
@@ -142,7 +144,7 @@ test("a different bot switches sending off, says why, and only a re-save brings 
   srv.candidates = CHATS;
   await open(page);
   const c = card(page);
-  await expect(c.getByTestId("connector-status")).toHaveText("HQ may propose messages");
+  await expect(c.getByTestId("connector-status")).toHaveText("HQ may send messages");
   await c.getByRole("button", { name: "Replace token" }).click();
   await c.getByLabel("Access token").fill(OTHER_BOT_TOKEN);
   await c.getByRole("button", { name: "Save and test" }).click();
@@ -151,9 +153,9 @@ test("a different bot switches sending off, says why, and only a re-save brings 
   await expect(rec.getByTestId("connector-send-off")).toContainText(
     "Sending was switched off because this connector now signs in as other_bot",
   );
-  const send = rec.getByRole("checkbox", { name: "Let HQ propose messages" });
+  const send = rec.getByRole("checkbox", { name: "Let HQ send messages" });
   await expect(send).not.toBeChecked();
-  await expect(send).toBeDisabled();
+  await expect(send).toBeEnabled();
   await expect(rec.getByTestId("connector-recipient").getByText(/chosen for hq_bot/)).toBeVisible();
 
   await rec.getByRole("button", { name: "Refresh" }).click();
@@ -161,7 +163,7 @@ test("a different bot switches sending off, says why, and only a re-save brings 
   await expect(rec.getByTestId("connector-send-off")).toHaveCount(0);
   await expect(send).toBeEnabled();
   await send.check();
-  await expect(c.getByTestId("connector-status")).toHaveText("HQ may propose messages");
+  await expect(c.getByTestId("connector-status")).toHaveText("HQ may send messages");
   await checks(page, c);
 });
 

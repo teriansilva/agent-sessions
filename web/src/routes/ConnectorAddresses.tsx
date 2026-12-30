@@ -183,7 +183,7 @@ export function ConnectorAddresses({
 
   const savedCount = inst.recipients?.length ?? 0;
   const canSave = idle && ready && (dirty || (!bound && savedCount > 0));
-  const canSend = ready && savedCount > 0 && bound && !!inst.sender;
+  const canSend = ready && !!inst.sender;
   const offLine = sendOffLine(inst);
 
   return (
@@ -228,8 +228,6 @@ export function ConnectorAddresses({
         )}
       </div>
 
-      <h4 className={settings.subhead}>{t("connectors.addresses.title")}</h4>
-      <p className={settings.hint}>{t("connectors.addresses.hint")}</p>
       {offLine && (
         <p
           className={`${settings.callout} ${settings.calloutWarn}`}
@@ -239,6 +237,20 @@ export function ConnectorAddresses({
           {offLine}
         </p>
       )}
+      <label className={settings.aiToggle}>
+        <input
+          type="checkbox"
+          checked={pendingSend ?? !!inst.send}
+          disabled={!idle || (!canSend && !inst.send)}
+          onChange={(e) => toggleSend(e.target.checked)}
+        />
+        <span>{t("connectors.addresses.toggle")}</span>
+      </label>
+      <p className={canSend ? settings.callout : settings.hint}>
+        {canSend ? t("connectors.addresses.on") : t("connectors.addresses.off")}
+      </p>
+      <h4 className={settings.subhead}>{t("connectors.addresses.title")}</h4>
+      <p className={settings.hint}>{t("connectors.addresses.hint")}</p>
       {error && (
         <p
           className={settings.err}
@@ -353,18 +365,6 @@ export function ConnectorAddresses({
         </button>
       </div>
 
-      <label className={settings.aiToggle}>
-        <input
-          type="checkbox"
-          checked={pendingSend ?? !!inst.send}
-          disabled={!idle || (!canSend && !inst.send)}
-          onChange={(e) => toggleSend(e.target.checked)}
-        />
-        <span>{t("connectors.addresses.toggle")}</span>
-      </label>
-      <p className={canSend ? settings.callout : settings.hint}>
-        {canSend ? t("connectors.addresses.on") : t("connectors.addresses.off")}
-      </p>
     </div>
   );
 }

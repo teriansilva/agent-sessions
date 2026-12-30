@@ -13,6 +13,34 @@ import { formatDate } from "./i18n/format";
 import { keep, type Said } from "./i18n/said";
 import type { Automation, AutomationBlock, AutomationMadeFrom } from "../types/automations";
 
+type T = (id: string, values?: Record<string, unknown>) => string;
+
+/** Each kind's word and its link's label (the label names the block). */
+export const BLOCK_KINDS: Record<AutomationBlock["kind"], { word: (t: T) => string; open: (t: T, name: string) => string }> = {
+  template: {
+    word: (t) => t("automations.blocks.kind.template"),
+    open: (t, name) => t("automations.blocks.open.template", { name }),
+  },
+  specialist: {
+    word: (t) => t("automations.blocks.kind.specialist"),
+    open: (t, name) => t("automations.blocks.open.specialist", { name }),
+  },
+  skill: { word: (t) => t("automations.blocks.kind.skill"), open: (t, name) => t("automations.blocks.open.skill", { name }) },
+  playbook: {
+    word: (t) => t("automations.blocks.kind.playbook"),
+    open: (t, name) => t("automations.blocks.open.playbook", { name }),
+  },
+  webhook: {
+    word: (t) => t("automations.blocks.kind.webhook"),
+    open: (t, name) => t("automations.blocks.open.webhook", { name }),
+  },
+  project: {
+    word: (t) => t("automations.blocks.kind.project"),
+    open: (t, name) => t("automations.blocks.open.project", { name }),
+  },
+  folder: { word: (t) => t("automations.blocks.kind.folder"), open: (t, name) => t("automations.blocks.open.folder", { name }) },
+};
+
 /** Where a block is opened. `null` for a plain folder: it has no page of its own. */
 export function blockPath(b: AutomationBlock): string | null {
   switch (b.kind) {

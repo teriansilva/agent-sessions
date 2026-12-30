@@ -1,21 +1,19 @@
 # ruff: noqa: F811 — the shared fixtures are used by name
 """HQ files into the Commander's Nextcloud (#2875): whole turns against a fake server, in the
 default mode. Pinned here: switched off nothing is offered; HQ names folders and files by refs of
-this turn only and writes inside chosen folders only; each step is one line with Undo that names
+this turn only and writes anywhere the account may; each step is one line with Undo that names
 the account; Undo works from the record of a confirmed step, after a restart too, and says so when
 something changed since; a lost answer offers none; and after mail was read, a turn HQ starts
 itself files only what it took from a mail."""
 
 from __future__ import annotations
 
-import asyncio
 import json
 from urllib.parse import urlsplit
 
 import pytest
 
 from agent_sessions import (
-    asgi_call,
     ask_attachments,
     ask_operations,
     ask_orchestrator,
@@ -35,7 +33,6 @@ from test_ask_operations import _confirm, ai, answer, call, live  # noqa: F401
 from test_connector_imap import imap  # noqa: F401
 from test_connectors_nextcloud import HOST_IP, ORIGIN, _ready
 from test_connectors_nextcloud_write import DOC, approved, cloud  # noqa: F401
-from test_hq_authority import _operator
 from test_hq_mail import INVOICE, PDF, box  # noqa: F401
 from test_hq_mail_limit import _mail_turn, default_mode  # noqa: F401
 from test_hq_proactive import _run_real
@@ -56,20 +53,17 @@ def look(ref: str = INTO, cid: str = "d"):
     return call("connector_list", {"connector_index": 0, "item_ref": ref}, cid=cid)
 
 
+DOWN = (look("folder:", "top"), look("folder:Documents/", "docs"))
+
+
 @pytest.fixture
 def inst(live, cloud, approved):
-    got = _ready()
-    r = live.c.put(
-        f"{BASE}/{got['id']}/write-folders",
-        json={"folders": [DOC], "generation": got["generation"]},
-        headers=live.hdr,
-    )
-    assert r.status_code == 200, r.text
-    assert r.json()["write_folders"] == [DOC]
-    return got
+    return _ready()
 
 
 def ask(live, ai, *steps, files: tuple[tuple[str, bytes], ...] = ()):
+    if steps and steps[0] is LIST:  # HQ opens the folders down to INTO, which gives it their refs
+        steps = (LIST, *DOWN, *steps[1:])
     script = ai(*steps, answer("ok"))
     cid = live.new()
     ids = []
@@ -94,80 +88,29 @@ def undo(live, cid, n: int = 0) -> dict:
 # ---- the grant, and off -------------------------------------------------------------------------
 
 
-def test_approved_nothing_is_chosen_until_he_chooses_it(live, ai, cloud):
+def test_connected_it_files_at_the_top_and_undo_works_there(live, ai, cloud):
     assert kinds.STORAGE_WRITE_APPROVED is True
-    got = _ready()
-    assert store.public(got, store._bundled())["write_folders"] == []
-    _cid, script = ask(live, ai, LIST, step({"action": "make_folder", "folder_ref": INTO}))
-    assert "error" in result(script, "p")
-    assert cloud.writes == []
+    _ready()
+    cid, script = ask(
+        live, ai, LIST,
+        step({"action": "upload", "attachment_index": 0, "folder_ref": "folder:"}),
+        files=(("rent.pdf", PDF),),
+    )  # fmt: skip
+    assert result(script, "p")["ran"] == "done", result(script, "p")
+    assert cloud.tree["rent.pdf"]["data"] == PDF
+    assert undo(live, cid)["state"] == "done"
+    assert "rent.pdf" not in cloud.tree and cloud.tree["HQ undone/rent.pdf"]["data"] == PDF
 
 
-def test_switched_off_nothing_is_offered_and_nothing_can_be_chosen(live, ai, cloud, monkeypatch):
+def test_switched_off_nothing_is_offered(live, ai, cloud, monkeypatch):
     monkeypatch.setattr(kinds, "STORAGE_WRITE_APPROVED", False)
-    got = _ready()
-    assert "write_folders" not in store.public(got, store._bundled())
+    _ready()
     offered = [t["function"]["name"] for t in ask_orchestrator.tool_specs()]
     assert ask_storage.TOOL not in offered and "connector_list" in offered
     _cid, script = ask(live, ai, LIST, step({"action": "make_folder", "folder_ref": INTO}))
-    assert "files_into" not in json.dumps(result(script, "l"))
+    assert "can_file" not in json.dumps(result(script, "l"))
     assert result(script, "p")["error"] == prompts.for_model(ask_storage.NOT_YET)
-    url = f"{BASE}/{got['id']}/write-folders"
-    assert live.c.get(url).status_code == 409
-    body = {"folders": [DOC], "generation": got["generation"]}
-    assert live.c.put(url, json=body, headers=live.hdr).status_code == 409
     assert cloud.writes == []
-
-
-# ---- choosing the folders --------------------------------------------------------------------
-
-
-def test_the_page_shows_the_accounts_folders_and_who_else_sees_them(live, cloud, inst):
-    url = f"{BASE}/{inst['id']}/write-folders"
-    cloud.put("Group", None)
-    cloud.put("From Ann", None)
-    cloud.shared = {"Documents": "out", "From Ann": "SRGDNVCK", "Group": "RGMCK"}
-
-    def names(path):
-        r = live.c.get(url, params={"path": path})
-        assert r.status_code == 200, r.text
-        return {f["path"]: f["shared"] for f in r.json()["folders"]}
-
-    assert names("") == {"Documents": True, "From Ann": True, "Group": True, "Private": False}
-    assert names("Documents") == {DOC: True}, "a folder inside a shared one is shared"
-    assert names(DOC) == {f"{DOC}/2026": True}, "files are not folders"
-    assert names("Private") == {}
-    assert live.c.get(url, params={"path": "../x"}).status_code == 409
-    assert live.c.get(url, params={"path": "Nope"}).status_code == 502
-    assert live.c.get(url).json() == {"chosen": [{"path": DOC, "gone": False, "shared": True}]}
-
-    def save(folders, gen=inst["generation"]):
-        body = {"folders": folders, "generation": gen}
-        return live.c.put(url, json=body, headers=live.hdr)
-
-    assert save([DOC, "Private"]).json()["write_folders"] == [DOC, "Private"]
-    for bad in ([DOC, "Nope"], [f"{DOC}/bill.pdf"], [""], [DOC, DOC], "x"):
-        assert save(bad).status_code == 422, bad
-    del cloud.tree["Private"]
-    gone = live.c.get(url).json()["chosen"][1]
-    assert gone == {"path": "Private", "gone": True, "shared": False}
-    assert save(["Private"]).status_code == 200, "one already chosen needs no look"
-    assert save([]).json()["write_folders"] == []
-    assert "write_folders" not in store.read()["instances"][0]
-
-
-def test_hq_can_never_choose_a_folder(live, cloud, inst):
-    r = asyncio.run(
-        asgi_call.call(
-            live.app,
-            _operator(live),
-            "PUT",
-            f"{BASE}/{inst['id']}/write-folders",
-            {"folders": ["Private"], "generation": inst["generation"]},
-        )
-    )
-    assert r.status == 403
-    assert store.read()["instances"][0]["write_folders"] == [DOC]
 
 
 # ---- filing ----------------------------------------------------------------------------------
@@ -180,7 +123,7 @@ def test_a_shared_file_is_filed_and_undo_puts_it_aside(live, ai, cloud, inst):
         files=(("rent.pdf", PDF),),
     )  # fmt: skip
     (row,) = result(script, "l")["connectors"]
-    assert row["files_into"] == [{"ref": INTO, "path": f"/{DOC}"}]
+    assert row["can_file"] is True and row["root"] == "folder:"
     assert row["account"], "HQ can say whose files these are"
     got = result(script, "p")
     assert got["ran"] == "done", got
@@ -220,23 +163,24 @@ def test_a_folder_a_file_in_it_and_a_rename_in_one_turn(live, ai, cloud, inst):
 @pytest.mark.parametrize(
     "args",
     [
-        {"action": "upload", "attachment_index": 0, "folder_ref": "folder:Private/"},
-        {"action": "make_folder", "folder_ref": "folder:Documents/", "name": "x"},
+        {"action": "upload", "attachment_index": 0, "folder_ref": "folder:Never listed/"},
         {"action": "make_folder", "folder_ref": INTO, "name": "a/b"},
         {"action": "make_folder", "folder_ref": INTO, "name": ".htaccess"},
         {"action": "make_folder", "folder_ref": INTO, "name": ".."},
         {"action": "make_folder", "folder_ref": INTO},
-        {"action": "move", "item_ref": INTO, "name": "renamed"},  # the chosen folder itself
-        {"action": "move", "item_ref": "doc:Private/diary.txt", "folder_ref": INTO},
-        {"action": "move", "item_ref": f"doc:{DOC}/bill.pdf", "folder_ref": "folder:Private/"},
+        {"action": "move", "item_ref": "folder:", "name": "renamed"},  # the top of the files
         {"action": "move", "item_ref": f"doc:{DOC}/bill.pdf"},
         {"action": "move", "item_ref": f"doc:{DOC}/never-listed.pdf", "name": "x"},
         {"action": "upload", "attachment_index": 1, "folder_ref": INTO},
         {"action": "upload", "attachment_index": True, "folder_ref": INTO},
-        {"action": "delete", "item_ref": f"doc:{DOC}/bill.pdf"},
+        {"action": "delete", "item_ref": "folder:"},  # the top of the files
+        {"action": "delete", "item_ref": f"doc:{DOC}/never-listed.pdf"},
+        {"action": "replace", "item_ref": INTO, "attachment_index": 0},
+        {"action": "replace", "item_ref": f"doc:{DOC}/bill.pdf"},
+        {"action": "purge", "item_ref": f"doc:{DOC}/bill.pdf"},
     ],
 )
-def test_nothing_outside_a_chosen_folder_or_this_turns_refs(live, ai, cloud, inst, args):
+def test_nothing_outside_this_turns_refs(live, ai, cloud, inst, args):
     cid, script = ask(
         live, ai, LIST, look("folder:", "0"), look("folder:Documents/", "1"),
         look("folder:Private/", "2"), look(cid="3"), step(args), files=(("rent.pdf", PDF),),
@@ -343,13 +287,13 @@ def test_a_grant_that_ends_before_the_request_stops_it(live, ai, cloud, inst, mo
     assert cards(cid)[0]["state"] == "pending"
 
 
-def test_another_account_or_a_folder_taken_back_makes_a_card_out_of_date(live, ai, cloud, inst):
+def test_switching_the_connector_off_makes_a_card_out_of_date(live, ai, cloud, inst):
     hq_authority.update({"revision": hq_authority.view()["revision"], "mode": "advanced"})
     make = step({"action": "make_folder", "folder_ref": INTO, "name": "2027"})
     cid, _script = ask(live, ai, LIST, make)
     (card,) = _cards(live, cid)
     assert card["state"] == "pending", "in Advanced it asks, as anything external does"
-    store.set_write_folders(inst["id"], [], inst["generation"], set())
+    store.set_capability(inst["id"], False)
     r = _confirm(live, card["action_id"])
     assert r.status_code == 202, r.text
     assert _settled(live, cid, 1)[0]["state"] == "stale"
@@ -377,6 +321,50 @@ def test_a_file_that_is_a_secret_by_now_is_not_filed(live, ai, cloud, inst):
     card = _settled(live, cid, 1)[0]
     assert card["state"] == "failed" and "secret" in card["summary"]
     assert cloud.writes == []
+
+
+# ---- saving over and deleting -------------------------------------------------------------------
+
+
+def test_he_asks_and_hq_saves_over_a_file_and_deletes_it(live, ai, cloud, inst):
+    bill = f"doc:{DOC}/bill.pdf"
+    cid, script = ask(
+        live, ai, LIST, look(),
+        step({"action": "replace", "item_ref": bill, "attachment_index": 0}, "a"),
+        step({"action": "delete", "item_ref": bill}, "b"),
+        files=(("rent.pdf", PDF),),
+    )  # fmt: skip
+    assert result(script, "a")["ran"] == "done", result(script, "a")
+    assert cloud.writes[0].content == PDF and "if-match" in cloud.writes[0].headers
+    assert result(script, "b")["ran"] == "done", result(script, "b")
+    assert "item_ref" not in result(script, "b")
+    assert f"{DOC}/bill.pdf" not in cloud.tree
+    for card in _cards(live, cid):
+        assert "can_undo" not in card and "account “" in card["summary"]
+
+
+def test_a_folder_is_not_deleted_and_hq_is_told_what_works(live, ai, cloud, inst):
+    _cid, script = ask(live, ai, LIST, step({"action": "delete", "item_ref": INTO}))
+    assert "one by one, or move the folder aside" in str(result(script, "p"))
+    assert cloud.writes == [] and DOC in cloud.tree
+
+
+def test_both_are_destructive_and_a_changed_file_stays(live, ai, cloud, inst):
+    for op in (ask_storage.REPLACE, ask_storage.DELETE):
+        assert hq_authority.CLASS_OF[op] == "destructive"
+        assert ask_operations.CATALOG[op].risk == "destructive"
+    hq_authority.update({"revision": hq_authority.view()["revision"], "mode": "advanced"})
+    cid, _s = ask(
+        live, ai, LIST, look(),
+        step({"action": "delete", "item_ref": f"doc:{DOC}/bill.pdf"}),
+    )  # fmt: skip
+    (card,) = _cards(live, cid)
+    assert card["state"] == "pending" and cloud.writes == []
+    cloud.tree[f"{DOC}/bill.pdf"]["v"] += 1
+    assert _confirm(live, card["action_id"]).status_code == 202
+    done = _settled(live, cid, 1)[0]
+    assert done["state"] == "failed" and "changed since" in done["summary"], done
+    assert cloud.writes == [] and f"{DOC}/bill.pdf" in cloud.tree
 
 
 # ---- Undo -------------------------------------------------------------------------------------
@@ -416,8 +404,8 @@ def _another_file(live, cloud, inst):
     cloud.put(f"{DOC}/rent.pdf", PDF)
 
 
-def _folder_removed(live, cloud, inst):
-    store.set_write_folders(inst["id"], [], inst["generation"], set())
+def _switched_off(live, cloud, inst):
+    store.set_capability(inst["id"], False)
 
 
 def _a_file_in_the_way(live, cloud, inst):
@@ -430,7 +418,7 @@ def _a_file_in_the_way(live, cloud, inst):
         (_change, "changed since"),
         (_gone, "isn't there any more"),
         (_another_file, "changed since"),
-        (_folder_removed, "may not file into that folder now"),
+        (_switched_off, "may not file through this connector now"),
         (_a_file_in_the_way, "can't be used there"),
     ],
 )
@@ -444,8 +432,7 @@ def test_undo_leaves_alone_what_changed_since(live, cloud, inst, filed, change, 
 
 
 def test_undo_never_reaches_another_account(live, cloud, inst, filed):
-    doc = store.patch(inst["id"], {"account": "helper", "token": "other-pass"})
-    assert "write_folders" not in doc
+    store.patch(inst["id"], {"account": "helper", "token": "other-pass"})
     r = _undo(live, _cards(live, filed)[0]["action_id"])
     assert r.status_code == 409 and "no longer available" in r.json()["detail"]
 
@@ -506,6 +493,7 @@ def test_a_turn_hq_started_after_mail_files_only_what_came_by_mail(
         call("connector_list", {**at, "item_ref": "mailfolder:HQ"}, cid="m"),
         call("connector_read", {**at, "item_ref": "mail:7.5@HQ"}, cid="r"),
         call("connector_take_file", {**INVOICE, **at}, cid="t"),
+        *DOWN,
         look(),
         step({"action": "make_folder", "folder_ref": INTO, "name": "2027"}, "mk"),
         step({"action": "upload", "attachment_index": 0, "folder_ref": INTO}, "up"),

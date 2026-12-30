@@ -253,15 +253,14 @@ def test_a_credential_shaped_message_is_refused_at_staging(world, monkeypatch):
 # ---- the fence -------------------------------------------------------------------------------
 
 
-def test_a_recipient_removed_before_the_tap_is_stale_and_nothing_is_sent(world, monkeypatch):
+def test_sending_switched_off_before_the_tap_is_stale_and_nothing_is_sent(world, monkeypatch):
     app, tg, _ = world
     inst = _messenger("telegram")
     cid, card, _ = _propose(app, monkeypatch, "hello")
-    run(candidates.list_candidates(inst["id"]))
-    store.set_recipients(inst["id"], ["-1009"], candidates.snapshot(inst["id"]))
+    store.set_send(inst["id"], False)
     r = _decide(app, card["action_id"], {"decision": "send"})
     assert r.status_code == 200 and r.json()["proposal"]["state"] == "stale"
-    assert "no longer an allowed recipient" in r.json()["proposal"]["reason"]
+    assert "may not send now" in r.json()["proposal"]["reason"]
     assert tg.sent == []
 
 
@@ -306,25 +305,90 @@ def test_a_matrix_room_is_checked_live_at_the_send(world, monkeypatch, change):
     ), done["reason"]
 
 
+def _listing(script: Script) -> dict:
+    """What `list_recipients` gave back to the model."""
+    for body in script.bodies:
+        for m in body["messages"]:
+            if m.get("role") == "tool" and m.get("tool_call_id") == "c2":
+                return json.loads(m["content"])
+    raise AssertionError("list_recipients never answered")
+
+
+def test_hq_sees_and_writes_to_a_room_nobody_saved(world, monkeypatch):
+    """#2494: whatever room the bot is in. The saved one first; an encrypted one is named with why
+    it can't be used, and never gets an index."""
+    app, _tg, mx = world
+    _messenger("matrix")
+    mx.rooms["!new:example.org"] = {**mx.rooms["!ops:example.org"], "name": "New room"}
+    mx.rooms["!enc:example.org"] = {
+        **mx.rooms["!ops:example.org"], "name": "Closed", "encrypted": True,
+    }  # fmt: skip
+    _cid, _card, script = _propose(app, monkeypatch, "first look")
+    seen = _listing(script)
+    labels = [r["label"] for r in seen["recipients"]]
+    assert labels[0] == mx.rooms["!ops:example.org"]["name"] and "New room" in labels[1:]
+    assert "Closed" not in labels and "Closed" in {r["label"] for r in seen["cannot_use"]}
+    cid, card, _ = _propose(app, monkeypatch, "hi", recipient_index=labels.index("New room"))
+    assert card["recipient"] == "New room"
+    assert _decide(app, card["action_id"], {"decision": "send"}).status_code == 202
+    assert _settled(app, cid)["state"] == "sent" and len(mx.puts) == 1
+
+
+def test_a_room_past_the_first_page_is_reached(world, monkeypatch):
+    """Hermes on PR 2987: a bot in more rooms than one listing holds. The second page's rows get
+    the next indices, and the first page's stay good."""
+    app, _tg, mx = world
+    _messenger("matrix")
+    ops = mx.rooms["!ops:example.org"]
+    for n in range(40):
+        mx.rooms[f"!r{n:02}:example.org"] = {**ops, "name": f"Room {n:02}"}
+    script = Script(
+        call("list_connectors", {}, cid="c1"),
+        call("list_recipients", {"connector_index": 0}, cid="c2"),
+        call("list_recipients", {"connector_index": 0, "offset": 30}, cid="c3"),
+        call(
+            "propose_message",
+            {"connector_index": 0, "recipient_index": 40, "text": "hi"},
+            cid="c4",
+        ),
+        answer("There you go."),
+    )
+    monkeypatch.setattr(review, "_TRANSPORT", httpx.MockTransport(script.handler))
+    cid = app.new()
+    assert app.ask(cid, "write to room 39").json()["turn"]["status"] == "done"
+    got = {
+        m["tool_call_id"]: json.loads(m["content"])
+        for m in script.bodies[-1]["messages"]
+        if m.get("role") == "tool"
+    }
+    one, two = got["c2"], got["c3"]
+    assert one["next_offset"] == 30 and "next_offset" not in two
+    seen = {r["recipient_index"]: r["label"] for r in one["recipients"] + two["recipients"]}
+    assert sorted(seen) == list(range(len(seen))) and len(set(seen.values())) == len(seen) == 41
+    (card,) = [p for t in app.get(cid)["turns"] for p in t["proposals"]]
+    assert card["recipient"] == seen[40]
+    assert _decide(app, card["action_id"], {"decision": "send"}).status_code == 202
+    assert _settled(app, cid)["state"] == "sent" and len(mx.puts) == 1
+
+
 # ---- the outbound boundary (Hermes 7610) -------------------------------------------------------
 
 
-def test_a_recipient_withdrawn_after_the_claim_is_never_sent_to(world, monkeypatch):
-    """The claim saw the chat allowed; the Commander withdrew it before the request left. The
-    final check at the outbound boundary sees the allowlist as it is then: nothing is sent."""
+def test_sending_switched_off_after_the_claim_sends_nothing(world, monkeypatch):
+    """The claim saw sending on; the Commander switched it off before the request left. The fence
+    at the token and the final check see it as it is then: nothing is sent."""
     app, tg, _ = world
     inst = _messenger("telegram")
     cid, card, _ = _propose(app, monkeypatch, "hello")
 
     async def withdraw():
-        await candidates.list_candidates(inst["id"])
-        store.set_recipients(inst["id"], ["-1009"], candidates.snapshot(inst["id"]))
+        store.set_send(inst["id"], False)
 
     monkeypatch.setattr(ask_messages, "_HOOK_BEFORE_SEND", withdraw)
     assert _decide(app, card["action_id"], {"decision": "send"}).status_code == 202
     done = _settled(app, cid)
-    assert done["state"] == "stale", done
-    assert "no longer an allowed recipient" in done["reason"] and tg.sent == []
+    assert done["state"] in ("stale", "failed"), done
+    assert tg.sent == []
 
 
 def test_a_withdrawal_completed_just_after_the_last_check_may_still_send_once(world, monkeypatch):

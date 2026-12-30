@@ -83,9 +83,10 @@ SEND_OPS = frozenset({"message"})
 
 #: Writing into the Commander's own storage (#2875): upload, make a folder, move, rename. A new
 #: reach of a saved credential, approved by the Commander in their own comment on #2875 (171084, for
-#: the four points of 170240). False switches it all off: no folder can be chosen for it and
-#: `store.writable` is always False, whatever a store says, so the transport never gets the
-#: credential for a write. True alone files nothing: he chooses each folder.
+#: the four points of 170240), and on #2979 (175537) for the whole account, saving over and
+#: deleting. False switches it all off: `store.writable` is
+#: always False, so the transport never gets the credential for a write. True: a connected storage
+#: is one HQ files into, anywhere the account may write; there is no second switch or folder list.
 STORAGE_WRITE_APPROVED = True
 #: The adapters that can write files (#2875).
 STORAGE_WRITERS = frozenset({"nextcloud"})

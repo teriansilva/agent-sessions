@@ -2,8 +2,8 @@
  * (brand + SYS/MISSION telemetry + actions), the floating-panel DECK (a session-list sidebar
  * panel + a routed main/terminal panel, both framed with margins so they float on the
  * NIGHTJAR atmosphere, #1531), and a CLASSIFICATION footer bar.
- * Desktop (>800px): 320px sidebar column; the single command-bar toggle collapses it
- *   (.app.collapsed → pane full-width). Mobile (≤800px): the sidebar is an off-canvas drawer;
+ * Desktop (>800px): 320px sidebar column with its own close button; closed, it leaves the
+ *   60px `.list-strip` (.app.collapsed). Mobile (≤800px): the sidebar is an off-canvas drawer;
  *   the command bar carries the hamburger. No rounded corners anywhere — the brackets are the
  *   corner treatment (only LEDs/dots stay circular).
  * HQ's rail (#2611) is the deck's right-hand column: while it is up the pane and the on-call bar
@@ -70,10 +70,12 @@
 .app.noSidebar .sidebar {
   display: none;
 }
-/* Collapsed (desktop only — mobile uses the off-canvas drawer, scoped below): no sidebar
- * column, pane full-width. */
+/* Collapsed (desktop only — mobile uses the off-canvas drawer, scoped below): the list gives its
+ * column to `.list-strip`, the 60px strip HQ's list closes to (#2850) plus its frame and margins. */
 @media (min-width: 801px) {
-  .app.collapsed,
+  .app.collapsed {
+    grid-template-columns: calc(6px + 62px + 6px) minmax(0, 1fr);
+  }
   .app.noSidebar {
     /* minmax(0, ...), never a bare 1fr: an item in a lone 1fr track sets that track's minimum to
      * its own min-content, so a full footer grew the whole shell past the viewport and pushed the
@@ -90,7 +92,8 @@
     display: none;
   }
 }
-.sidebar {
+.sidebar,
+.list-strip {
   grid-area: sidebar;
   display: flex;
   flex-direction: column;
@@ -130,6 +133,13 @@
     0 var(--c)
   );
 }
+/* Its left edge is HQ's page's, so the button does not move between HQ and Sessions. */
+.list-strip {
+  margin-left: 6px;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) 0;
+}
 /* Boot (#1531, components/shell/BootSequence.tsx): the panels power on in sequence — fade + 6 px
  * rise, never a scale — once per visit, Full only (motion.css stops it in Reduced / Off). */
 .app.booting .hud-topbar {
@@ -139,7 +149,8 @@
  * closed state. The rise ends at `transform: none` and, filled `both`, showed the CLOSED drawer
  * for the whole boot (Hermes on #1560). A phone's drawer is not part of the power-on. */
 @media (min-width: 801px) {
-  .app.booting .sidebar {
+  .app.booting .sidebar,
+  .app.booting .list-strip {
     animation: nj-rise-in var(--t-slow) var(--ease-out) 150ms both;
   }
 }
@@ -244,6 +255,36 @@
   box-sizing: border-box;
   padding: 0 12px;
   border-bottom: 1px solid var(--line);
+}
+/* On a desktop the row also carries the list's close button, a 44px plate, as HQ's list head does. */
+@media (min-width: 801px) {
+  .sidebar-head {
+    height: 56px;
+    padding-right: 6px;
+    container-type: inline-size;
+  }
+  .sidebar-head .list-toggle {
+    flex: none;
+  }
+  .sidebar-head .hud-seg,
+  .sidebar-head .missionHeadSlot {
+    margin-left: auto;
+  }
+  /* A list dragged narrow: the ORDER tag goes, then the segments tighten; the button stays whole. */
+  @container (max-width: 290px) {
+    #list-order-label {
+      display: none;
+    }
+    .sidebar-head .hud-seg {
+      margin-left: 0;
+    }
+  }
+  @container (max-width: 235px) {
+    .sidebar-head .hud-seg button {
+      padding-inline: 4px;
+      letter-spacing: 0.06em;
+    }
+  }
 }
 
 /* The mission route's head row (#948 P2): "MISSIONS" plus the rail's counts, portalled into
@@ -465,12 +506,10 @@
   background: var(--bg-1);
   border-top: 1px solid var(--hud-dim);
 }
-/* The session / mission list toggle, after the logo: the corner tiles' plate (NotificationBell
- * `.btn`, which HQ shares) at their size, lit while the list it drives is open (`aria-expanded`),
- * as HQ is while its sidebar is. The plate's ::before/::after are its edge and face, so the hit
- * area is the box itself: 34px with a mouse; on a touch tablet above 800px a 44px square whose
- * plate is painted 5px in, so it still reads as HQ's 34px tile (below); the row's 44px tile at
- * ≤800px. Two classes, so the plate's own defaults (nightjar.css) never win on load order. */
+/* A phone's list button (sessions, missions, HQ's conversations), after the logo: the corner tiles'
+ * plate, lit while its drawer is open (`aria-expanded`); its size is the row's tile, at ≤800px
+ * below. On a desktop each list carries its own button. Two classes, so the plate's own defaults
+ * (nightjar.css) never win on load order. */
 .navToggle.nj-plate {
   --nj-face: color-mix(in srgb, var(--text-1) 6%, var(--bg-1));
   --nj-edge: var(--line-strong);
@@ -494,18 +533,6 @@
   --nj-edge: var(--hud);
   --nj-face: color-mix(in srgb, var(--hud) 12%, var(--bg-1));
   color: var(--hud-text);
-}
-@media (pointer: coarse) and (min-width: 801px) {
-  .navToggle.nj-plate {
-    width: 44px;
-    height: 44px;
-  }
-  .navToggle.nj-plate::before {
-    inset: 5px;
-  }
-  .navToggle.nj-plate::after {
-    inset: 6px;
-  }
 }
 .navToggle:focus-visible {
   outline: 2px solid var(--accent-text);
@@ -828,8 +855,8 @@
 }
 
 /* FIVE LABELLED SECTIONS (#2626: Workflows joined, with a fourth chevron). The decorations give
-   way in this order as the bar narrows, each line MEASURED on a sidebar route with a coarse pointer
-   (its 44px list toggle is the widest row): the full row (numerals, 14px padding) needs 1121px;
+   way in this order as the bar narrows, each line MEASURED while the bar still held a 44px list
+   toggle (the list carries its own now, so there is a little slack): the full row (numerals, 14px padding) needs 1121px;
    with 10px padding it needs 1021px; without numerals 946px; without the wordmark 847px less the
    124px the wordmark gives back, which carries it to the 800px line with 20px to spare. */
 @media (max-width: 1140px) {

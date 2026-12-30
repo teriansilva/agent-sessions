@@ -515,7 +515,12 @@ async def _send(
     # Out of date, nothing sent: the codes `ask_messages.FENCE_REASONS` reads as `stale`.
     if inst["sender"] != sender:
         return {"outcome": "failed", "code": "connector_changed", "message_id": ""}
-    if recipient not in {r["id"] for r in inst["recipients"]}:
+    from .connectors import store as connector_store  # it imports this module's transport
+
+    # HQ and an automation ask their own rule in ``final_check``; a notify route goes only to the
+    # saved address (#2494).
+    saved = {r["id"] for r in inst["recipients"]}
+    if not (recipient in saved if bound.for_notify else connector_store.may_reach(inst, recipient)):
         return {"outcome": "failed", "code": "recipient_withdrawn", "message_id": ""}
     if final_check is not None:
         try:

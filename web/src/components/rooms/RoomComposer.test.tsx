@@ -258,3 +258,43 @@ test("the mic is there to hold, and a refusal of a picked bot asks for the room 
   await userEvent.type(screen.getByTestId("room-box"), "hi{Enter}");
   await waitFor(() => expect(seen.refused).toHaveBeenCalledTimes(1));
 });
+
+test("a bot named in one message is asked by the next one too, until it is let go", async () => {
+  open();
+  mocked.postRoomMessage.mockResolvedValue(posted("x"));
+  const box = screen.getByTestId("room-box");
+  await userEvent.type(box, "@pixel look{Enter}");
+  await waitFor(() => expect(box).toHaveValue(""));
+  await userEvent.type(box, "plan it first{Enter}");
+  await waitFor(() =>
+    expect(mocked.postRoomMessage).toHaveBeenLastCalledWith(RID, "plan it first", ["m_pixel"], []),
+  );
+  await waitFor(() => expect(box).toHaveValue(""));
+  const chip = screen.getByRole("button", { name: "@pixel" });
+  expect(chip).toHaveAttribute("aria-pressed", "true");
+  await userEvent.click(chip);
+  await userEvent.type(box, "just a note{Enter}");
+  await waitFor(() =>
+    expect(mocked.postRoomMessage).toHaveBeenLastCalledWith(RID, "just a note", [], []),
+  );
+  expect(await screen.findByText(/No bot was asked/)).toBeInTheDocument();
+});
+
+test("a bot let go, or picked instead, while a message is on its way stays that way", async () => {
+  let arrive!: (out: RoomPosted) => void;
+  mocked.postRoomMessage.mockImplementationOnce(() => new Promise((done) => (arrive = done)));
+  open([PIXEL, bot("m_quill", "quill")]);
+  const pixel = screen.getByRole("button", { name: "@pixel" });
+  const quill = screen.getByRole("button", { name: "@quill" });
+  await userEvent.click(pixel);
+  await userEvent.type(screen.getByTestId("room-box"), "first");
+  await userEvent.click(screen.getByTestId("room-send"));
+  await userEvent.click(pixel); // off
+  await userEvent.click(quill); // instead
+  await act(async () => arrive(posted("first")));
+  expect(pixel).toHaveAttribute("aria-pressed", "false");
+  expect(quill).toHaveAttribute("aria-pressed", "true");
+  mocked.postRoomMessage.mockResolvedValueOnce(posted("second"));
+  await userEvent.type(screen.getByTestId("room-box"), "second{Enter}");
+  expect(mocked.postRoomMessage).toHaveBeenLastCalledWith(RID, "second", ["m_quill"], []);
+});

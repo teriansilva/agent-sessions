@@ -102,7 +102,7 @@ function view(i: Msg) {
     recipients: i.recipients,
     recipients_bound: bound(i),
     recipients_chosen_for: i.bound?.identity ?? null,
-    send: i.send && bound(i) && i.recipients.length > 0 && !!tested,
+    send: i.send && !!tested,
     send_off: i.send_off,
   };
 }
@@ -189,8 +189,8 @@ export async function mockMessengers(page: Page, instances: Msg[] = []): Promise
       return route.fulfill({ json: view(i) });
     }
     if (method === "POST" && tail === "/capabilities" && "send" in body) {
-      if (body.send && !(i.login && i.recipients.length && bound(i)))
-        return route.fulfill(refuse("needs_recipients", "save at least one recipient first"));
+      if (body.send && !i.login)
+        return route.fulfill(refuse("needs_test", "test this connector before enabling it"));
       i.send = !!body.send;
       return route.fulfill({ json: view(i) });
     }

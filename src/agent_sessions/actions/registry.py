@@ -127,14 +127,14 @@ def _api_agent() -> tuple[bool, str]:
 
 def _messenger() -> tuple[bool, str]:
     """Whether some messenger connector can send now: switched on, tested, with recipients bound
-    to its bot (`connectors.store.sendable`, the same test the send's token fetch applies)."""
+    to its bot (`connectors.store.sendable_saved`, the same test the send's token fetch applies)."""
     from ..connectors import store
 
     try:
         doc = store.read()
     except Exception:  # noqa: BLE001 — unreadable settings: not set up
         return False, "the connector settings could not be read"
-    if any(store.MESSENGER_KEYS <= set(i) and store.sendable(i) for i in doc["instances"]):
+    if any(store.MESSENGER_KEYS <= set(i) and store.sendable_saved(i) for i in doc["instances"]):
         return True, "a messenger can send"
     return False, "needs Telegram, Matrix or mail set up to send"
 

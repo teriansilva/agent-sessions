@@ -12,7 +12,8 @@ runtime/lock directories; external SSH CLIs do not honor these locks.
 
 Initialization publishes a durable sentinel before the database. A missing/corrupt initialized
 database is unavailable, never a fresh empty ledger. No release or pending-clear API exists;
-`discharge` is the only way an unbound intent goes, under #1278's conditions.
+`discharge` is the only way an unbound intent goes, under #1278's conditions. `unbind_unused`
+is the one exception to a permanent binding: a history its agent never stored.
 """
 
 from __future__ import annotations
@@ -882,6 +883,40 @@ def discharge(app_session_key: str, *, operation_id: str, owner_token: str) -> b
             (app_session_key,),
         )
         return True
+
+
+def unbind_unused(
+    app_session_key: str, *, operation_id: str, owner_token: str, native_id: str
+) -> None:
+    """Return a binding to a PENDING intent, under caller-held launch admission.
+
+    For a native history that never came to exist: Codex and Copilot answer a create with an id
+    but store nothing until the first turn, so a generation that ended before one leaves an id no
+    resume can find. The native runtime calls this only after it proved every generation gone, no
+    message handed to the agent, and nothing in the agent's store. The row stays the same owner's
+    reservation throughout, so the source is never unguarded; the successor's correlated create
+    reply binds it again. A repeat on an already pending row does nothing."""
+    _app_key(app_session_key)
+    _uuid(operation_id, "operation id")
+    _uuid(owner_token, "owner token")
+    with _ledger(wait=True) as con:
+        row = (
+            None
+            if con is None
+            else con.execute(
+                "SELECT * FROM ownership WHERE app_session_key=?", (app_session_key,)
+            ).fetchone()
+        )
+        current = _binding_request(
+            None if row is None else _intent(row), operation_id, owner_token, native_id
+        )
+        if current.native_id is None:
+            return
+        con.execute(
+            "UPDATE ownership SET native_id=NULL,bound_at=NULL"
+            " WHERE app_session_key=? AND native_id=?",
+            (app_session_key, native_id),
+        )
 
 
 def lookup(app_session_key: str, *, wait: bool = False) -> Intent | None:

@@ -1,17 +1,21 @@
 """HQ files into the Commander's Nextcloud (#2875, epic #2494 P5): upload a file, make a folder,
-move or rename, and the Commander's Undo of each.
+move or rename, and the Commander's Undo of each; save over a file, and delete.
 
 **Approved on #2875** (``kinds.STORAGE_WRITE_APPROVED``). Switched off there, the tool is not
-offered and refuses; no folder can be chosen; no write gets the credential.
+offered and refuses, and no write gets the credential.
 
 **Model output picks, the server resolves.** HQ names a connector by its index, a folder or a file
 by a ref a connector tool returned in THIS turn, and a file to upload by its place in this
-message's files. It writes only the new name. What it names must lie inside a folder the Commander
-chose (``store.writable``), asked when the entry is staged, when it runs and at the token fetch.
+message's files. It writes only the new name. Anywhere the account may write will do, while the
+connector is on (``store.writable``), asked when the entry is staged, when it runs and at the
+token fetch.
 
-**Never overwrites, never deletes.** Those are the transport's own rules
-(``connector_http.WRITES``); a taken name is an answer HQ passes on. An Undo of an upload or a new
-folder moves it into :data:`UNDONE` in the same chosen folder.
+**An upload or a move never overwrites**: the transport's own rule (``connector_http.WRITES``); a
+taken name is an answer HQ passes on. **Saving over a file and deleting are steps of their own**
+(*destructive* in the Authority block), bound to the id and version of what HQ saw, checked again
+right before the request. BattleLab has no Undo for them; Nextcloud's own versions and Deleted files
+may hold what was there. An Undo of an upload or a new
+folder moves it into :data:`UNDONE` in the same folder.
 
 **Undo works from the entry's own record** (``made``: the path, the file's id and version, and the
 account it was made in), written when the server confirmed the step. Nothing HQ says reaches it. A
@@ -42,8 +46,15 @@ if TYPE_CHECKING:
 GROUP = "storage"
 TOOL = "propose_storage"
 UPLOAD, FOLDER, MOVE, UNDO = "storage.upload", "storage.folder", "storage.move", "storage.undo"
-ACTIONS = {"upload": UPLOAD, "make_folder": FOLDER, "move": MOVE}
-#: Where Undo puts what HQ made, inside the chosen folder it was made in.
+REPLACE, DELETE = "storage.replace", "storage.delete"
+ACTIONS = {
+    "upload": UPLOAD,
+    "make_folder": FOLDER,
+    "move": MOVE,
+    "replace": REPLACE,
+    "delete": DELETE,
+}
+#: Where Undo puts what HQ made, inside the folder it was made in.
 UNDONE = "HQ undone"
 #: The longest path an entry stores (`ask_store.OP_SUMMARY_MAX` cuts a longer value), and how much
 #: of one a sentence shows.
@@ -51,9 +62,14 @@ PATH_FILED_MAX = 300
 PATH_SHOWN_MAX = 110
 
 NOT_YET = "refused: HQ can't file into {user}'s storage on this installation"
+NO_FOLDER_DELETE = (
+    "refused: a whole folder can't be deleted, because Nextcloud would also delete what someone "
+    "put into it meanwhile. Delete its files one by one, or move the folder aside and say that "
+    "the last step, deleting it, is done in Nextcloud"
+)
 #: Why nothing changed, by the transport's or the adapter's code.
 FAILED_SAID = {
-    "exists": "something with that name is already there, and nothing is ever overwritten",
+    "exists": "something with that name is already there",
     "changed": "it changed since it was read",
     "not_found": "it isn't there any more",
     "no_folder": "the folder isn't there any more",
@@ -62,7 +78,7 @@ FAILED_SAID = {
     "no_space": "the account has no space left",
     "locked": "someone has it open or locked right now",
     "same_place": "that is where it already is, or inside itself",
-    "write_disabled": "HQ may not file into that folder now",
+    "write_disabled": "HQ may not file through this connector now",
     "stale": "the connector changed",
     "not_empty": "something else was put into that folder since",
     "no_undone_folder": f"“{UNDONE}” can't be used there",
@@ -116,9 +132,10 @@ def _at(facts: dict) -> dict:
 
 
 def _failed(step: str, code: object, detail: str = "", *, said: bool = False) -> str:
-    """``<step not done>: <why>.``: ``step`` is a code (filed, folder, renamed, moved, undone,
-    added, cancelled, changed), the why is the code's own words (`FAILED_SAID`), else the
-    server's ``detail``, else "the server refused it". ``said``: the detail is the why itself."""
+    """``<step not done>: <why>.``: ``step`` is a code (filed, folder, renamed, moved, replaced,
+    deleted, undone, added, cancelled, changed), the why is the code's own words (`FAILED_SAID`),
+    else the server's ``detail``, else "the server refused it". ``said``: the detail is the why
+    itself."""
     why = "detail" if said else code if code in FAILED_SAID else "detail" if detail else "refused"
     extra = {"detail": detail} if why == "detail" else {}
     return _c("cards.storage.failed", step=step, why=why, **extra)
@@ -164,7 +181,7 @@ def _act_of(cid: str, pid: str) -> dict | None:
 
 async def facts(op: Operation, target: str, fields: dict, *, cid: str) -> dict | None:
     """Where an entry would write, read from the store now: the account, the server, and whether
-    the Commander still lets HQ file there. No request is made; the server's own state is checked
+    HQ may still file through it. No request is made; the server's own state is checked
     by the write itself. None when the connector, or the act an Undo names, is gone."""
 
     def read() -> dict | None:
@@ -205,8 +222,7 @@ def _new_name(value: object) -> str:
 
 def _made_at(path: str) -> str:
     """Where a new file or folder goes. Never the folder Undo puts things into, nor inside one: Undo
-    could not move it there. Any folder of that name counts, for he may choose other folders
-    before he undoes it."""
+    could not move it there."""
     if any(p.casefold() == UNDONE.casefold() for p in path.split("/")):
         raise Refused(
             f"refused: “{UNDONE}” is the folder Undo puts files into, so nothing new is made "
@@ -237,7 +253,8 @@ def _version(got: dict) -> int:
     """Which file, and which content of it, HQ means: a folder counts by its id alone."""
     from .ask_operations import _digest
 
-    return _digest([f"id {got['file_id']}", f"tag {'' if got['dir'] else got['etag']}"])
+    tag = "" if got["dir"] else got["etag"]
+    return _digest([f"id {got['file_id']}", f"tag {tag}"])
 
 
 async def prepare(
@@ -260,12 +277,24 @@ async def prepare(
         kind, parts = connector_hq._ref(turn, idx, {"item_ref": args.get(key)}, allowed)
         return kind, parts["path"]
 
+    def attached() -> list[dict]:
+        from . import hq_handoff_files
+
+        made = {"mail": from_mail, "web": from_web}
+        try:
+            got = hq_handoff_files.select(attachments, [args.get("attachment_index")])
+        except hq_handoff_files.Refused as e:
+            raise Refused(
+                str(e).replace("attachment_indexes", "attachment_index"), e.code
+            ) from None
+        return [{**f, **{k: True for k, ids in made.items() if f["id"] in ids}} for f in got]
+
     files: list[dict] = []
     is_dir = op_id == FOLDER
     if op_id == MOVE:
         kind, path = ref("item_ref", ("doc", "folder"))
         if not path:
-            raise Refused("refused: the top of the files can't be moved", "not_chosen")
+            raise Refused("refused: the top of the files can't be moved")
         if args.get("folder_ref") is None and args.get("name") is None:
             raise Refused("refused: a move needs folder_ref, name or both")
         into = (
@@ -274,19 +303,19 @@ async def prepare(
         name = _name(path) if args.get("name") is None else _new_name(args["name"])
         to = _filed(f"{into}/{name}".lstrip("/"))
         fields: dict = {"path": _filed(path), "to": to}
+    elif op_id in (REPLACE, DELETE):
+        kind, path = ref("item_ref", ("doc",) if op_id == REPLACE else ("doc", "folder"))
+        if kind == "folder":
+            raise Refused(NO_FOLDER_DELETE)
+        if op_id == REPLACE:
+            files = attached()
+        name = _name(path)
+        to = _filed(path)
+        fields = {"path": to}
     else:
         _kind, into = ref("folder_ref", ("folder",))
         if op_id == UPLOAD:
-            from . import hq_handoff_files
-
-            made = {"mail": from_mail, "web": from_web}
-            try:
-                files = hq_handoff_files.select(attachments, [args.get("attachment_index")])
-            except hq_handoff_files.Refused as e:
-                raise Refused(
-                    str(e).replace("attachment_indexes", "attachment_index"), e.code
-                ) from None
-            files = [{**f, **{k: True for k, ids in made.items() if f["id"] in ids}} for f in files]
+            files = attached()
         named = args.get("name")
         name = _new_name(files[0]["name"] if files and named is None else named)
         to = _made_at(f"{into}/{name}".lstrip("/"))
@@ -298,15 +327,17 @@ async def prepare(
 
     if not await asyncio.to_thread(allowed):
         raise Refused(
-            prompts.for_model(
-                "refused: that is not inside a folder {user} lets HQ file into (files_into in "
-                "list_connectors). A chosen folder itself can't be moved or renamed. He chooses "
-                "the folders in Settings"
-            ),
-            "not_chosen",
+            "refused: HQ can't file through that connector now; list again",
+            "not_available",
         )
-    if op_id == MOVE:
+    if op_id in (MOVE, REPLACE, DELETE):
         got = await _source(turn, listed, path)
+        if op_id != MOVE and got["dir"]:
+            raise Refused(
+                NO_FOLDER_DELETE if op_id == DELETE else "refused: that is a folder, not a file"
+            )
+        if op_id == DELETE and not (got["file_id"] and got["etag"]):
+            raise Refused("refused: the server names no version of that", "not_available")
         fields["version"] = _version(got)
         is_dir = got["dir"]
     return {
@@ -316,7 +347,7 @@ async def prepare(
         "fields": fields,
         "files": files,
         "index": idx,
-        "ref": f"folder:{to}/" if is_dir else f"doc:{to}",
+        "ref": "" if op_id == DELETE else f"folder:{to}/" if is_dir else f"doc:{to}",
     }
 
 
@@ -474,6 +505,65 @@ async def _move(cid, target, fields, facts, app, operator) -> dict:
     return _made(out, facts, to, is_dir=bool(was.get("dir")), back=path)
 
 
+async def _as_seen(target: str, fields: dict, facts: dict):
+    """``(binding, facts now)`` while it is what HQ saw, else ``(None, how it ends)``."""
+    path = fields["path"]
+    bound = await asyncio.to_thread(_bound, target, facts["connection"])
+    now = await nextcloud.facts(replace(bound, for_write=(path,)), path)
+    if now is None:
+        return None, {"outcome": "failed", "code": "not_found"}
+    if _version(now) != fields["version"]:
+        return None, {"outcome": "failed", "code": "changed"}
+    return bound, now
+
+
+async def _replace(cid, target, fields, facts, app, operator) -> dict:
+    path, f, gate = fields["path"], fields["_files"][0], _gate()
+
+    async def work():
+        data = await asyncio.to_thread(_blob, cid, f)
+        bound, now = await _as_seen(target, fields, facts)
+        if bound is None:
+            return now
+        return await nextcloud.replace_file(
+            bound, path, data, file_id=now["file_id"], etag=now["etag"], gate=gate
+        )
+
+    at = {"path": shown(path), **_at(facts)}
+    out = await _settle(
+        work(),
+        facts,
+        did=_c("cards.storage.replaced", **at),
+        failed="replaced",
+        there=_c("cards.storage.there", **at),
+    )
+    out.pop("got", None)
+    return out
+
+
+async def _delete(cid, target, fields, facts, app, operator) -> dict:
+    path, gate = fields["path"], _gate()
+
+    async def work():
+        bound, now = await _as_seen(target, fields, facts)
+        if bound is None:
+            return now
+        return await nextcloud.delete(
+            bound, path, file_id=now["file_id"], etag=now["etag"], gate=gate
+        )
+
+    at = {"path": shown(path), **_at(facts)}
+    out = await _settle(
+        work(),
+        facts,
+        did=_c("cards.storage.deleted", **at),
+        failed="deleted",
+        there=_c("cards.storage.gone", **at),
+    )
+    out.pop("got", None)
+    return out
+
+
 async def _undo(cid, target, fields, facts, app, operator) -> dict:
     """The Commander's Undo of one recorded step: a move goes back, anything HQ made goes into
     :data:`UNDONE`. Paths, id and version come from the record."""
@@ -491,8 +581,8 @@ async def _undo(cid, target, fields, facts, app, operator) -> dict:
         if made["back"]:
             landed["path"] = made["back"]
             return await nextcloud.move(bound, path, made["back"], **version)
-        root = await asyncio.to_thread(_root_of, act["target"], path)
-        got = await nextcloud.put_away(bound, path, f"{root}/{UNDONE}", **version)
+        aside = f"{_parent(path)}/{UNDONE}".lstrip("/")
+        got = await nextcloud.put_away(bound, path, aside, **version)
         landed["path"] = got.get("path", "")
         return got
 
@@ -502,15 +592,6 @@ async def _undo(cid, target, fields, facts, app, operator) -> dict:
         key = "cards.storage.undoneBack" if made["back"] else "cards.storage.undoneMoved"
         out["outcome"] = _c(key, path=shown(landed["path"]), **_at(facts))
     return out
-
-
-def _root_of(iid: str, path: str) -> str:
-    """The innermost chosen folder ``path`` lies in, as chosen now."""
-    chosen = (_instance(iid) or {}).get("write_folders") or []
-    roots = [f for f in chosen if path.startswith(f + "/")]
-    if not roots:
-        raise connector_http.ConnectorError("write_disabled", "HQ may not file there now")
-    return max(roots, key=len)
 
 
 # ---- the catalog --------------------------------------------------------------------------------
@@ -525,6 +606,10 @@ def _describe(op_id: str, fields: dict, facts: dict) -> str:
         return _c("cards.storage.uploadDescribe", name=_name(path), into=shown(_parent(path)), **at)
     if op_id == FOLDER:
         return _c("cards.storage.folderDescribe", path=shown(path), **at)
+    if op_id == REPLACE:
+        return _c("cards.storage.replaceDescribe", path=shown(path), **at)
+    if op_id == DELETE:
+        return _c("cards.storage.deleteDescribe", path=shown(path), **at)
     to = fields["to"]
     if _parent(path) == _parent(to):
         return _c("cards.storage.renameDescribe", path=shown(path), name=_name(to), **at)
@@ -542,6 +627,24 @@ def storage_ops() -> tuple[Operation, ...]:
         (UPLOAD, "upload", "File a document", "File it", "storage", ("path",), _upload),
         (FOLDER, "make_folder", "Make a folder", "Make it", "storage", ("path",), _folder),
         (MOVE, "move", "Move or rename", "Move it", "storage", ("path", "to", "version"), _move),
+        (
+            REPLACE,
+            "replace",
+            "Save over a file",
+            "Save over it",
+            "storage",
+            ("path", "version"),
+            _replace,
+        ),
+        (
+            DELETE,
+            "delete",
+            "Delete from storage",
+            "Delete it",
+            "storage",
+            ("path", "version"),
+            _delete,
+        ),
         (UNDO, "undo", "Filing", "Undo", "storage", (), _undo),
     )
     return tuple(
@@ -551,7 +654,11 @@ def storage_ops() -> tuple[Operation, ...]:
             action,
             label,
             verb,
-            "reversible" if op_id == UNDO else "external",
+            "reversible"
+            if op_id == UNDO
+            else "destructive"
+            if op_id in (REPLACE, DELETE)
+            else "external",
             target,
             fields,
             _no_route,

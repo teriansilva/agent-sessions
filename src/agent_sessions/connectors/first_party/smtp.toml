@@ -1,5 +1,6 @@
 # The bundled email connector (#1836): mail sent through the Commander's own account over SMTP,
-# only when they tap Send. It reads nothing; its recipients are the addresses typed in Settings.
+# to any address. It reads nothing; the addresses saved in Settings are for automations and
+# notifications.
 # Every value is a member of a set in connectors/kinds.py; an unknown field anywhere refuses it.
 contract = 1
 

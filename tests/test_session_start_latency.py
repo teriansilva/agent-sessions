@@ -81,6 +81,9 @@ def _break_launches(host, monkeypatch):  # noqa: F811
 async def _waiters() -> None:
     while native_runtime._READINESS_TASKS:
         await asyncio.gather(*list(native_runtime._READINESS_TASKS), return_exceptions=True)
+        # A real yield: a done task leaves the set in a callback the loop runs one turn later, and
+        # awaiting a finished gather does not yield on Python 3.12 (this hung a CI run).
+        await asyncio.sleep(0)
 
 
 # --- stage timings -----------------------------------------------------------------------------

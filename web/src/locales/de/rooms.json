@@ -139,6 +139,7 @@
   "people.peerOptions": "Peer-Optionen",
   "people.botOptions": "Bot-Optionen",
   "composer.waitForSend": "Warte, bis diese Nachricht gesendet ist, bevor du eine weitere Datei anhängst.",
+  "composer.askedNobody": "Im Raum gepostet. Kein Bot wurde gefragt: Wähle einen unter „An“ aus.",
   "composer.maxFiles": "Eine Nachricht trägt höchstens {max} Dateien.",
   "composer.tooLarge": "{name}: Datei zu groß (max. 25 MB).",
   "composer.uploadFailed": "Eine Datei ließ sich nicht hochladen.",

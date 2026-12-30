@@ -1698,8 +1698,8 @@ def test_no_automation_route_exposes_a_parameter_as_request_input(auth_cfg):
         assert {p.name for p in flat.path_params} <= {"aid", "run_id"}, route.path
     # list, create, origins, run, get, patch, delete, enable, 3 verbs, run, runs, destination-secret
     # (#2248 P2), ledger/clear (#2221 P3). The review loop's webhook-secret route went with it
-    # (#2222).
-    assert seen == 15
+    # (#2222). The automation as a flow (#2981).
+    assert seen == 16
 
 
 def test_a_repointed_session_folder_is_refused_and_needs_reapproval(session_env):

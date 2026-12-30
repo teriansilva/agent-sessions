@@ -6,11 +6,11 @@
  *  field to type an id into, and nothing the client says about a chat is believed.
  *
  *  **Consent is bound to the bot.** Recipients chosen for one bot (or homeserver) are no consent
- *  for another: after such a change the server switches sending off and keeps the reason, the saved
- *  entries are shown as chosen for the old bot, and only a fresh save re-binds them.
+ *  for another: after such a change the server switches sending off once and keeps the reason, the
+ *  saved entries are shown as chosen for the old bot, and only a fresh save re-binds them.
  *
- *  **Sending is a separate switch**, enabled only once the connector is tested and has bound
- *  recipients. It lets HQ PROPOSE messages; every one still waits for a tap (#1833). */
+ *  **One switch lets HQ write** (#2494), to every chat or room the bot can use, once the connector
+ *  is tested. The saved recipients are the ones automations and notifications may name. */
 import { useCallback, useState } from "react";
 
 import { ApiError, api } from "../lib/api";
@@ -160,15 +160,11 @@ function ListedRecipients({
     ready &&
     candidates !== null &&
     (dirty || !bound);
-  const canSend = ready && saved.length > 0 && bound;
+  const canSend = ready;
   const offLine = sendOffLine(inst);
 
   return (
     <div className={styles.read} data-testid="connector-recipients">
-      <h4 className={settings.subhead}>{t("connectors.recipients.title")}</h4>
-      <p className={settings.hint}>
-        {matrix ? t("connectors.recipients.hintRooms") : t("connectors.recipients.hintChats")}
-      </p>
       {offLine && (
         <p
           className={`${settings.callout} ${settings.calloutWarn}`}
@@ -178,6 +174,22 @@ function ListedRecipients({
           {offLine}
         </p>
       )}
+      <label className={settings.aiToggle}>
+        <input
+          type="checkbox"
+          checked={pendingSend ?? !!inst.send}
+          disabled={working !== null || busy || (!canSend && !inst.send)}
+          onChange={(e) => toggleSend(e.target.checked)}
+        />
+        <span>{t("connectors.recipients.toggle")}</span>
+      </label>
+      <p className={canSend ? settings.callout : settings.hint}>
+        {canSend ? t("connectors.recipients.on") : t("connectors.recipients.off")}
+      </p>
+      <h4 className={settings.subhead}>{t("connectors.recipients.title")}</h4>
+      <p className={settings.hint}>
+        {matrix ? t("connectors.recipients.hintRooms") : t("connectors.recipients.hintChats")}
+      </p>
       {error && (
         <p
           className={settings.err}
@@ -259,18 +271,6 @@ function ListedRecipients({
           {working === "save" ? t("connectors.common.saving") : t("connectors.recipients.saveAll")}
         </button>
       </div>
-      <label className={settings.aiToggle}>
-        <input
-          type="checkbox"
-          checked={pendingSend ?? !!inst.send}
-          disabled={working !== null || busy || (!canSend && !inst.send)}
-          onChange={(e) => toggleSend(e.target.checked)}
-        />
-        <span>{t("connectors.recipients.toggle")}</span>
-      </label>
-      <p className={canSend ? settings.callout : settings.hint}>
-        {canSend ? t("connectors.recipients.on") : t("connectors.recipients.off")}
-      </p>
     </div>
   );
 }

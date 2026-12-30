@@ -1,0 +1,240 @@
+/* A FLOW (#2981 P1a): the canvas, the list and the facts of one node. Tokens only. React Flow's own
+   theme is the shared `hud/reactFlow.css`. Status colour means state and always sits beside its
+   word; a node's kind is its word and its top edge, never colour alone. Nothing here moves. */
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--sp-3);
+}
+.runs {
+  flex: 1 1 260px;
+  max-width: 460px;
+}
+.runs select {
+  width: 100%;
+  min-height: 44px;
+}
+.canvasWrap {
+  position: relative;
+  min-width: 0;
+}
+.canvasSide {
+  min-width: 0;
+}
+.tools {
+  display: flex;
+  gap: var(--sp-2);
+  padding-bottom: var(--sp-2);
+}
+.tools button {
+  min-width: 44px;
+}
+.canvas {
+  height: clamp(320px, 52vh, 760px);
+  border: 1px solid var(--line-strong);
+  background: var(--bg-0);
+}
+.port {
+  opacity: 0;
+  pointer-events: none;
+}
+.canvas :global(.react-flow__handle).port {
+  width: 1px;
+  height: 1px;
+  min-width: 0;
+  min-height: 0;
+  border: 0;
+}
+.part {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-1);
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--line-strong);
+  border-top: 3px solid var(--text-3);
+  background: var(--bg-1);
+  color: var(--text-1);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  /* React Flow takes the pointer off a node that can't be dragged or selected. */
+  pointer-events: auto;
+  overflow: hidden;
+}
+.part[data-kind="start"] {
+  border-top-color: var(--hud);
+}
+.part[data-kind="mission"] {
+  border-top-style: double;
+}
+.part[aria-pressed="true"] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.part:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 3px;
+}
+.kind {
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+.partTitle {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-size: var(--fs-row);
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.partDetail {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+}
+.state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-1);
+}
+.part .state {
+  margin-top: auto;
+}
+.box {
+  width: 100%;
+  height: 100%;
+  border: 1px dashed var(--line-strong);
+  background: var(--bg-2);
+  pointer-events: none;
+}
+.boxTitle {
+  display: block;
+  padding: var(--sp-3) var(--sp-4);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-row);
+  font-weight: 600;
+  color: var(--text-1);
+}
+.edgeLabel {
+  position: absolute;
+  padding: 0 var(--sp-1);
+  background: var(--bg-2);
+  color: var(--warn-text);
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.facts {
+  min-width: 0;
+  padding: var(--sp-3);
+  border: 1px solid var(--line-strong);
+  background: var(--bg-1);
+}
+/* Over the canvas's corner on a wide screen, so picking a part never resizes the picture. */
+@media (min-width: 801px) {
+  .facts {
+    position: absolute;
+    top: 64px;
+    right: var(--sp-3);
+    width: 300px;
+    max-height: calc(100% - 100px);
+    overflow-y: auto;
+  }
+}
+@media (max-width: 800px) {
+  .facts {
+    margin-top: var(--sp-3);
+  }
+}
+.factsHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.rowTitle {
+  margin: var(--sp-1) 0;
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--text-1);
+  overflow-wrap: anywhere;
+}
+.detail,
+.note,
+.after {
+  margin: var(--sp-1) 0 0;
+  font-size: var(--fs-meta);
+  line-height: 1.5;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.note {
+  color: var(--text-1);
+}
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--sp-4);
+}
+.linkTo {
+  display: inline-flex;
+  align-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  font-size: var(--fs-meta);
+  color: var(--accent-text);
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+}
+.linkTo:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -2px;
+}
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  max-width: 78ch;
+}
+.rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.row {
+  padding: var(--sp-3);
+  border: 1px solid var(--line-strong);
+  background: var(--bg-1);
+}
+.groupTitle {
+  margin: 0 0 var(--sp-2);
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--text-1);
+  overflow-wrap: anywhere;
+}

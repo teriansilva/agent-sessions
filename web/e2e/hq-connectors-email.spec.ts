@@ -55,7 +55,7 @@ test("set up email: the server, the account, a From address, addresses, then sen
   await expect(c.getByTestId("connector-tested")).toHaveText("Signed in as hq@example.com");
 
   const rec = c.getByTestId("connector-recipients");
-  const send = rec.getByRole("checkbox", { name: "Let HQ propose mail" });
+  const send = rec.getByRole("checkbox", { name: "Let HQ send mail" });
   await expect(send).toBeDisabled();
   await rec.getByLabel("From address").fill("release-bot@example.com");
   await rec.getByTestId("connector-sender-save").click();
@@ -71,7 +71,7 @@ test("set up email: the server, the account, a From address, addresses, then sen
   // Visibly unsaved until the server takes it; the domain already shows as it will be stored.
   await expect(row).toHaveAttribute("data-unsaved", "true");
   await expect(row).toContainText("Release crew · Crew@example.com · not saved yet");
-  await expect(send).toBeDisabled();
+  await expect(send).toBeEnabled(); // a From address and a passing test are enough (#2494)
   await checks(page, rec);
   await rec.getByRole("button", { name: "Save addresses" }).click();
   await expect(row).not.toHaveAttribute("data-unsaved", "true");
@@ -81,7 +81,7 @@ test("set up email: the server, the account, a From address, addresses, then sen
   ]);
   await expect(send).toBeEnabled();
   await send.check();
-  await expect(c.getByTestId("connector-status")).toHaveText("HQ may propose messages");
+  await expect(c.getByTestId("connector-status")).toHaveText("HQ may send messages");
   await expect(rec.getByText("mail can’t be taken back once it’s sent", { exact: false })).toBeVisible();
   await checks(page, rec);
 });
@@ -147,9 +147,9 @@ test("after the account changes, sending is off with the reason and the addresse
   const rec = card(page).getByTestId("connector-recipients");
   await expect(rec.getByTestId("connector-send-off")).toContainText("now signs in as ops@example.com");
   await expect(rec.getByTestId("connector-send-off")).toContainText("chosen for hq@example.com");
-  const send = rec.getByRole("checkbox", { name: "Let HQ propose mail" });
+  const send = rec.getByRole("checkbox", { name: "Let HQ send mail" });
   await expect(send).not.toBeChecked();
-  await expect(send).toBeDisabled();
+  await expect(send).toBeEnabled();
   await expect(rec.getByTestId("connector-recipient")).toContainText("chosen for hq@example.com");
   await checks(page, rec);
   // Saving the same list again is the new consent.

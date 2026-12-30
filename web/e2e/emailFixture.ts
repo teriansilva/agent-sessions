@@ -86,7 +86,7 @@ function view(i: Mail) {
     recipients: i.recipients,
     recipients_bound: bound(i),
     recipients_chosen_for: i.bound?.identity ?? null,
-    send: i.send && bound(i) && i.recipients.length > 0 && !!tested && !!i.sender,
+    send: i.send && !!tested && !!i.sender,
     send_off: i.send_off,
     sender: i.sender,
   };
@@ -163,8 +163,8 @@ export async function mockEmail(page: Page, instances: Mail[] = []): Promise<Ema
       return route.fulfill({ json: view(i) });
     }
     if (method === "POST" && tail === "/capabilities" && "send" in body) {
-      if (body.send && !(i.login && i.recipients.length && bound(i) && i.sender))
-        return route.fulfill(refuse("needs_recipients", "save at least one address first"));
+      if (body.send && !(i.login && i.sender))
+        return route.fulfill(refuse("needs_test", "test this connector before enabling it"));
       i.send = !!body.send;
       return route.fulfill({ json: view(i) });
     }

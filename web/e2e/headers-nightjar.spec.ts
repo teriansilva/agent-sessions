@@ -207,10 +207,12 @@ test.describe("the top bar (#1589)", () => {
           const lb = (await nav.getByRole("link", { name, exact: true }).boundingBox())!;
           await pressAt(page, touch, lb.x + 2, corner === "top" ? lb.y + 2 : lb.y + lb.height - 2);
           await expect(page, `${name} from its ${corner} corner at ${width}`).toHaveURL(to);
-          // The URL moves before the route commits, and the session route adds the list toggle
-          // (Library has none, #1129), which shifts every tab 48px: measure the next link only
-          // once this route's top bar is the one on screen.
-          await expect(page.locator("header .navToggle")).toHaveCount(name === "Sessions" ? 1 : 0);
+          // The URL moves before the route commits, and a phone's session route adds the list
+          // button (Library hides both, #1129), which shifts the row: measure the next link only once
+          // this route's shell is the one on screen.
+          await expect(page.locator('header .navToggle:visible, [data-testid="list-close"]:visible')).toHaveCount(
+            name === "Sessions" ? 1 : 0,
+          );
         }
       }
 
@@ -228,12 +230,12 @@ test.describe("the top bar (#1589)", () => {
     });
   }
 
-  test("the list toggle sits after the logo, a corner-tile plate lit while its list is open", async ({
+  test("a phone's list button sits after the logo, a corner-tile plate lit while its list is open", async ({
     browser,
   }) => {
     onceOnDesktop();
-    for (const width of [1440, 834, 390, 320]) {
-      const touch = width <= 1180;
+    for (const width of [800, 390, 320]) {
+      const touch = true;
       const { ctx, page } = await device(browser, width, touch);
       await openTerminalSession(page);
       const toggle = page.locator(".hud-topbar > .navToggle");

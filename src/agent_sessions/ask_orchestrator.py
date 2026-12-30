@@ -6198,7 +6198,7 @@ async def _propose_message(turn: _Turn, args: dict) -> tuple[dict, dict]:
 
 
 async def _propose_storage(turn: _Turn, args: dict) -> tuple[dict, dict]:
-    """File into the Commander's Nextcloud (#2875): one step, only inside folders he chose."""
+    """File into the Commander's Nextcloud (#2875): one step, anywhere the account may."""
     from . import ask_operations, ask_storage
 
     taken = {turn.attachments[at]["id"] for at in turn.taken.values()}
@@ -6218,7 +6218,7 @@ async def _propose_storage(turn: _Turn, args: dict) -> tuple[dict, dict]:
     )
     if result.get("ran") == ask_operations.DONE:
         # Where it stands now, so the next step of this turn can name it.
-        ref = turn.connectors.mint(staged["index"], staged["ref"])
+        ref = staged["ref"] and turn.connectors.mint(staged["index"], staged["ref"])
         result = {**result, **({"item_ref": ref} if ref else {})}
     return result, meta
 
@@ -7630,10 +7630,14 @@ TOOLS: dict[str, Tool] = {
             "read",
             _spec(
                 "list_recipients",
-                "The recipients {user} allowed on one messenger connector (one "
-                "list_connectors marked can_propose_messages), by recipient_index: name and "
-                "kind. Call before propose_message.",
-                {**_CONNECTOR_PROP},
+                "Every chat or room one messenger connector (one list_connectors marked "
+                "can_propose_messages) can write to now, by recipient_index: name and kind. "
+                "For email the saved addresses. next_offset: there are more; call again with it "
+                "as offset. Call before propose_message.",
+                {
+                    **_CONNECTOR_PROP,
+                    "offset": {"type": "integer", "description": "the next_offset returned"},
+                },
                 ["connector_index"],
             ),
             _list_recipients,
@@ -7643,7 +7647,8 @@ TOOLS: dict[str, Tool] = {
             "proposal",
             _spec(
                 "propose_message",
-                "Write the full message verbatim for one allowed recipient. {User} "
+                "Write the full message verbatim for one recipient: a recipient_index, or for "
+                "email any address {user} named. {User} "
                 "sees the exact text and must tap Send unless Authority permits immediate "
                 "sending, when ran reports the outcome.",
                 {
@@ -7652,9 +7657,13 @@ TOOLS: dict[str, Tool] = {
                         "type": "integer",
                         "description": "a recipient_index list_recipients returned this turn",
                     },
+                    "address": {
+                        "type": "string",
+                        "description": "email only, instead of recipient_index",
+                    },
                     "text": {"type": "string", "description": "the message, exactly as sent"},
                 },
-                ["connector_index", "recipient_index", "text"],
+                ["connector_index", "text"],
             ),
             _propose_message,
         ),
@@ -7663,28 +7672,32 @@ TOOLS: dict[str, Tool] = {
             "proposal",
             _spec(
                 "propose_storage",
-                "File into {user}'s Nextcloud, only inside the folders list_connectors "
-                "shows as files_into. upload: attachment_index into folder_ref, optional name. "
-                "make_folder: name in folder_ref. move: item_ref (doc:… or folder:…) to "
-                "folder_ref, or name alone to rename, or both. Refs a connector tool returned. "
-                "Nothing is ever overwritten (a taken name is refused: take another or ask) and "
-                "you can't delete. Say which account and folder it went to. Unsure where "
-                "it belongs: ask.",
+                "File into {user}'s Nextcloud, into any folder: list_connectors gives its "
+                "root, connector_list the folders. upload: attachment_index into folder_ref, "
+                "optional name. make_folder: name in folder_ref. move: item_ref (doc:… or "
+                "folder:…) to folder_ref, or name alone to rename, or both. Refs a connector "
+                "tool returned. These never overwrite: a taken name is refused. replace: "
+                "attachment_index saved over item_ref (doc:…). delete: item_ref, a file (doc:…), "
+                "never a folder. Replace or delete only what {user} asked for; there is no Undo. "
+                "Say which account and folder. Unsure: ask.",
                 {
                     **_CONNECTOR_PROP,
-                    "action": {"type": "string", "enum": ["upload", "make_folder", "move"]},
+                    "action": {
+                        "type": "string",
+                        "enum": ["upload", "make_folder", "move", "replace", "delete"],
+                    },
                     "folder_ref": {
                         "type": "string",
                         "description": "a folder:… ref: where it goes",
                     },
                     "item_ref": {
                         "type": "string",
-                        "description": "move only: the doc:… or folder:… ref to move or rename",
+                        "description": "move: a doc:… or folder:… ref; replace, delete: doc:… ref",
                     },
                     "attachment_index": {
                         "type": "integer",
-                        "description": "upload only: the file's place in THIS message's files (0 "
-                        "is the first), or what connector_take_file returned",
+                        "description": "upload, replace: the file's place in THIS message's "
+                        "files (0 is the first), or what connector_take_file returned",
                     },
                     "name": {"type": "string", "description": "the new file or folder name"},
                 },

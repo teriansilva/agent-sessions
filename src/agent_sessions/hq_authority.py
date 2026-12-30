@@ -201,11 +201,14 @@ CLASS_OF: dict[str, str] = {
     # its Undo (#2792): deletes the automation that setup made. Only the Commander's Undo tap
     # stages it (`ask_undo`); no HQ tool names it.
     "workflow.undo": "destructive",
-    # files in the Commander's Nextcloud (#2875): adds, never replaces or deletes, only in folders
-    # he chose
+    # files in the Commander's Nextcloud (#2875), anywhere the account may write: these add or
+    # move, and never replace
     "storage.upload": "external",
     "storage.folder": "external",
     "storage.move": "external",
+    # saves over, or deletes, exactly the version HQ saw; no Undo of ours
+    "storage.replace": "destructive",
+    "storage.delete": "destructive",
     # its Undo: only his tap stages it (`ask_undo`)
     "storage.undo": "external",
     # single entries in the Commander's own calendar and contacts (#2881), never one with guests,
@@ -225,7 +228,7 @@ CLASS_OF: dict[str, str] = {
 #: never takes this path. The kinds' dynamic rule is `effective_class`.
 KIND_CLASS: dict[str, str | None] = {
     "session": "starts",  # widens when the tap would turn permission bypass on
-    "message": "starts",  # a connector message the Commander allowed the recipient of
+    "message": "starts",  # a connector message, to anyone its account reaches (#2494)
     "operation": None,  # the catalog entry's class
     "nudge": None,  # its own authority (#1960), not this setting
     # HQ's shell (#2404): runs commands; a file write inside HQ's own workspace is reversible

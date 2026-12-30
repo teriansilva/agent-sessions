@@ -274,7 +274,7 @@ test("the labelled bar fits the plate too (the wordmark, the numerals and some p
   test.skip(info.project.name !== "desktop", "a desktop layout");
   await connectRelayed(page, baseURL);
   await goToSection(page, "sessions");
-  await expect(page.locator(".hud-topbar .navToggle")).toBeVisible();
+  await expect(page.getByTestId("list-close")).toBeVisible();
   for (const width of [801, 820, 860, 881, 960, 961, 1030, 1031, 1100, 1101, 1200, 1201]) {
     await page.setViewportSize({ width, height: 800 });
     const m = await barControls(page);

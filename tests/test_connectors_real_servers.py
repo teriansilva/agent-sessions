@@ -127,7 +127,7 @@ def cloud(servers, monkeypatch, request) -> Cloud:
     return c
 
 
-def connect_cloud(live, cloud: Cloud, *folders: str, origin: str = "") -> dict:
+def connect_cloud(live, cloud: Cloud, *, origin: str = "") -> dict:
     """What the Commander does in Settings, over the same routes."""
     r = live.c.post(BASE, json={"manifest_id": "nextcloud"}, headers=live.hdr)
     assert r.status_code == 201, r.text
@@ -140,11 +140,6 @@ def connect_cloud(live, cloud: Cloud, *folders: str, origin: str = "") -> dict:
     assert r.json()["login"] == cloud.account, r.text
     r = live.c.post(f"{url}/capabilities", json={"read": True}, headers=live.hdr)
     assert r.status_code == 200, r.text
-    assert not r.json().get("write_folders"), "nothing is chosen until he chooses it"
-    if folders:
-        body = {"folders": list(folders), "generation": r.json()["generation"]}
-        r = live.c.put(f"{url}/write-folders", json=body, headers=live.hdr)
-        assert r.status_code == 200 and r.json()["write_folders"] == list(folders), r.text
     return r.json()
 
 
@@ -154,6 +149,8 @@ def bound(live, iid: str) -> connector_http.Bound:
 
 
 LIST = call("list_connectors", {}, cid="l")
+#: The top of the files: what gives HQ the refs of the folders in it.
+TOP = call("connector_list", {"connector_index": 0, "item_ref": "folder:"}, cid="top")
 
 
 def look(folder: str, cid: str = "d", index: int = 0):
@@ -161,30 +158,11 @@ def look(folder: str, cid: str = "d", index: int = 0):
     return call("connector_list", args, cid=cid)
 
 
-def test_the_page_shows_his_folders_and_who_else_sees_them(live, cloud, servers):
-    cloud.folder(f"{cloud.home}/seen by ann")
-    cloud.share(f"{cloud.home}/seen by ann", "ann")
-    ann = Cloud(cloud.origin, "ann", servers["nextcloud"]["ann"])
-    ann.folder("Anns bills")
-    ann.share("Anns bills", "jordan")
-    url = f"{BASE}/{connect_cloud(live, cloud)['id']}/write-folders"
-
-    def names(path: str) -> dict:
-        r = live.c.get(url, params={"path": path})
-        assert r.status_code == 200, r.text
-        return {f["path"]: f["shared"] for f in r.json()["folders"]}
-
-    top = names("")
-    assert top[cloud.home] is False, top
-    assert top["Anns bills"] is True, "one that came from someone else"
-    assert names(cloud.home) == {f"{cloud.home}/seen by ann": True}
-
-
 def test_a_turn_files_moves_and_renames_and_every_step_is_undone(live, ai, cloud):
     home, into = cloud.home, f"folder:{cloud.home}/"
-    connect_cloud(live, cloud, home)
+    connect_cloud(live, cloud)
     cid, script = ask(
-        live, ai, LIST, look(home),
+        live, ai, LIST, TOP, look(home),
         step({"action": "upload", "attachment_index": 0, "folder_ref": into}, "up"),
         step({"action": "make_folder", "folder_ref": into, "name": "März 2027"}, "mk"),
         step({"action": "move", "item_ref": f"doc:{home}/bill.pdf",
@@ -213,9 +191,9 @@ def test_a_turn_files_moves_and_renames_and_every_step_is_undone(live, ai, cloud
 
 def test_undo_leaves_alone_what_changed_since(live, ai, cloud):
     home, into = cloud.home, f"folder:{cloud.home}/"
-    connect_cloud(live, cloud, home)
+    connect_cloud(live, cloud)
     cid, script = ask(
-        live, ai, LIST,
+        live, ai, LIST, TOP,
         step({"action": "upload", "attachment_index": 0, "folder_ref": into}, "up"),
         files=(("rent.pdf", PDF),),
     )  # fmt: skip
@@ -235,7 +213,7 @@ def test_the_server_itself_refuses_to_replace_anything(live, cloud, monkeypatch)
     home = cloud.home
     cloud.put(f"{home}/taken.pdf", b"his own")
     cloud.folder(f"{home}/taken")
-    b = bound(live, connect_cloud(live, cloud, home)["id"])
+    b = bound(live, connect_cloud(live, cloud)["id"])
     real = nextcloud.facts
 
     def blind(path: str):
@@ -279,6 +257,51 @@ def test_the_server_itself_refuses_to_replace_anything(live, cloud, monkeypatch)
     assert cloud.get(f"{home}/bill.pdf") == b"%PDF bill, corrected"
 
 
+def test_saving_over_and_deleting_need_the_version_that_stands_there(live, cloud, monkeypatch):
+    home = cloud.home
+    b = bound(live, connect_cloud(live, cloud)["id"])
+    real = nextcloud.facts
+
+    def seen(path: str) -> dict:
+        now = run(real(b, path))
+        return {"file_id": now["file_id"], "etag": now["etag"]}
+
+    bill = f"{home}/bill.pdf"
+    first = seen(bill)
+    assert run(nextcloud.replace_file(b, bill, b"%PDF new", **first))["outcome"] == "done"
+    assert cloud.get(bill) == b"%PDF new"
+
+    # BattleLab's own look is told the old version still stands: the request's `If-Match` decides.
+    async def stale(at, p):
+        now = await real(at, p)
+        return {**now, "etag": first["etag"]} if now and p == bill else now
+
+    monkeypatch.setattr(nextcloud, "facts", stale)
+    assert run(nextcloud.replace_file(b, bill, b"%PDF bad", **first))["code"] == "changed"
+    assert run(nextcloud.delete(b, bill, **first))["code"] == "changed"
+    monkeypatch.setattr(nextcloud, "facts", real)
+    assert cloud.get(bill) == b"%PDF new"
+
+    # A folder is never deleted. Even taken for a file, with its real version, the server refuses.
+    cloud.folder(f"{home}/old")
+    was = seen(f"{home}/old")
+    cloud.put(f"{home}/old/his.txt", b"his")
+    now = seen(f"{home}/old")
+    assert was != now
+    assert run(nextcloud.delete(b, f"{home}/old", **now))["code"] == "refused"
+
+    async def as_file(at, p):
+        got = await real(at, p)
+        return {**got, "dir": False} if got else got
+
+    monkeypatch.setattr(nextcloud, "facts", as_file)
+    assert run(nextcloud.delete(b, f"{home}/old", **now))["code"] == "changed"
+    monkeypatch.setattr(nextcloud, "facts", real)
+    assert cloud.get(f"{home}/old/his.txt") == b"his"
+    assert run(nextcloud.delete(b, bill, **seen(bill)))["outcome"] == "done"
+    assert run(real(b, bill)) is None
+
+
 class SlowLine:
     """A TCP proxy that lets ``rate`` bytes a second through, each way."""
 
@@ -311,7 +334,7 @@ class SlowLine:
 def test_ten_megabytes_there_and_back_fit_a_slow_line(live, cloud):
     slow = SlowLine(cloud.origin, 2_000_000 // 8)
     try:
-        inst = connect_cloud(live, cloud, cloud.home, origin=slow.origin)
+        inst = connect_cloud(live, cloud, origin=slow.origin)
         data = os.urandom(connector_http.FILE_MAX)
         start = time.monotonic()
         got = run(nextcloud.upload(bound(live, inst["id"]), f"{cloud.home}/big.pdf", data))
@@ -489,7 +512,7 @@ def test_a_server_the_system_does_not_trust_never_gets_the_password(live, box, m
 
 def test_a_turn_hq_started_after_mail_files_the_bill_and_moves_nothing(live, ai, cloud, box):
     home, into = cloud.home, f"folder:{cloud.home}/"
-    connect_cloud(live, cloud, home)
+    connect_cloud(live, cloud)
     inst = connect_box(live, box, "imaps", "HQ")
     page = run(connector_imap.messages(bound(live, inst["id"]), "HQ"))
     invoice = f"{page['validity']}.{page['messages'][0]['uid']}@HQ"
@@ -500,6 +523,7 @@ def test_a_turn_hq_started_after_mail_files_the_bill_and_moves_nothing(live, ai,
         call("connector_list", {**at, "item_ref": "mailfolder:HQ"}, cid="m"),
         call("connector_read", {**at, "item_ref": f"mail:{invoice}"}, cid="r"),
         call("connector_take_file", {**at, "item_ref": f"mailfile:0:{invoice}"}, cid="t"),
+        TOP,
         look(home),
         step({"action": "upload", "attachment_index": 0, "folder_ref": into}, "up"),
         step({"action": "move", "item_ref": f"doc:{home}/bill.pdf", "name": "x.pdf"}, "mv"),

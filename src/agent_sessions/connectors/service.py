@@ -175,53 +175,6 @@ async def collections(iid: str) -> list[dict]:
     return await ADAPTERS["caldav"].collections(bound)
 
 
-async def _storage(iid: str) -> tuple[dict, connector_http.Bound]:
-    inst = await asyncio.to_thread(lambda: store._find(store.read(), iid))
-    if not store._writes_files(inst, manifest_mod.bundled()):
-        raise store.Refused(
-            said(
-                "HQ files nothing through this connector",
-                "errorsConnectors.service.hqFilesNothingThrough",
-            ),
-            "no_folders",
-        )
-    if not store.tested_current(inst):
-        raise store.Refused(
-            said("test this connector first", "errorsConnectors.service.testConnectorFirst"),
-            "needs_test",
-        )
-    return inst, replace(_bound(inst), principal=(inst["tested"] or {}).get("login", ""))
-
-
-async def write_folders(iid: str, path: str) -> dict:
-    """One open folder of a storage connector (#2875), for the page where the Commander chooses:
-    its subfolders and whether others see them, read now without the store lock."""
-    _inst, bound = await _storage(iid)
-    if not common.valid_path(path):
-        raise store.Refused(
-            said("not a folder of these files", "errorsConnectors.service.folderTheseFiles"),
-            "bad_body",
-        )
-    return {"path": path, **await ADAPTERS["nextcloud"].subfolders(bound, path)}
-
-
-#: Chosen folders looked at together: each look is up to one request per level.
-LOOKS = 4
-
-
-async def write_folder_states(iid: str, paths: list[str] | None = None) -> list[dict]:
-    """``[{path, gone, shared}]`` for the chosen folders, or for ``paths``."""
-    inst, bound = await _storage(iid)
-    room = asyncio.Semaphore(LOOKS)
-
-    async def look(path: str) -> dict:
-        async with room:
-            return {"path": path, **await ADAPTERS["nextcloud"].folder_state(bound, path)}
-
-    paths = list(inst.get("write_folders") or []) if paths is None else paths
-    return list(await asyncio.gather(*(look(p) for p in paths)))
-
-
 async def notify_identity(
     inst: dict,
     destination: str,

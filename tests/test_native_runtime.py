@@ -678,6 +678,12 @@ async def test_real_cli_handshake_binds_and_stops_without_inference(
         assert snap["native"]["native_id"]
         assert native_ownership.lookup(key).state == "bound"
         assert (await runtime.probe(key))["containment"] == "live"
+        # Restarted before any message: the real CLI must take the next one (its turn then fails
+        # or stalls for want of a login; what is proved is that it was handed over).
+        await runtime.stop(key)
+        sent = await runtime.submit_turn(key, operation_id=ident(), text="hello")
+        assert sent["handoff"] == "sent"
+        assert native_ownership.lookup(key).state == "bound"
     finally:
         stopped = await runtime.stop(key)
     assert stopped["containment"] == "gone"
@@ -1615,12 +1621,104 @@ async def test_no_successor_launches_until_every_earlier_generation_is_proved_go
     assert settled["reply"] == "echo:back" and len(host.launches) == 2
 
 
+async def _create(source, project) -> str:
+    out = await runtime.create_session(ENGINES[source], str(project), operation_id=ident())
+    return out["session_key"]
+
+
+async def _answers(key: str, text: str) -> dict:
+    turn = ident()
+    await runtime.submit_turn(key, operation_id=turn, text=text)
+    snap, settled = await settle(key, turn)
+    assert settled["reply"] == f"echo:{text}"
+    return snap
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("ended", ["stop", "bypass", "killed"])
+@pytest.mark.parametrize("source", list(ENGINES))
+async def test_a_session_restarted_before_its_first_message_still_answers(
+    host, project, source, ended
+):
+    """A model switch, a Stop or enabling Skip permissions ends the first generation before any
+    turn. Codex has stored nothing by then, and every later message was refused with "no rollout
+    found" (a room's bot added with Skip approvals always got there)."""
+    if ended == "bypass" and KINDS[source] not in plugin_kinds.API_BYPASS_KINDS:
+        pytest.skip("this client can't skip permission prompts")
+    key = await _create(source, project)
+    if ended == "stop":
+        await runtime.stop(key)
+    elif ended == "killed":
+        host.kill((await runtime.snapshot(key))["native"]["worker"])
+    else:
+        session_id = key.partition(":")[2]
+        await native_runtime.enable_bypass(
+            ENGINES[source], session_id, operation_id=ident(), user="admin"
+        )
+    first = (await _answers(key, "one"))["native"]["native_id"]
+    assert native_ownership.lookup(key).native_id == first
+    # From here on it has a history, and a restart resumes that one.
+    await runtime.stop(key)
+    assert (await _answers(key, "two"))["native"]["native_id"] == first
+
+
+@pytest.mark.anyio
+async def test_a_codex_thread_that_took_a_message_is_never_started_over(host, project, tmp_path):
+    """A missing rollout after a sent message is a lost history: say so, never a silent new one."""
+    key = await _create("codex", project)
+    native = (await _answers(key, "one"))["native"]["native_id"]
+    await runtime.stop(key)
+    from agent_sessions import engines
+
+    (rollout,) = engines.get("codex").store_root().rglob(f"rollout-*{native}.jsonl")
+    rollout.unlink()
+    with pytest.raises(runtime.StructuredError, match="no rollout found"):
+        await runtime.submit_turn(key, operation_id=ident(), text="two")
+    assert native_ownership.lookup(key).native_id == native
+
+
+@pytest.mark.anyio
+async def test_a_codex_thread_somebody_stored_is_resumed_without_a_message(host, project):
+    """The store outranks the journal: a rollout for the id is resumed, archived or not."""
+    key = await _create("codex", project)
+    native = (await runtime.snapshot(key))["native"]["native_id"]
+    await runtime.stop(key)
+    from agent_sessions import engines
+
+    root = engines.get("codex").store_root()
+    day = root / "2026" / "01" / "01"
+    day.mkdir(parents=True)
+    (day / f"rollout-2026-01-01T00-00-00-{native}.jsonl").touch()
+    assert (await _answers(key, "one"))["native"]["native_id"] == native
+
+
+@pytest.mark.anyio
+async def test_a_failed_second_start_of_an_unused_codex_session_can_be_retried(
+    host, project, monkeypatch
+):
+    key = await _create("codex", project)
+    await runtime.stop(key)
+    real = host.launch
+
+    def broken(argv):
+        argv = list(argv)
+        argv[argv.index("--worker-id") + 1] = ident()
+        return real(argv)
+
+    monkeypatch.setattr(host, "launch", broken)
+    with pytest.raises(runtime.StructuredError):
+        await runtime.submit_turn(key, operation_id=ident(), text="lost")
+    monkeypatch.setattr(host, "launch", real)
+    await runtime.stop(key)  # discharges the reservation: nothing was ever sent
+    await _answers(key, "back")
+
+
 @pytest.mark.anyio
 async def test_a_bound_history_missing_from_the_record_is_recovered_from_ownership(host, project):
     """Review of #1278: bind committed, then the record write lost — never a dead session."""
     key = await _codex(project)
     session_id = key.partition(":")[2]
-    native = (await runtime.snapshot(key))["native"]["native_id"]
+    native = (await _answers(key, "first"))["native"]["native_id"]
     host.kill((await runtime.snapshot(key))["native"]["worker"])
     with native_state.session_lock(session_id):
         record = native_state.read_session(session_id)

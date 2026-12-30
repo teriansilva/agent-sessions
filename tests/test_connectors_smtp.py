@@ -288,12 +288,14 @@ def hq(monkeypatch, auth_cfg, mail):
         app.c.__exit__(None, None, None)
 
 
-def _propose(app: App, monkeypatch, text: str):
+def _propose(app: App, monkeypatch, text: str, to: dict | None = None):
     script = Script(
         call("list_connectors", {}, cid="c1"),
         call("list_recipients", {"connector_index": 0}, cid="c2"),
         call(
-            "propose_message", {"connector_index": 0, "recipient_index": 0, "text": text}, cid="c3"
+            "propose_message",
+            {"connector_index": 0, **(to or {"recipient_index": 0}), "text": text},
+            cid="c3",
         ),
         answer("Here is the email; tap Send when you're ready."),
     )
@@ -432,7 +434,7 @@ def test_the_password_is_refused_as_message_text_and_never_stored_plain(hq, monk
     assert listing.json()["instances"][0]["sender"] == SENDER
 
 
-def test_an_account_change_switches_sending_off_until_addresses_are_saved(mail):
+def test_an_account_change_switches_sending_off_until_it_is_switched_on_again(mail):
     fake = mail()
     inst = _email(fake)
     fake.account = "other@example.com"
@@ -441,11 +443,11 @@ def test_an_account_change_switches_sending_off_until_addresses_are_saved(mail):
     now = store.read()["instances"][0]
     assert not store.sendable(now) and now["enabled"]["send"] is False
     assert now["send_off"]["reason"] == "identity_changed"
-    with pytest.raises(store.Refused) as e:
-        store.set_send(inst["id"], True)
-    assert e.value.code == "recipients_unbound"
+    store.set_send(inst["id"], True)
+    now = store.read()["instances"][0]
+    assert store.sendable(now) and not store.sendable_saved(now)  # HQ yes, automations not yet
     store.set_addresses(inst["id"], [{"address": CREW, "label": ""}], now["generation"])
-    assert store.set_send(inst["id"], True)
+    assert store.sendable_saved(store.read()["instances"][0])
 
 
 def test_a_hand_edited_address_is_never_sent_to(hq, monkeypatch):
@@ -483,7 +485,37 @@ def test_the_mail_transport_refuses_a_bound_that_is_not_a_send():
 # ---- the outbound boundary (#1833's final check, Hermes 7610) ----------------------------------
 
 
-def test_an_address_withdrawn_after_the_claim_gets_no_mail(hq, monkeypatch):
+def test_hq_writes_to_an_address_nobody_saved(hq, monkeypatch):
+    app, mail = hq
+    fake = mail()
+    _email(fake)
+    cid, card, _ = _propose(
+        app, monkeypatch, "Hello\n\nSee you.", {"address": "New.Person@Example.ORG"}
+    )
+    assert card["recipient"] == "New.Person@example.org"
+    assert _tap(app, card).status_code == 202
+    assert _settled(app, cid)["state"] == "sent" and len(fake.messages) == 1
+
+
+@pytest.mark.parametrize(
+    "to",
+    [
+        {"address": "a@example.org, b@example.org"},
+        {"address": "Someone <a@example.org>"},
+        {"address": "a@example.org\nBcc: b@example.org"},
+        {"address": "a@example.org", "recipient_index": 0},
+        {},
+    ],
+)
+def test_anything_but_one_plain_address_is_refused(hq, monkeypatch, to):
+    app, mail = hq
+    fake = mail()
+    _email(fake)
+    _cid, card, _ = _propose(app, monkeypatch, "Hello\n\nSee you.", to or {"recipient_index": 9})
+    assert card is None and fake.messages == []
+
+
+def test_mail_switched_off_after_the_claim_gets_no_mail(hq, monkeypatch):
     app, mail = hq
     fake = mail()
     inst = _email(fake)
@@ -491,15 +523,12 @@ def test_an_address_withdrawn_after_the_claim_gets_no_mail(hq, monkeypatch):
     cid = _cid
 
     async def withdraw():
-        now = store.read()["instances"][0]
-        store.set_addresses(
-            inst["id"], [{"address": "ops@example.com", "label": "Ops"}], now["generation"]
-        )
+        store.set_send(inst["id"], False)
 
     monkeypatch.setattr(ask_messages, "_HOOK_BEFORE_SEND", withdraw)
     assert _tap(app, card).status_code == 202
     done = _settled(app, cid)
-    assert done["state"] == "stale" and "no longer an allowed recipient" in done["reason"], done
+    assert done["state"] == "failed" or done["state"] == "stale", done
     assert fake.messages == [] and fake.data_commands == 0
 
 

@@ -31,11 +31,10 @@ test("deep-link to /s/:engine/:id mounts the terminal (URL = identity)", async (
   ).toBeVisible();
 });
 
-test("responsive nav: drawer hamburger on mobile; single collapse affordance on desktop", async ({
+test("responsive nav: drawer hamburger on mobile; the list carries its own button on desktop", async ({
   page,
 }, testInfo) => {
   await page.goto(NEW_SESSION_PATH);
-  // One command-bar toggle for all widths (#211 redux): drawer on mobile, collapse on desktop.
   const toggle = page.locator(".navToggle");
   const app = page.locator(".app");
 
@@ -52,14 +51,14 @@ test("responsive nav: drawer hamburger on mobile; single collapse affordance on 
     });
     await expect(app).not.toHaveClass(/navOpen/);
   } else {
-    // Desktop: the single command-bar toggle collapses, then re-expands the sidebar.
+    // Desktop: the list closes from its own head to a strip, as HQ's does, and opens from there.
     await expect(app).not.toHaveClass(/collapsed/);
     await expect(page.locator(".sidebar")).toBeVisible();
-    await expect(toggle).toBeVisible();
-    await toggle.click();
+    await expect(toggle).toHaveCount(0);
+    await page.getByTestId("list-close").click();
     await expect(app).toHaveClass(/collapsed/);
     await expect(page.locator(".sidebar")).toBeHidden();
-    await toggle.click();
+    await page.getByTestId("list-open").click();
     await expect(app).not.toHaveClass(/collapsed/);
     await expect(page.locator(".sidebar")).toBeVisible();
   }

@@ -82,7 +82,7 @@ describe("statusLine for a messenger (#1832)", () => {
   it("speaks of sending, not reading", () => {
     expect(statusLine(inst({ send: true }), "messenger")).toEqual({
       tone: "up",
-      text: "HQ may propose messages",
+      text: "HQ may send messages",
     });
     expect(statusLine(inst({ send: false }), "messenger")).toEqual({
       tone: "idle",

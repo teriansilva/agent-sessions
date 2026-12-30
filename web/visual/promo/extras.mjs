@@ -743,6 +743,35 @@ export function automationsShowcase() {
   });
   return [audit, notes, prune];
 }
+/** `GET /api/automations/{id}/flow` (#2981): the ok run and the mission it started. */
+export function automationFlow(id) {
+  const a = automationsShowcase().find((x) => x.id === id);
+  const { runs } = automationRuns(id);
+  const run = runs[1];
+  const step = (sid, title, after, over) => ({
+    id: sid, title, actor: "agent", objective: "o1", after, derived: "waiting",
+    assignment: { specialist: { id: "reviewer", version: 3 }, override: null, reason: "", alternates: [], notes: [] },
+    why_not: null, held: false, hold_text: null, refusal: null, rework: null, rework_edge: null, runs: [], ...over,
+  });
+  return {
+    automation: {
+      id, name: a.name, revision: 1, state: a.state, trigger: a.trigger,
+      action: { kind: "start_mission", id: "start_mission", label: "Start a mission" }, blocks: [],
+    },
+    run, runs, total_runs: runs.length, source: "run",
+    steps: [
+      step("o1.audit", "Audit the dependencies", [], { derived: "done" }),
+      step("o1.review", "Review the findings", ["o1.audit"], {
+        hold_text: "Waiting for you before it starts.",
+        rework_edge: { to: "o1.audit", when: "o1.findings_ok", max_rounds: 2 },
+      }),
+      step("o1.report", "Read the report", ["o1.review"], { actor: "operator", assignment: null }),
+    ],
+    objectives: [{ id: "o1", title: "Audit the dependencies", after: [] }],
+    mission: { id: run.mission_id, title: a.name, state: "running", revision: 1 },
+    reason: null,
+  };
+}
 export function automationRuns(id) {
   const step = (seq, s, detail, dt, t) => ({ seq, at: t + dt, step: s, detail });
   const failedAt = F.NOW - 4 * 3600;

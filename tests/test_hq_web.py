@@ -42,7 +42,7 @@ from test_hq_initiative_turns import _on as _on_its_own
 from test_hq_initiative_turns import begun, pw  # noqa: F401
 from test_hq_mail_limit import _mail_turn, default_mode  # noqa: F401
 from test_hq_proactive import _run_real
-from test_hq_storage import DOC, INTO, LIST, inst, look, step  # noqa: F401
+from test_hq_storage import DOC, DOWN, INTO, LIST, inst, look, step  # noqa: F401
 
 OWN = "initiative"
 SITE = "https://shop.example/"
@@ -394,7 +394,7 @@ def test_after_a_page_a_turn_of_its_own_stays_on_the_site(live, ai, web, cloud, 
 def test_it_files_what_it_saved_there_and_nothing_else(live, ai, web, cloud, inst):
     _looking(live)
     script = ai(
-        opens(url=SITE), call("web_save", {"link": 1}, cid="s"), LIST, look(),
+        opens(url=SITE), call("web_save", {"link": 1}, cid="s"), LIST, *DOWN, look(),
         step({"action": "upload", "attachment_index": 0, "folder_ref": INTO}, "up"),
         step({"action": "move", "item_ref": f"doc:{DOC}/bill.pdf", "name": "x.pdf"}, "mv"),
         answer("Filed."),

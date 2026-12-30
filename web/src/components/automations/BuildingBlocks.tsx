@@ -7,38 +7,10 @@
 import { Link } from "react-router-dom";
 
 import { WORKFLOWS_PATH } from "../../lib/routes";
-import { blockPath, madeFromWords } from "../../lib/automationBlocks";
+import { BLOCK_KINDS, blockPath, madeFromWords } from "../../lib/automationBlocks";
 import { useT } from "../../lib/i18n/useT";
 import type { AutomationBlock, AutomationMadeFrom } from "../../types/automations";
 import styles from "./automations.module.css";
-
-type T = (id: string, values?: Record<string, unknown>) => string;
-
-/** Each kind's word and its link's label (the label names the block). */
-const KINDS: Record<AutomationBlock["kind"], { word: (t: T) => string; open: (t: T, name: string) => string }> = {
-  template: {
-    word: (t) => t("automations.blocks.kind.template"),
-    open: (t, name) => t("automations.blocks.open.template", { name }),
-  },
-  specialist: {
-    word: (t) => t("automations.blocks.kind.specialist"),
-    open: (t, name) => t("automations.blocks.open.specialist", { name }),
-  },
-  skill: { word: (t) => t("automations.blocks.kind.skill"), open: (t, name) => t("automations.blocks.open.skill", { name }) },
-  playbook: {
-    word: (t) => t("automations.blocks.kind.playbook"),
-    open: (t, name) => t("automations.blocks.open.playbook", { name }),
-  },
-  webhook: {
-    word: (t) => t("automations.blocks.kind.webhook"),
-    open: (t, name) => t("automations.blocks.open.webhook", { name }),
-  },
-  project: {
-    word: (t) => t("automations.blocks.kind.project"),
-    open: (t, name) => t("automations.blocks.open.project", { name }),
-  },
-  folder: { word: (t) => t("automations.blocks.kind.folder"), open: (t, name) => t("automations.blocks.open.folder", { name }) },
-};
 
 export function BuildingBlocks({
   blocks,
@@ -66,7 +38,7 @@ export function BuildingBlocks({
         <ul className={styles.blocks}>
           {blocks.map((b, i) => {
             const to = b.missing ? null : blockPath(b);
-            const kind = Object.prototype.hasOwnProperty.call(KINDS, b.kind) ? KINDS[b.kind] : null;
+            const kind = Object.prototype.hasOwnProperty.call(BLOCK_KINDS, b.kind) ? BLOCK_KINDS[b.kind] : null;
             const word = kind ? kind.word(t) : b.kind;
             const openLabel = kind
               ? kind.open(t, b.name)

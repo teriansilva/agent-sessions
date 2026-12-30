@@ -218,6 +218,21 @@ project or folder. The list is read from the automation's own settings every tim
 there for any automation. One that a [workflow](/guide/workflows) set up also says **Made from**
 that workflow gallery item. A block that was deleted is still named, without a link.
 
+## See it as a flow
+
+**Flow** on an automation's page draws it as one picture: what starts it, what it does and, when
+it runs a playbook, the mission with its steps. An arrow means "runs after". A dashed arrow is
+where work can go back, with its condition and how often.
+
+- **Show** picks what you see: what a run would do now, or one of the newest runs. A run shows
+  each step's state, the same as its mission's page. While it is going, the picture is read again
+  every few seconds.
+- **Canvas** and **List** hold the same content. A phone opens with the list.
+- **Hide steps** folds a mission to one part.
+- Select a part to see why it waits and to open its session, mission, specialist or settings.
+
+You can't change or start anything here.
+
 ## Running and history
 
 **A run's time limit.** An automation a workflow set up stops a run that is still going after a

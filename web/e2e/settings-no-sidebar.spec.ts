@@ -138,7 +138,7 @@ test.describe("Settings has no session sidebar (#1129)", () => {
     await mockApp(page);
     await page.goto(NEW_SESSION_PATH);
     await expect(page.locator("aside.sidebar")).toBeVisible();
-    await expect(page.locator("header .navToggle")).toHaveCount(1);
+    await expect(page.getByTestId("list-close")).toBeVisible();
     await expect(page.locator(".sidebar-resize")).toHaveCount(1);
   });
 

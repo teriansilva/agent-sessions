@@ -300,9 +300,10 @@ POST_SITES = {
     # table (no chat-shaped payload, no model text beyond the tapped message), token by the
     # transport after vetting, fenced on SENDING at the token fetch.
     ("connector_http", "_send_once"): 1,
-    # #2875 one write into the Commander's own storage (upload, make a folder, move), from the
-    # closed WRITES table with a precondition that never replaces anything; no delete, no prompt.
-    # Fenced on the folders chosen for it at the token fetch, which `STORAGE_WRITE_APPROVED`
+    # #2875 one write into the Commander's own storage (upload, make a folder, move, save over
+    # or delete one file), from the closed WRITES table: what makes something never replaces, what
+    # replaces or deletes a file names the version it saw. No prompt.
+    # Fenced on the connector's one switch at the token fetch, which `STORAGE_WRITE_APPROVED`
     # keeps shut until the Commander's own comment.
     ("connector_http", "_write_once"): 1,
     # #1836 an email: the ONE write of a message's data, after DATA was accepted, to the vetted

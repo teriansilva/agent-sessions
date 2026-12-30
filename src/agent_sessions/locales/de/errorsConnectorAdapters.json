@@ -18,7 +18,6 @@
   "matrix.notMatrix": "die Adresse hat nicht wie ein Matrix-Homeserver geantwortet",
   "matrix.notRoomId": "keine Raum-ID",
   "nextcloud.badSize": "der Server hat eine Dateigröße gemeldet, die keine Größe ist",
-  "nextcloud.folderGone": "dieser Ordner ist nicht mehr da",
   "nextcloud.notInFiles": "kein Pfad in deinen Dateien",
   "nextcloud.notWebdav": "der Server hat nicht wie WebDAV geantwortet",
   "shared.notMailOrigin": "kein Origin eines Mailservers",

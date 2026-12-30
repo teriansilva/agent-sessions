@@ -37,7 +37,6 @@ import { ConnectorNotify } from "./ConnectorNotify";
 import { ConnectorNotifyOverview } from "./ConnectorNotifyOverview";
 import { ConnectorRecipients } from "./ConnectorRecipients";
 import { ConnectorCollections } from "./ConnectorCollections";
-import { ConnectorWriteFolders } from "./ConnectorWriteFolders";
 import styles from "./ConnectorsSettings.module.css";
 import settings from "./Settings.module.css";
 
@@ -367,6 +366,8 @@ export function ConnectorCard({
         ? said(t, testFailureSaid(inst.last_test?.code))
         : null;
   const ready = inst.status === "ready";
+  /** A storage HQ also files into (#2875): one switch for both. */
+  const files = manifest?.adapter === "nextcloud";
   const repos = inst.tested
     ? `${inst.tested.repos}${inst.tested.repos >= REPO_PAGE ? "+" : ""}`
     : "";
@@ -638,14 +639,6 @@ export function ConnectorCard({
           {ready && inst.collections && (
             <ConnectorCollections inst={inst} busy={busy !== null} onChanged={onChanged} />
           )}
-          {ready && inst.write_folders && (
-            <ConnectorWriteFolders
-              key={`${inst.id}:${inst.generation}`}
-              inst={inst}
-              busy={busy !== null}
-              onChanged={onChanged}
-            />
-          )}
 
           {(manifest?.capabilities.read.length ?? 1) > 0 && (
             <div className={styles.read}>
@@ -663,10 +656,15 @@ export function ConnectorCard({
                     }).finally(() => setPendingRead(null));
                   }}
                 />
-                <span>{t("connectors.card.readToggle")}</span>
+                <span>{t(files ? "connectors.card.fileToggle" : "connectors.card.readToggle")}</span>
               </label>
               {!ready && (
                 <p className={settings.hint}>{t("connectors.card.readNeedsTest")}</p>
+              )}
+              {ready && files && (
+                <p className={settings.hint}>
+                  {t("connectors.card.fileWhat", protect({ account: inst.account ?? "" }))}
+                </p>
               )}
               {ready && disclosure && (
                 <p

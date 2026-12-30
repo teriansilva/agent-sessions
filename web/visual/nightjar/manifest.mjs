@@ -1341,6 +1341,13 @@ export const SWEEP = [
     mock: { automationsShowcase: true },
     present: "[data-testid='run-detail']",
   },
+  // The same automation as a flow (#2981): the canvas on a desktop, the list on a phone.
+  {
+    id: "route:automation-flow",
+    path: "/mission/automations/a-nightly-audit/flow?run=run-25",
+    mock: { automationsShowcase: true },
+    present: "[data-testid='flow-part'], [data-testid='flow-row']",
+  },
   // The editor on a weekly session: segments, the weekday group, square fields.
   {
     id: "route:automation-editor",

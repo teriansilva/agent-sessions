@@ -127,7 +127,7 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-/* A row's second line (#2875): who else sees a folder, or that it is gone. */
+/* A row's second line (#2881): who else sees it, or that it is gone. */
 .under {
   display: block;
 }

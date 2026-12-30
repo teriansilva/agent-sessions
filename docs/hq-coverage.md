@@ -169,13 +169,13 @@ fails on an entry here that no longer exists. So a new capability can't skip the
 | Connectors (#1750): list them and their state | GET /api/connectors | have (`list_connectors` reads the enabled ones; the store, not this route) |
 | Connectors: add, set origin and token, test, enable or disable read, remove | POST/PATCH/DELETE /api/connectors/instances* | **never** (a connector token is a credential, and its origin decides where HQ's requests go; #1746 out of scope) |
 | Connectors: a mailbox's folders (#2869) | GET, PUT …/folders | **never** (which mail HQ may read is the Commander's consent; the PUT refuses in-process calls) |
-| File into the chosen Nextcloud folders: upload, make a folder, move or rename (#2875) | none (`connector_http._write_once`) | have (`propose_storage`; never overwrites or deletes; one line with Undo) |
+| File into the connected Nextcloud: upload, make a folder, move or rename, save over, delete (#2875) | none (`connector_http._write_once`) | have (`propose_storage`; an upload or move never overwrites, one line with Undo; saving over and deleting are *destructive*, one file each, bound to the version HQ saw, no Undo) |
 | Read the picked calendars and address books; add, change or cancel an appointment; add or change a contact (#2881) | none (`connector_http`) | have (`calendar_events`, `connector_search`, `connector_read`, `propose_calendar`; no guests, no delete; one line with Undo) |
 | Read mail in the ticked folders, and hand an attachment to a session (#2869) | none (the store) | have (`connector_list`, `connector_search`, `connector_read`, `connector_take_file`; read-only; after it, a turn HQ started itself runs only `hq_mail_limit`'s list) |
 | Open, read and use a public website, and keep a document from it (#2909) | none (a contained browser, `hq_browser`) | have (`web_open`, `web_act`, `web_save`; offered only while the Commander's switch *Websites* is on; signs in to the websites the Commander saved with `web_site`, `web_fill_login`, in his own turns only; after a website, a turn HQ started itself runs only `hq_mail_limit`'s list) |
-| Connectors: a messenger's recipients and its send switch (#1832) | GET …/recipients/candidates, PUT …/recipients, POST …/capabilities `{send}` | **never** (who HQ may message is the Commander's consent, and so is the switch) |
+| Connectors: a messenger's saved recipients and its send switch (#1832) | GET …/recipients/candidates, PUT …/recipients, POST …/capabilities `{send}` | **never** (the switch, and whom automations and notifications may write to, are the Commander's) |
 | Connectors: a messenger's notify route, and its recent deliveries (#1841) | POST …/notify, GET …/deliveries | **never** to set it (where notifications go is the Commander's consent); P2 to read the deliveries |
-| Send a message through a messenger connector (#1833) | the proposal decide route, `{decision: "send"}` | have (`propose_message` stages a card; only the Commander's tap sends) |
+| Send a message through a messenger connector (#1833) | the proposal decide route, `{decision: "send"}` | have (`propose_message`, to anyone the account reaches, #2494; the Authority block decides whether it asks first) |
 | Change or withdraw a card HQ proposed in this conversation (#2120) | the proposal decide route, `{decision: "dismiss"}` | have (`replaces` on a propose tool closes the card it corrects; `withdraw_card` dismisses one as the turn's operator; nothing of either card runs) |
 | HQ's subagents (#2398): spawn API sessions for a task, steer, wait, collect, stop or close them; queued at the session limit | the session card's start, `session.send` / `session.interrupt` / `session.close`; the group panel GET /api/ask/conversations/{cid}/subagents; Cancel POST …/subagents/{turn_id}/{handle}/cancel | have (`spawn`, `steer`, `wait`, `collect`, `stop`; each effect its card's class under the Authority setting; Cancel: the Commander's own, refused in-process) |
 | What HQ drives from this conversation (#2737): every API session it handed work to, across earlier questions, with state, turn minutes and the current job's report state | the driver store, the session snapshot, the reports store (server facts only) | have (`my_work`, trusted; `wait` carries the same facts) |
@@ -295,7 +295,7 @@ fails on an entry here that no longer exists. So a new capability can't skip the
 | Skills: browse an outside library, read a skill in it, import it as a copy | GET /api/library/skill-sources*, POST …/{source}/refresh, …/{source}/import | have (`browse_skill_library`, then `propose_library` import, #2849) |
 | Share bundles: export skills / playbooks to a file; import a file through a preview (#1714) | GET /api/share/catalog, …/imports, POST /api/share/export, …/import/preview, …/import | n/a (a file downloaded to and uploaded from this browser; HQ never moves files) |
 | Automations: list, detail | GET /api/automations, /api/automations/{aid} | have (`list_automations`, `automation_detail`, #1611) |
-| Automations: runs, run detail, origins | GET /api/automations/{aid}/runs, …/runs/{run_id}, …/origins | P4 R |
+| Automations: runs, run detail, origins, the automation as a flow (#2981) | GET /api/automations/{aid}/runs, …/runs/{run_id}, …/origins, …/{aid}/flow | P4 R |
 | Automations: create, edit | POST /api/automations, PATCH /api/automations/{aid} | have (`propose_library`: saved off; an enabled one's widening edit is a consent card; never bypass on or auto-choose, #1611) |
 | Automations: duplicate, delete | POST/DELETE /api/automations* | P4 W |
 | Actions (#2248): the gallery — every action automations can take, what it needs and how many use it (read-only) | GET /api/actions | P4 R (HQ's action tools are #2248 P4) |
@@ -496,6 +496,7 @@ GET    /api/automations/origins                                                 
 GET    /api/automations/runs/{run_id}                                             P4
 DELETE /api/automations/{aid}                                                     P4
 GET    /api/automations/{aid}                                                     have  # automation_detail
+GET    /api/automations/{aid}/flow                                                P4
 PATCH  /api/automations/{aid}                                                     have  # propose_library automation edit (#1611)
 POST   /api/automations/{aid}/disable                                             P4
 POST   /api/automations/{aid}/enable                                              have  # propose_library automation enable (#1611)
@@ -531,8 +532,6 @@ GET    /api/connectors/instances/{iid}/folders                                  
 PUT    /api/connectors/instances/{iid}/folders                                   never  # locked: the route refuses in-process calls (#2869)
 GET    /api/connectors/instances/{iid}/collections                               never  # which calendars HQ sees is the Commander's consent (#2881)
 PUT    /api/connectors/instances/{iid}/collections                               never  # locked: the route refuses in-process calls (#2881)
-GET    /api/connectors/instances/{iid}/write-folders                             never  # where HQ may file is the Commander's consent (#2875)
-PUT    /api/connectors/instances/{iid}/write-folders                             never  # locked: the route refuses in-process calls (#2875)
 GET    /api/connectors/instances/{iid}/hq-inbound                                 n/a  # HQ itself: whether it reads this chat (#2739)
 POST   /api/connectors/instances/{iid}/hq-inbound                                 never  # locked: the switch that lets a chat talk to HQ; the route refuses in-process calls (#2739)
 POST   /api/connectors/instances/{iid}/notify                                     never  # consent to where notifications go (#1841)

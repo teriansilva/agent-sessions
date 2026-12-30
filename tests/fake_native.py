@@ -375,6 +375,18 @@ def _detached(seconds):
     )
 
 
+def _codex_rollout(thread, *, store=False):
+    """As the real CLI (measured on 0.169.0): `thread/start` stores nothing, the first turn writes
+    the rollout, and `thread/resume` finds a thread by it alone."""
+    home = os.environ.get("CODEX_HOME") or os.path.join(os.environ["HOME"], ".codex")
+    day = os.path.join(home, "sessions", "2026", "01", "01")
+    path = os.path.join(day, f"rollout-2026-01-01T00-00-00-{thread}.jsonl")
+    if store:
+        os.makedirs(day, exist_ok=True)
+        open(path, "a").close()
+    return os.path.exists(path)
+
+
 def codex():
     thread = None
     turn = None
@@ -459,6 +471,10 @@ def codex():
         elif method == "thread/resume":
             late.ready()
             thread = params["threadId"]
+            if not _codex_rollout(thread):
+                message = f"no rollout found for thread id {thread}"
+                send({"id": rid, "error": {"code": -32600, "message": message}})
+                continue
             send(
                 {
                     "id": rid,
@@ -479,6 +495,7 @@ def codex():
             if text == "REFUSE":
                 send({"id": rid, "error": {"code": -32000, "message": "turn refused by agent"}})
                 continue
+            _codex_rollout(thread, store=True)
             send({"id": rid, "result": {"turn": {"id": turn, "status": "inProgress"}}})
             send(
                 {
@@ -2206,7 +2223,8 @@ def copilot():
             # The CLI records the session it minted, even for a bare probe (#1565).
             store = os.path.join(os.environ["HOME"], ".copilot", "session-state", session)
             os.makedirs(store, exist_ok=True)
-            with open(os.path.join(store, "events.jsonl"), "a"):
+            # Its event log starts with the first turn (measured on 1.0.68).
+            with open(os.path.join(store, "workspace.yaml"), "a"):
                 pass
             reply(
                 rid,
@@ -2218,6 +2236,11 @@ def copilot():
             )
             update("available_commands_update", availableCommands=[])
         elif method == "session/load":
+            store = os.path.join(os.environ["HOME"], ".copilot", "session-state")
+            if not os.path.exists(os.path.join(store, params["sessionId"], "events.jsonl")):
+                message = f"Resource not found: Session {params['sessionId']} not found"
+                send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32002, "message": message}})
+                continue
             session, mode = params["sessionId"], COPILOT_MODE_AUTOPILOT  # left in another mode
             # History replays BEFORE the reply, including (hostile) a permission request no live
             # turn asked: it must be answered cancelled and never presented.
@@ -2293,6 +2316,8 @@ def copilot():
         elif method == "session/prompt":
             text = shared_note(params["prompt"][0]["text"])
             prompt = rid
+            store = os.path.join(os.environ["HOME"], ".copilot", "session-state", session)
+            open(os.path.join(store, "events.jsonl"), "a").close()
             if text == "DIE":
                 sys.exit(9)
             text = memory_turn(text) or text

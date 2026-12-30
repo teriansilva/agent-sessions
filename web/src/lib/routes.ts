@@ -177,6 +177,12 @@ export function automationPath(id: string, runId?: string): string {
 export function automationEditPath(id: string): string {
   return `${AUTOMATIONS_PATH}/${encodeURIComponent(id)}/edit`;
 }
+/** One automation as a flow (#2981): its start, its action and the steps behind it, planned or as
+ *  one run went. */
+export function automationFlowPath(id: string, runId?: string): string {
+  const base = `${AUTOMATIONS_PATH}/${encodeURIComponent(id)}/flow`;
+  return runId ? `${base}?run=${encodeURIComponent(runId)}` : base;
+}
 
 /** Library → Actions (#2248 P1): the gallery of the steps an automation can take. Read-only. */
 export const ACTIONS_PATH = "/library/actions";

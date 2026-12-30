@@ -15,28 +15,10 @@ import { Link } from "react-router-dom";
 import { sessionPathFromKey } from "../../lib/format";
 import { useT } from "../../lib/i18n/useT";
 import type { MissionStep, MissionSteps } from "../../types/missionSteps";
-import { Led, type LedTone } from "../hud/Meters";
+import { Led } from "../hud/Meters";
 import styles from "./missionFlow.module.css";
 import { flowKey, flowLayout } from "./missionFlowLayout";
-import { OPEN, stateOf, whyText } from "./missionStepState";
-
-type State = ReturnType<typeof stateOf>;
-
-function ledTone(step: MissionStep, st: State): LedTone {
-  if (st.tone === "warn") return st.word === "failed" ? "down" : "att";
-  if (st.word === "done") return "up";
-  if (st.tone === "live") return "draft";
-  return step.hold_text ? "att" : "idle";
-}
-
-/** Why a step stands where it does, in the server's words (the row's own lines). */
-function reasonOf(step: MissionStep, st: State): string | null {
-  if (step.refusal && step.derived !== "done") return step.refusal.text;
-  if (step.hold_text) return step.hold_text;
-  const last = step.runs[step.runs.length - 1];
-  if (st.tone === "warn" && last?.detail) return last.detail;
-  return whyText(step);
-}
+import { OPEN, ledTone, reasonOf, stateOf } from "./missionStepState";
 
 function Node({
   step,

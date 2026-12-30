@@ -153,7 +153,7 @@ async function measureTopBar(page: Page) {
 
       const header = document.querySelector(".hud-topbar")!;
       const nav = header.querySelector('nav[aria-label="Main sections"]')!;
-      const toggle = document.querySelector(".hud-topbar > .navToggle");
+      const toggle = document.querySelector('.hud-topbar > .navToggle, [data-testid="list-close"]');
       const kept = [...header.querySelectorAll("[data-topbar-keep] button")];
       return {
         header: box(header),
@@ -318,7 +318,7 @@ test("ordinary buttons and section links glitch without losing hit areas (#946)"
   // On a phone the sections are ONE switcher (#2756); the row's links and chevrons are desktop's.
   const phone = isPhoneBar(page);
   const controls = [
-    page.locator(".hud-topbar > .navToggle"),
+    page.locator('.hud-topbar > .navToggle, [data-testid="list-close"]'),
     page.getByRole("button", { name: "Show full mission title" }),
     page.getByTestId("composer-send"),
     ...(phone
@@ -407,24 +407,34 @@ test("ambient and press feedback reach ordinary controls and respect reduced mot
   await page.goto("/mission");
   await selectMission(page, "Mission layout");
   await expect(page.getByTestId("console-title")).toHaveText("Mission layout");
-  const toggle = page.locator(".hud-topbar > .navToggle");
+  // The page's first candidate: a phone's list button, or the desktop row's first section, HQ.
+  const phone = isPhoneBar(page);
+  const toggle = phone ? page.locator(".hud-topbar > .navToggle") : barLink(page, "HQ");
   await page.clock.fastForward(7001);
   await expect(toggle).toHaveClass(/glitching/);
   await page.clock.fastForward(301);
   await expect(toggle).not.toHaveClass(/glitching/);
 
-  // On a phone the first control after the toggle is the section switcher (#2756; the logo is a
-  // link, not a glitch candidate); on the desktop row it is the first section, HQ.
-  const phone = isPhoneBar(page);
+  // On a phone the control after it is the section switcher (#2756; the logo is a link, not a
+  // glitch candidate); on the desktop row it is HQ's own chevron.
+  const next = phone
+    ? switcher(page)
+    : page.locator(".hud-topbar").getByRole("button", { name: "HQ menu" });
   const missions = phone ? switcher(page) : barLink(page, "HQ");
-  // The next ambient selection must skip a disabled ordinary button in the real DOM. With
-  // `Math.random` pinned to 0 it takes the first candidate after the toggle.
-  await toggle.evaluate((el) => ((el as HTMLButtonElement).disabled = true));
+  // The next ambient selection must skip a disabled control in the real DOM (a button's own
+  // `disabled`; a link has only `aria-disabled`). With `Math.random` pinned to 0 it takes the next.
+  const setDisabled = (on: boolean) =>
+    toggle.evaluate((el, off) => {
+      if (el instanceof HTMLButtonElement) el.disabled = off;
+      else if (off) el.setAttribute("aria-disabled", "true");
+      else el.removeAttribute("aria-disabled");
+    }, on);
+  await setDisabled(true);
   await page.clock.fastForward(7001);
   await expect(toggle).not.toHaveClass(/glitching/);
-  await expect(phone ? switcher(page) : barLink(page, "HQ")).toHaveClass(/glitching/);
+  await expect(next).toHaveClass(/glitching/);
   await page.clock.fastForward(301);
-  await toggle.evaluate((el) => ((el as HTMLButtonElement).disabled = false));
+  await setDisabled(false);
   // A modal's inert background cannot be an ambient candidate.
   await page
     .locator(".hud-topbar")

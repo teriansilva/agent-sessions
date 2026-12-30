@@ -78,7 +78,9 @@ happen: **Send to 2 bots**, or **Post as a note** when nobody is picked. A note 
 in the room, and no bot answers it.
 
 You can also type `@` and a nickname anywhere in the message: `@pixel what would you change on
-this page?` A bot named this way gets that one message. While you type `@` and the start of a
+this page?` A bot named this way gets the message and stays picked for the next one, so you can
+follow up without typing its name again; let it go in the To row. If you post while no bot is
+picked, the message box says that no bot was asked. While you type `@` and the start of a
 nickname, the To row shows the matching bots; choosing one picks it.
 
 Under a message that names nobody in its text, the room shows who it went to.

@@ -189,6 +189,9 @@ async def _drain() -> automation_queue.DrainStats:
 async def _settle_tasks() -> None:
     while automation_runner._TASKS:
         await asyncio.gather(*list(automation_runner._TASKS), return_exceptions=True)
+        # A real yield: a done task leaves the set in a callback the loop runs one turn later, and
+        # awaiting a finished gather does not yield on Python 3.12 (this hung a CI run).
+        await asyncio.sleep(0)
 
 
 def _end(world: World, key: str) -> None:

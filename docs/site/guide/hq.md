@@ -750,30 +750,34 @@ CSRF token, like every other change):
 
 ### Let HQ file into your Nextcloud {#nextcloud-filing}
 
-HQ can put files into your Nextcloud, make folders, and move or rename what is there, but only inside
-folders you choose. None is chosen at first.
+Once your Nextcloud is connected and **Let HQ read and file through this connector** is on, HQ can
+put files into it, make folders, move or rename, save over and delete what is there, wherever the
+account can. There is nothing else to switch on.
 
-1. Open the Nextcloud connector in **Settings → AI → HQ → Connectors** and check the account under
-   **Folders HQ may file into**. Files land in the account the connector is signed in to. With a
-   helper account they would land where you don't see them, so use your own.
-2. Press **Add a folder**, open the folder you want and choose **Let HQ file into “…”**. Everything
-   inside it is included. Start with one, such as the one for invoices.
-3. Keep **Let HQ read through this connector** on; HQ needs it to look around first.
+- **To limit HQ, limit the account.** HQ can do what the account it signs in with can do. Give that
+  account fewer rights in Nextcloud, or connect one made for HQ and share only some folders with it.
+- **Check the account** on the connector's card. Files land there, so with a helper account you see
+  them only in the folders you both share.
 
 Then share a file with HQ and say where it belongs: "file this under Invoices / 2026". HQ does it at
 once and shows one line with the account, the folder and **Undo**.
 
-- **It never overwrites.** If the name is taken, HQ says so or picks another.
-- **It can't delete.** **Undo** moves a file back to where it was. A new file or folder goes into
+- **Filing and moving never overwrite.** If the name is taken, HQ says so or picks another.
+- **It can save over or delete a file when you ask**. There is no Undo in BattleLab for these; look in Nextcloud under the file's versions or **Deleted
+  files**. If the file changed after HQ looked, HQ leaves it alone. HQ doesn't delete a whole folder,
+  because Nextcloud would also delete what someone put into it meanwhile. It can delete the files in
+  it, or move the folder aside for you to delete in Nextcloud. Whether HQ asks you first is the
+  *destructive changes* row in **Authority**.
+- **Undo** moves a file back to where it was. A new file or folder goes into
   **HQ undone** in the same folder, and you delete it there if you like. Undo leaves alone what
   changed since. One exception: Nextcloud may not notice a change made within about a second after
   HQ's own. Undo then moves the file with that change in it; nothing is lost.
 - **What it can file**: a file you shared in the conversation, or an attachment it took from a mail,
   up to 10 MB each. Not something it wrote itself.
-- **Shared folders** are marked *shared: others see what HQ files here*, also while you choose.
+- **Shared folders** count too: others see what HQ files there.
 - **When the connection breaks** halfway, HQ looks at what is there and says *not confirmed* or that
   the server's answer was lost. It doesn't try again, and offers no Undo.
-- **Remove** next to a folder stops HQ there at once.
+- **Switching the connector off** stops HQ at once.
 
 ### Let HQ read your mail {#mailbox}
 
@@ -814,7 +818,7 @@ are one turn.
 **After reading mail, HQ is more careful with what it starts itself.** Anyone can write to you, and a
 mail could tell HQ to do something. So once HQ has read mail in a conversation, a turn it starts
 itself there may only read, tell you, file sessions, hand work to a session that asks before it acts,
-keep follow-ups, and put a file it took from a mail into a Nextcloud folder you chose. For anything
+keep follow-ups, and put a file it took from a mail into your Nextcloud. For anything
 else it asks you. There is no setting for this. It doesn't apply to what you ask yourself: "read my
 mail and deal with it" lets HQ act as usual, so look at what is in the folder first.
 
@@ -864,14 +868,15 @@ enter counts as yours too.
 
 ### Messengers: Telegram and Matrix
 
-A messenger connector lets HQ **propose** a message to someone you allowed; nothing is sent until
-you tap it. It reads nothing. Ask HQ to "tell Marcus on Telegram the deploy is done" and it shows a
-card with the exact text, the connector and the recipient. **Send** sends exactly that, once;
-**Dismiss** sends nothing.
+A messenger connector lets HQ send a message for you, to **any chat or room its bot can use**. It
+reads nothing. Ask HQ to "tell Marcus on Telegram the deploy is done". Whether HQ asks first is your
+**Authority** setting: when it asks, it shows a card with the exact text, the connector and the
+recipient. **Send** sends exactly that, once; **Dismiss** sends nothing. In a turn HQ started itself,
+it sends no messages once that conversation has read mail or a website.
 
 The card then says what happened, in the provider's own terms: **Sent**; **Not sent** (the
 provider refused it, or it couldn't be reached at all, so nothing went out); **Out of date**
-(something changed since HQ proposed it, such as the recipient being removed, the connector's
+(something changed since HQ proposed it, such as sending being switched off, the connector's
 token replaced, or a Matrix room becoming encrypted, so nothing was sent); or **May have been
 sent**, when the message went out but no clear answer came back, or BattleLab stopped mid-send.
 A message that may have been sent is **never sent again** on its own: check the chat, and ask HQ
@@ -881,25 +886,28 @@ for a new card if it didn't arrive. At most 20 messages an hour go through one c
   bot of its own: a bot with a webhook can't list its chats here.
 - **Matrix:** create an account for the bot on your homeserver, sign it in once to get an access
   token, and paste it with the homeserver's address. Invite the bot to the rooms HQ may post in.
-  Encrypted rooms can't be used yet, and neither can a room whose members the bot can't list:
-  who would read a message is part of what you agree to.
+  Encrypted rooms can't be used yet, and neither can a room whose members the bot can't list.
+  To keep HQ out of a room, remove the bot from it.
 
-Then, under **Recipients HQ may message**, press **Refresh**. For Telegram, send any message to
-your bot first from each chat you want; BattleLab reads only who the chats are (never the
-messages) and acknowledges nothing, so the bot's other uses still see every update. Tick the chats
-or rooms HQ may message, **Save recipients**, and switch on **Let HQ propose messages**. You can
-only pick from what the bot itself lists, and a room that is encrypted, or whose encryption can't
-be checked, can't be picked.
+Then switch on **Let HQ send messages**. A Telegram bot can only write to a chat that wrote to it
+first, and Telegram names a chat only for a while after its last message, so save the ones you use.
 
-Recipients belong to the bot they were chosen for. If the connector later signs in as a different
-bot, or a Matrix connector moves to another homeserver, sending switches off and the card says why;
-check the recipients and save them again to switch it back on. A new token for the **same** bot
-keeps everything.
+**Saved recipients** are the only ones your **automations and notifications** can write to. Press
+**Refresh**, tick the chats or rooms, and **Save recipients**. For Telegram, send any message to your
+bot first from each chat you want; BattleLab reads only who the chats are (never the messages) and
+acknowledges nothing, so the bot's other uses still see every update. You can only pick from what
+the bot itself lists, and a room that is encrypted, or whose encryption can't be checked, can't be
+picked.
+
+Saved recipients belong to the bot they were chosen for. If the connector later signs in as a
+different bot, or a Matrix connector moves to another homeserver, sending switches off and the card
+says why. Switch it on again for HQ, and save the recipients again for your automations. A new token
+for the **same** bot keeps everything.
 
 ### Email
 
-The **Email** connector lets HQ propose an email, sent through **your own mail account** over
-SMTP, and only when you tap **Send**. It is a messenger like the two above: the same card, the
+The **Email** connector lets HQ send an email to **any address**, through **your own mail account**
+over SMTP. Whether it asks first is your **Authority** setting. It is a messenger like the two above: the same card, the
 same outcomes, nothing ever sent twice.
 
 1. **Add Email**. Enter your provider's SMTP server as its **Address**: `smtps://mail.example.com`
@@ -911,9 +919,9 @@ same outcomes, nothing ever sent twice.
    and sends nothing.
 3. Set the **From address** every message shows and **Save** it. Changing it later puts any email
    still waiting for your tap out of date.
-4. Under **Addresses HQ may write to**, type each address (one plain address, like
-   `name@example.com`, with an optional name), **Add**, then **Save addresses**, and switch on
-   **Let HQ propose mail**. HQ can only write to these.
+4. Switch on **Let HQ send mail**. Under **Saved addresses** you can keep the ones your automations
+   and notifications may write to: type each (one plain address, like `name@example.com`, with an
+   optional name), **Add**, then **Save addresses**.
 
 The first line of what HQ writes is the **subject** (at most 78 characters) and the rest is the
 body, sent as plain text. The card shows the From address, the To address, the subject and the
@@ -921,8 +929,9 @@ body exactly as they will be sent. An email is **Sent** only once your server ha
 if no clear answer came back after the message went out, it **may have been sent** and is never
 sent again: check your sent mail. Mail can't be taken back once it's sent.
 
-Addresses belong to the account they were saved for: if the connector later signs in as another
-account, sending switches off until you save them again. Before downgrading BattleLab to a
+Saved addresses belong to the account they were saved for. If the connector later signs in as
+another account, sending switches off: switch it on again for HQ, and save the addresses again for
+your automations. Before downgrading BattleLab to a
 version without email, remove the Email connector, as for Telegram and Matrix.
 
 ### Notifications to your own Telegram, Matrix or mail

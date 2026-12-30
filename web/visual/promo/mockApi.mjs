@@ -49,9 +49,10 @@ async function answer(path, q, method, req, state) {
       const run = X.automationRuns("a-nightly-audit").runs.find((r) => r.id === decodeURIComponent(rm[1]));
       return run ? json(run) : json({ detail: "not found" }, 404);
     }
-    const am = /^\/api\/automations\/([^/]+)(\/runs)?$/.exec(path);
+    const am = /^\/api\/automations\/([^/]+)(\/runs|\/flow)?$/.exec(path);
     if (am && am[1] !== "origins" && method === "GET") {
       const id = decodeURIComponent(am[1]);
+      if (am[2] === "/flow") return json(X.automationFlow(id));
       if (am[2]) return json(X.automationRuns(id));
       const a = X.automationsShowcase().find((x) => x.id === id);
       return a ? json(a) : json({ detail: "not found" }, 404);

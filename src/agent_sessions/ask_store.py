@@ -2461,7 +2461,10 @@ def _admit_operation(e: dict, pid: str, tid: str, secrets: list[str], *, fresh: 
     # the Commander's storage (#2875) carries its one file.
     for key, admit in (("files", lambda v: _admit_files(v, secrets)), ("copies", _admit_copies)):
         if e.get(key) is not None:
-            if op != "session.send" and (op, key) != ("storage.upload", "files"):
+            if op != "session.send" and (op, key) not in (
+                ("storage.upload", "files"),
+                ("storage.replace", "files"),
+            ):
                 raise ValueError(f"only a send carries {key}")
             out[key] = admit(e[key])
     for k in ("ts", "decided_at", "settled_at"):

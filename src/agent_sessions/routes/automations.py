@@ -13,6 +13,8 @@
 * ``POST   /api/automations/{id}/disable|pause|resume``
 * ``POST   /api/automations/{id}/run``          — Run now
 * ``GET    /api/automations/{id}/runs``         — history, newest first, ``?limit&offset``
+* ``GET    /api/automations/{id}/flow``         — the automation as a flow, ``?run=<id>`` for the
+  mission one run started (#2981, `automation_flow`)
 
 Reads need a session; every write needs the session AND ``csrf_guard`` (which carries the
 Origin/Referer check). Every response is ``no-store``: a run record carries instructions. A client
@@ -32,7 +34,14 @@ import time
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from .. import automation_blocks, automation_loop, automation_runner, error_text, view_text
+from .. import (
+    automation_blocks,
+    automation_flow,
+    automation_loop,
+    automation_runner,
+    error_text,
+    view_text,
+)
 from .. import automation_effect_lock as effect_lock
 from .. import automations as model
 from .. import automations_store as store
@@ -187,6 +196,16 @@ def _state(row: dict, now: float, next_run) -> str:
     return "enabled"
 
 
+def _next_run(row: dict, activity: store.ActivityReader) -> dict | None:
+    """The next UNCLAIMED slot: one in the past is due now (the next tick fires it)."""
+    if not row["enabled"]:
+        return None
+    mark = activity.watermark(row["id"])
+    base = max(float(row["active_since"] or 0), float(mark["fire_at"]) if mark else 0.0)
+    nxt = model.next_slot(row["config"]["trigger"], base)
+    return {"slot": nxt[0], "at": nxt[1]} if nxt else None
+
+
 def public(row: dict, *, now: float | None = None, seen: dict | None = None) -> dict:
     """One detail response, with the same display reads as a single-row list. BLOCKING."""
     with store.activity_reader() as reader:
@@ -205,11 +224,7 @@ def _public(
     next_run = None
     scope = None
     if config is not None:
-        mark = activity.watermark(row["id"])
-        # The next UNCLAIMED slot: one in the past is due now (the next tick fires it).
-        base = max(float(row["active_since"] or 0), float(mark["fire_at"]) if mark else 0.0)
-        nxt = model.next_slot(config["trigger"], base) if row["enabled"] else None
-        next_run = {"slot": nxt[0], "at": nxt[1]} if nxt else None
+        next_run = _next_run(row, activity)
         try:
             if "template_id" in model.message_of(config["action"]):
                 display_templates = automation_blocks.templates_for_display(seen)
@@ -410,6 +425,66 @@ def public_run(r: dict) -> dict:
     out["scope"] = (r["scope"] or {}).get("consented_scope")
     if "steps" in r:
         out["steps"] = r["steps"]
+    return out
+
+
+def _flow(aid: str, run_id: str | None) -> dict:
+    """One automation as a flow (#2981 P1a). BLOCKING. A run of another automation is not found."""
+    row = store.get(aid)
+    config = row["config"]
+    run = None
+    if run_id is not None:
+        run = store.get_run(run_id)
+        if run["automation_id"] != aid:
+            raise store.NotFound("run")
+    with store.activity_reader() as activity:
+        next_run = _next_run(row, activity) if config else None
+    recent = store.list_runs(aid, limit=automation_flow.RUNS)
+    return {
+        "automation": {
+            "id": row["id"],
+            "name": row["name"],
+            "revision": row["revision"],
+            "state": _state(row, time.time(), next_run),
+            "trigger": _flow_trigger(config),
+            "action": _flow_action(config),
+            "blocks": automation_blocks.blocks_of(row),
+        },
+        "run": _run_summary(run) if run else None,
+        "runs": [_run_summary(r) for r in recent["runs"]],
+        "total_runs": recent["total"],
+        **(automation_flow.of_run(run) if run else automation_flow.planned(config)),
+    }
+
+
+def _flow_trigger(config: dict | None) -> dict | None:
+    """What starts it, without the conditions' values: the flow names the start, the automation's
+    own page explains it."""
+    if not config:
+        return None
+    return {k: v for k, v in config["trigger"].items() if k in ("kind", "at", "tz", "cadence")}
+
+
+def _flow_action(config: dict | None) -> dict | None:
+    """What it does, by kind and named target. Never a message, a value or an address.
+
+    `id` and `label` are the actions gallery's own (`actions/registry`), so an action added there
+    is named here without a change."""
+    from ..actions import registry
+
+    if not config:
+        return None
+    a = config["action"]
+    aid = registry.action_id(a)
+    known = registry.get(aid) if aid else None
+    out = {"kind": a["kind"], "id": aid, "label": known.manifest.label if known else aid}
+    for k in ("plugin", "engine", "session_key"):
+        if a.get(k):
+            out[k] = a[k]
+    if a.get("close_when_done"):
+        out["close_when_done"] = True
+    if a.get("plugin") == "run_playbook":
+        out["start"] = a["inputs"]["start"]
     return out
 
 
@@ -954,6 +1029,13 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
     @app.get(PREFIX + "/{aid}")
     async def get_automation(aid: str, _user: str = Depends(logged_in)) -> JSONResponse:
         out = await _run(lambda: public(store.get(aid)))
+        return out if isinstance(out, JSONResponse) else _json(out)
+
+    @app.get(PREFIX + "/{aid}/flow")
+    async def automation_as_flow(
+        aid: str, request: Request, _user: str = Depends(logged_in)
+    ) -> JSONResponse:
+        out = await _run(_flow, aid, request.query_params.get("run"))
         return out if isinstance(out, JSONResponse) else _json(out)
 
     @app.patch(PREFIX + "/{aid}")

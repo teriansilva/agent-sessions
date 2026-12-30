@@ -1,6 +1,6 @@
 # The bundled Matrix connector (#1832): a bot account on a homeserver the Commander chooses,
 # unencrypted rooms only (#1746 D13). It reads nothing; it lists the rooms the bot has joined, and
-# (#1833) sends what the Commander taps.
+# (#1833) sends HQ's messages to them.
 contract = 1
 
 [identity]
