@@ -737,5 +737,5 @@ test("a local template opens Share with a peer from the editor (#2128 P4b)", asy
   renderEditor("/templates/pr-review");
   await userEvent.click(await screen.findByTestId("template-share"));
   expect(await screen.findByTestId("library-share")).toBeInTheDocument();
-  expect(mocked.libraryPreview).toHaveBeenCalledWith("template", "pr-review");
+  await waitFor(() => expect(mocked.libraryPreview).toHaveBeenCalledWith("template", "pr-review"));
 });

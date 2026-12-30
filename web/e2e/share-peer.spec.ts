@@ -151,15 +151,15 @@ test("share with a peer: the dialog says what leaves, and the share is listed", 
   await expect(dialog.getByTestId("share-peer-offline")).toHaveCount(0);
 
   await dialog.getByRole("button", { name: "Share", exact: true }).click();
-  const row = dialog.getByTestId("share-peer-grant");
+  // Shared: the dialog closes by itself, and lists the share when it is opened again.
+  await expect(dialog).toHaveCount(0);
+  const again = (await openDialog(page)).dialog;
+  const row = again.getByTestId("share-peer-grant");
   await expect(row).toHaveCount(1);
   await expect(row).toContainText("render-box");
   await expect(row).toContainText(/view/i);
   await expect(row).toContainText(`until ${date(NOW() + 7 * DAY)}`);
-  await expect(dialog.getByRole("heading", { name: "Shared with · 1" })).toBeVisible();
-  await expect(dialog.getByTestId("share-peer-done")).toHaveText(
-    `Shared with render-box (View) until ${date(NOW() + 7 * DAY)}.`,
-  );
+  await expect(again.getByRole("heading", { name: "Shared with · 1" })).toBeVisible();
   expect(fake.writes).toEqual([
     {
       method: "POST",
@@ -178,12 +178,14 @@ test("sharing again with the same peer changes the expiry of the existing grant"
   const { dialog } = await openDialog(page);
   await expect(dialog.getByTestId("share-peer-grant")).toContainText(`until ${date(NOW() + 2 * DAY)}`);
   await expect(dialog.getByTestId("share-peer-existing")).toHaveText(
-    `Already shared with gpu-box (View), until ${date(NOW() + 2 * DAY)}. Sharing again replaces its access and when it ends.`,
+    `Already shared with gpu-box (View, until ${date(NOW() + 2 * DAY)}). Sharing again replaces its access and when it ends.`,
   );
   await dialog.getByRole("radio", { name: "30 days" }).click();
   await dialog.getByRole("button", { name: "Share", exact: true }).click();
-  await expect(dialog.getByTestId("share-peer-grant")).toContainText(`until ${date(NOW() + 30 * DAY)}`);
-  await expect(dialog.getByTestId("share-peer-grant")).toHaveCount(1); // never a second one
+  await expect(dialog).toHaveCount(0);
+  const again = (await openDialog(page)).dialog;
+  await expect(again.getByTestId("share-peer-grant")).toContainText(`until ${date(NOW() + 30 * DAY)}`);
+  await expect(again.getByTestId("share-peer-grant")).toHaveCount(1); // never a second one
   expect(fake.writes).toEqual([
     {
       method: "PATCH",
@@ -243,8 +245,7 @@ test("a refusal (the 200-grant bound) is shown in the dialog with the server's w
   await expect(dialog.getByTestId("share-peer-grant")).toHaveCount(0);
   // It can be tried again, and then it goes through.
   await dialog.getByRole("button", { name: "Share", exact: true }).click();
-  await expect(dialog.getByTestId("share-peer-grant")).toHaveCount(1);
-  await expect(dialog.getByTestId("share-peer-error")).toHaveCount(0);
+  await expect(dialog).toHaveCount(0);
   expect(fake.writes.map((w) => w.method)).toEqual(["POST", "POST"]);
 });
 

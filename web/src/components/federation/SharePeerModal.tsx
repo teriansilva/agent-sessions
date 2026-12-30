@@ -7,11 +7,9 @@ import { keep, said, type Said } from "../../lib/i18n/said";
 import { useT } from "../../lib/i18n/useT";
 import {
   grantEnds,
-  grantEndsMessage,
   grantFor,
   grantRowState,
   levelLabel,
-  levelMessage,
   peerRowState,
   shareablePeers,
   shortDate,
@@ -82,6 +80,9 @@ type Stuck = { what: "share" } | { what: "revoke"; grant: FederationGrant };
  *  disabled until the operator ticks it. Granting is the ordinary Share action; no other control
  *  here grants a request.
  *
+ *  **A share that succeeded closes the dialog**; a refused one keeps it open with the reason.
+ *  Revoke and Decline leave it open.
+ *
  *  What the other instance will see is stated in the dialog at all times, never behind a toggle.
  *  On a phone the body scrolls and the action row stays at the sheet's floor
  *  (`HudDialog.module.css` `.pinned`), so Share is reachable under a long list.
@@ -131,7 +132,6 @@ export function SharePeerModal({
   const [stuck, setStuck] = useState<Stuck | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<Said | null>(null);
-  const [done, setDone] = useState<Said | null>(null);
   const [now, setNow] = useState(nowSeconds);
   // The owner's agent-only instructions for this peer's turns (#2518), loaded from the chosen
   // peer's live grant; `guardrailsOf` is the grant (or peer) the draft was loaded for.
@@ -263,30 +263,28 @@ export function SharePeerModal({
     const current = ticket();
     setBusy("share");
     setError(null);
-    setDone(null);
     setStuck(null);
     try {
       // Guardrails go WITH the change (#2518, Hermes on #2525): the server commits them with the
       // level in one transaction, so a raise is never live under the instructions it replaced,
       // and a refused change keeps both. Sent only when the operator changed them here.
-      const { grant } = existing
-        ? await api.changeFederationGrant(existing.grant_id, {
+      await (existing
+        ? api.changeFederationGrant(existing.grant_id, {
             ...body,
             revision: existing.revision,
             ...(guardable && guardrails !== (existing.guardrails ?? "") ? { guardrails } : {}),
           })
-        : await api.createFederationGrant({
+        : api.createFederationGrant({
             session_key: sessionKey,
             peer_id: chosen.peer_id,
             ...body,
             ...(guardable && guardrails.trim() ? { guardrails } : {}),
-          });
+          }));
+      // Shared: the dialog has nothing left to say. The pane's strip shows who has access.
       if (current()) {
-        const until = grantEndsMessage(grant.expires_at, nowSeconds());
-        const values = { name: chosen.name, level: levelMessage(grant.level), until: until.text };
-        setDone(until.countdown ? keep("peers.share.doneCountdown", values) : keep("peers.share.done", values));
-        // One acknowledgement, one grant: renewing or sharing again asks again.
+        // One acknowledgement, one grant, however the caller closes.
         setAckFor(null);
+        onClose();
       }
     } catch (e) {
       refused(e, current, { what: "share" }, keep("peers.share.shareFailed"));
@@ -311,7 +309,6 @@ export function SharePeerModal({
     setPicked(request.peer_id);
     setLevel(request.level);
     setAckFor(null);
-    setDone(null);
     setError(null);
     setStuck(null);
     setNow(nowSeconds());
@@ -344,7 +341,6 @@ export function SharePeerModal({
     const current = ticket();
     setBusy(grant.grant_id);
     setError(null);
-    setDone(null);
     setStuck(null);
     try {
       await api.revokeFederationGrant(grant.grant_id);
@@ -500,8 +496,7 @@ export function SharePeerModal({
                         setPicked(p.peer_id);
                         // Another peer is another choice: its acknowledgement is not this one's.
                         setAckFor(null);
-                        setDone(null);
-                        setError(null);
+                                            setError(null);
                         setStuck(null);
                       }}
                     >
@@ -543,8 +538,7 @@ export function SharePeerModal({
                         setLevel(l);
                         // Another level is another choice: the acknowledgement starts over.
                         setAckFor(null);
-                        setDone(null);
-                        setError(null);
+                                            setError(null);
                         setStuck(null);
                         setNow(nowSeconds());
                       }}
@@ -679,11 +673,6 @@ export function SharePeerModal({
                 {t("peers.common.tryAgain")}
               </button>
             </div>
-          )}
-          {done && (
-            <p className={styles.done} role="status" data-testid="share-peer-done">
-              {said(t, done)}
-            </p>
           )}
 
           {live.length > 0 && (

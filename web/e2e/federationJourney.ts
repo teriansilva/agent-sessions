@@ -120,7 +120,7 @@ export const accessLevel = (dialog: Locator, name: "View" | "Suggest" | "Send") 
   dialog.getByRole("radiogroup", { name: "Access" }).getByRole("radio", { name: new RegExp(`^${name}`) });
 
 /** Share the open session with beta at `level` through the dialog (ticking the risk box for
- *  Send, as only the operator can), and close the dialog. Sharing again changes the same grant. */
+ *  Send, as only the operator can); the dialog closes once it is shared. Sharing again changes the same grant. */
 export async function shareWithBeta(page: Page, level: "View" | "Suggest" | "Send"): Promise<void> {
   const dialog = await openShareDialog(page);
   const tile = dialog.getByRole("radiogroup", { name: "Peer" }).getByRole("radio", { name: /beta/ });
@@ -132,9 +132,6 @@ export async function shareWithBeta(page: Page, level: "View" | "Suggest" | "Sen
     await dialog.getByTestId("share-peer-ack").check();
   }
   await dialog.getByTestId("share-peer-go").click();
-  await expect(dialog.getByTestId("share-peer-done")).toContainText(`Shared with beta (${level})`);
-  await expect(dialog.getByTestId("share-peer-grant")).toHaveCount(1);
-  await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toHaveCount(0);
 }
 

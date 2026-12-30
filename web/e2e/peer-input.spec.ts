@@ -205,7 +205,7 @@ test("Send cannot be shared without the acknowledgement, and accept_risk travels
   await ack(dialog).check();
   await expect(shareButton(dialog)).toBeEnabled();
   await shareButton(dialog).click();
-  await expect(dialog.getByTestId("share-peer-done")).toContainText("Shared with gpu-box (Send)");
+  await expect(dialog).toHaveCount(0); // shared: it closes by itself
   expect(grantWrites(fake)).toHaveLength(1);
   expect(grantWrites(fake)[0]).toMatchObject({
     method: "POST",
@@ -213,11 +213,13 @@ test("Send cannot be shared without the acknowledgement, and accept_risk travels
     csrf: CSRF,
     body: { session_key: KEY, peer_id: GPU, level: "send", expires_in: 4 * 3600, accept_risk: true },
   });
-  // the grant is listed at its level with a live countdown, and the tick is spent
+  // opened again: the grant is listed at its level with a live countdown, and the tick is spent
+  await headAction(page, SHARE_PEER);
   const row = dialog.getByTestId("share-peer-grant");
   await expect(row).toContainText("gpu-box");
   await expect(row).toContainText(/send/i);
   await expect(row.getByTestId("share-peer-until")).toHaveText(/^ends in (3 h 59 min|4 h)$/);
+  await level(dialog, "Send").click();
   await expect(ack(dialog)).not.toBeChecked();
   await expect(shareButton(dialog)).toBeDisabled();
 });
@@ -236,10 +238,13 @@ test("View and Suggest never carry accept_risk; Suggest has its expiries and its
   );
   await expect(dialog.getByTestId("share-peer-risk")).toHaveCount(0);
   await shareButton(dialog).click();
-  await expect(dialog.getByTestId("share-peer-done")).toContainText("(Suggest)");
+  await expect(dialog).toHaveCount(0); // shared: it closes by itself
+  await headAction(page, SHARE_PEER);
   await dialog.getByRole("radio", { name: /render-box/ }).click();
   await level(dialog, "View").click();
   await shareButton(dialog).click();
+  await expect(dialog).toHaveCount(0);
+  await headAction(page, SHARE_PEER);
   await expect(dialog.getByTestId("share-peer-grant")).toHaveCount(2);
   const sent = grantWrites(fake).map((w) => w.body);
   expect(sent).toEqual([
@@ -323,7 +328,7 @@ test("a mission-held session offers only View", async ({ page }) => {
   await expect(level(dialog, "Send")).toHaveAttribute("aria-checked", "false");
   await expect(dialog.getByTestId("share-peer-risk")).toHaveCount(0);
   await shareButton(dialog).click();
-  await expect(dialog.getByTestId("share-peer-done")).toContainText("(View)");
+  await expect(dialog).toHaveCount(0); // shared: it closes by itself
   expect(grantWrites(fake).map((w) => w.body?.level)).toEqual(["view"]);
 });
 
@@ -361,7 +366,7 @@ test("opened from the row's ⋯ menu the dialog offers the three levels, and Sen
   await level(dialog, "Suggest").click();
   await expect(dialog.getByTestId("share-peer-risk")).toHaveCount(0);
   await shareButton(dialog).click();
-  await expect(dialog.getByTestId("share-peer-done")).toContainText("(Suggest)");
+  await expect(dialog).toHaveCount(0); // shared: it closes by itself
   expect(grantWrites(fake).map((w) => w.body)).toEqual([
     expect.objectContaining({ session_key: KEY, level: "suggest" }),
   ]);
@@ -380,7 +385,7 @@ test("opened from the row's ⋯ menu a mission-held session offers only View", a
     "This session belongs to a mission right now. It can only be watched.",
   );
   await shareButton(dialog).click();
-  await expect(dialog.getByTestId("share-peer-done")).toContainText("(View)");
+  await expect(dialog).toHaveCount(0); // shared: it closes by itself
   expect(grantWrites(fake).map((w) => w.body?.level)).toEqual(["view"]);
 });
 
@@ -397,8 +402,8 @@ test("a 503 busy on Revoke shows the retry state and no success; so does one on 
   await dialog.getByRole("button", { name: "Revoke gpu-box" }).click();
   const stuck = dialog.getByTestId("share-peer-busy");
   await expect(stuck).toContainText("A message is being delivered. Nothing changed. Try again.");
-  // never shown as success: no done line, the grant is still listed, and nothing says revoked
-  await expect(dialog.getByTestId("share-peer-done")).toHaveCount(0);
+  // never shown as success: the dialog stays, the grant is still listed, and nothing says revoked
+  await expect(dialog).toBeVisible();
   await expect(dialog.getByTestId("share-peer-grant")).toHaveCount(1);
   await expect(dialog.getByRole("button", { name: "Revoke gpu-box" })).toBeEnabled();
   // amber (it needs the operator), not the ok rule and not red
@@ -431,10 +436,10 @@ test("a 503 busy on Revoke shows the retry state and no success; so does one on 
   await level(dialog, "Suggest").click();
   await shareButton(dialog).click();
   await expect(dialog.getByTestId("share-peer-busy")).toContainText("A message is being delivered. Nothing changed. Try again.");
-  await expect(dialog.getByTestId("share-peer-done")).toHaveCount(0);
+  await expect(dialog).toBeVisible();
   await expect(dialog.getByTestId("share-peer-grant")).toContainText(/view/i); // nothing changed
   await dialog.getByTestId("share-peer-retry").click();
-  await expect(dialog.getByTestId("share-peer-done")).toContainText("(Suggest)");
+  await expect(dialog).toHaveCount(0); // shared: it closes by itself
 });
 
 test("on a phone the Send sheet keeps Share disabled until the checkbox is ticked, and both are reachable", async ({
@@ -1534,7 +1539,7 @@ test("a terminal's dialog offers View alone, no risk box, and renews even a term
   await expect(dialog.getByTestId("share-peer-suggest-line")).toHaveCount(0);
   await expect(shareButton(dialog)).toBeEnabled();
   await shareButton(dialog).click();
-  await expect(dialog.getByTestId("share-peer-done")).toContainText("Shared with gpu-box (View)");
+  await expect(dialog).toHaveCount(0); // shared: it closes by itself
   const [patch] = grantWrites(fake);
   expect(patch.method).toBe("PATCH");
   expect(patch.body).toEqual({ level: "view", expires_in: 7 * DAY, revision: 1 });

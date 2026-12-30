@@ -220,16 +220,14 @@ test("the dialog for a terminal: the limit first on the attention edge, only Vie
 
   // Share: the grant is made with the TERMINAL session's key, view only.
   await dialog.getByTestId("share-peer-go").click();
-  await expect(dialog.getByTestId("share-peer-done")).toHaveText(
-    `Shared with gpu-box (View) until ${date(NOW() + 7 * DAY)}.`,
-  );
+  await expect(dialog).toHaveCount(0);
   const post = fake.writes.find((w) => w.method === "POST" && w.path === "/grants")!;
   expect(post.body).toEqual({ session_key: TERM_KEY, peer_id: GPU, expires_in: 7 * DAY, level: "view" });
   expect(post.csrf).toBe(CSRF);
   expect(fake.grants[0].kind).toBe("terminal");
 
-  // It is listed, and Revoke ends it from the same dialog (the one red control).
-  const row = dialog.getByTestId("share-peer-grant");
+  // It is listed when the dialog is opened again, and Revoke ends it there (the one red control).
+  const row = (await openTerminalDialog(page)).dialog.getByTestId("share-peer-grant");
   await expect(row).toHaveCount(1);
   await expect(row).toContainText("gpu-box");
   await expect(row).toContainText(`until ${date(NOW() + 7 * DAY)}`);

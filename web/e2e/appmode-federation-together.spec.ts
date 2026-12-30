@@ -169,9 +169,7 @@ test("two operators work together on a shared session: notes, access, a decision
       await expect(dialog.getByTestId("share-peer-go")).toBeDisabled();
       await dialog.getByTestId("share-peer-ack").check();
       await dialog.getByTestId("share-peer-go").click();
-      await expect(dialog.getByTestId("share-peer-done")).toContainText("Shared with beta (Send)");
-      await expect(dialog.getByTestId("access-request")).toHaveCount(0);
-      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await expect(dialog).toHaveCount(0);
 
       // beta's level changed: the banner, and the composer of Send.
       await expect(remote.getByTestId("remote-banner")).toContainText("can send", { timeout: ACROSS_MS });

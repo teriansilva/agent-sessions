@@ -137,16 +137,13 @@ test("it lists trusted peers with their state, View chosen, 7 days, and the disc
 
 test("Share creates a view grant for the chosen peer and expiry, and lists it", async () => {
   api.createFederationGrant.mockResolvedValue({ grant: grant({ peer_id: LAPTOP }), generation: 2 });
-  open();
+  const { onClose } = open();
   await userEvent.click(await screen.findByRole("radio", { name: /laptop/ }));
   // An offline peer can be granted access; the dialog says what that means.
   expect(screen.getByTestId("share-peer-offline")).toHaveTextContent(
     "laptop is offline. It sees the session when it next connects.",
   );
   await userEvent.click(screen.getByRole("radio", { name: "30 days" }));
-  api.federationGrants.mockResolvedValue(
-    list([grant({ peer_id: LAPTOP, peer_name: "laptop" })]),
-  );
   await userEvent.click(screen.getByRole("button", { name: "Share" }));
   await waitFor(() =>
     expect(api.createFederationGrant).toHaveBeenCalledWith({
@@ -157,10 +154,8 @@ test("Share creates a view grant for the chosen peer and expiry, and lists it", 
     }),
   );
   expect(api.changeFederationGrant).not.toHaveBeenCalled();
-  const row = await screen.findByTestId("share-peer-grant");
-  expect(row).toHaveTextContent(/laptop\s*View\s*until/);
-  expect(screen.getByRole("heading", { name: "Shared with · 1" })).toBeInTheDocument();
-  expect(screen.getByTestId("share-peer-done")).toHaveTextContent(/^Shared with laptop \(View\) until /);
+  // Shared: nothing is left to do here.
+  await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
 });
 
 test("sharing again with the same peer changes the existing grant with its revision", async () => {
@@ -168,7 +163,7 @@ test("sharing again with the same peer changes the existing grant with its revis
   api.changeFederationGrant.mockResolvedValue({ grant: grant({ revision: 5 }), generation: 3 });
   open();
   expect(await screen.findByTestId("share-peer-existing")).toHaveTextContent(
-    /Already shared with gpu-box \(View\), until .*Sharing again replaces its access and when it ends\./,
+    /Already shared with gpu-box \(View, until .*\)\. Sharing again replaces its access and when it ends\./,
   );
   await userEvent.click(screen.getByRole("radio", { name: "90 days" }));
   await userEvent.click(screen.getByRole("button", { name: "Share" }));
@@ -393,7 +388,7 @@ test("the server's 409 held closes the two higher levels, whatever the list said
   expect(await screen.findByTestId("share-peer-held")).toBeInTheDocument();
   expect(level("Send")).toBeDisabled();
   expect(level("View")).toHaveAttribute("aria-checked", "true");
-  expect(screen.queryByTestId("share-peer-done")).toBeNull();
+  expect(screen.getByTestId("share-peer")).toBeInTheDocument();
 });
 
 test("503 busy on Revoke: nothing changed, a retry, never success", async () => {
@@ -405,7 +400,7 @@ test("503 busy on Revoke: nothing changed, a retry, never success", async () => 
   await userEvent.click(await screen.findByRole("button", { name: "Revoke gpu-box" }));
   const stuck = await screen.findByTestId("share-peer-busy");
   expect(stuck).toHaveTextContent("A message is being delivered. Nothing changed. Try again.");
-  expect(screen.queryByTestId("share-peer-done")).toBeNull();
+  expect(screen.getByTestId("share-peer")).toBeInTheDocument();
   expect(screen.getByTestId("share-peer-grant")).toBeInTheDocument(); // still listed: still live
   api.revokeFederationGrant.mockResolvedValue({ grant: grant({ state: "revoked" }), generation: 4 });
   api.federationGrants.mockResolvedValue(list([]));
@@ -424,7 +419,7 @@ test("503 busy on a change: the same state, and the grant is not reported as sha
   expect(await screen.findByTestId("share-peer-busy")).toHaveTextContent(
     "A message is being delivered. Nothing changed. Try again.",
   );
-  expect(screen.queryByTestId("share-peer-done")).toBeNull();
+  expect(screen.getByTestId("share-peer")).toBeInTheDocument();
   expect(screen.queryByTestId("share-peer-error")).toBeNull();
 });
 
@@ -520,7 +515,6 @@ test("a terminal: the grant is made with the terminal session's key, and its sha
       expires_in: 7 * 86400,
     }),
   );
-  await within(dialog).findByTestId("share-peer-done");
   api.revokeFederationGrant.mockResolvedValue({ grant: grant(), generation: 3 });
   await userEvent.click(within(dialog).getByRole("button", { name: "Revoke laptop" }));
   await waitFor(() => expect(api.revokeFederationGrant).toHaveBeenCalledWith("g7Jx9aBcDeFgHiJkLmNoPq"));
@@ -536,6 +530,7 @@ test("a terminal under StrictMode: the limit, the peers, the shares, and a share
     grant: grant({ session_key: TERM_KEY, kind: "terminal", expires_at: NOW + 7 * 86400 }),
     generation: 2,
   });
+  const onClose = vi.fn();
   render(
     <StrictMode>
       <MemoryRouter>
@@ -544,7 +539,7 @@ test("a terminal under StrictMode: the limit, the peers, the shares, and a share
           sessionKey={TERM_KEY}
           title="Deploy the staging stack"
           agent="claude"
-          onClose={vi.fn()}
+          onClose={onClose}
         />
       </MemoryRouter>
     </StrictMode>,
@@ -557,7 +552,7 @@ test("a terminal under StrictMode: the limit, the peers, the shares, and a share
   const go = within(dialog).getByTestId("share-peer-go");
   await waitFor(() => expect(go).toBeEnabled());
   await userEvent.click(go);
-  expect(await within(dialog).findByTestId("share-peer-done")).toHaveTextContent(/^Shared with gpu-box \(View\) until /);
+  await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   await waitFor(() => expect(go).toBeEnabled());
 });
 
@@ -591,10 +586,11 @@ test("under StrictMode the dialog finishes loading: peers, and the session's sha
 
 test("under StrictMode a share's answer and the list read after it are shown", async () => {
   api.createFederationGrant.mockResolvedValue({ grant: grant(), generation: 2 });
+  const onClose = vi.fn();
   render(
     <StrictMode>
       <MemoryRouter>
-        <SharePeerModal sessionKey={KEY} title="Refactor the importer" agent="API" onClose={vi.fn()} />
+        <SharePeerModal sessionKey={KEY} title="Refactor the importer" agent="API" onClose={onClose} />
       </MemoryRouter>
     </StrictMode>,
   );
@@ -602,7 +598,7 @@ test("under StrictMode a share's answer and the list read after it are shown", a
   await waitFor(() => expect(go).toBeEnabled());
   api.federationGrants.mockResolvedValue(list([grant()]));
   await userEvent.click(go);
-  expect(await screen.findByTestId("share-peer-done")).toHaveTextContent(/^Shared with gpu-box \(View\) until /);
+  await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   expect(await screen.findByTestId("share-peer-grant")).toBeInTheDocument();
   await waitFor(() => expect(screen.getByRole("button", { name: "Share" })).toBeEnabled());
 });
@@ -709,10 +705,11 @@ test("under StrictMode the levels work: Send's risk, the tick, accept_risk, and 
     grant: grant({ level: "send", expires_at: NOW + 3600 }),
     generation: 2,
   });
+  const onClose = vi.fn();
   render(
     <StrictMode>
       <MemoryRouter>
-        <SharePeerModal sessionKey={KEY} title="Refactor the importer" agent="API" onClose={vi.fn()} />
+        <SharePeerModal sessionKey={KEY} title="Refactor the importer" agent="API" onClose={onClose} />
       </MemoryRouter>
     </StrictMode>,
   );
@@ -733,7 +730,7 @@ test("under StrictMode the levels work: Send's risk, the tick, accept_risk, and 
       accept_risk: true,
     }),
   );
-  expect(await screen.findByTestId("share-peer-done")).toHaveTextContent(/^Shared with gpu-box \(Send\) · ends in /);
+  await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   await waitFor(() => expect(ack()).not.toBeChecked()); // one tick, one grant
 });
 
@@ -751,7 +748,7 @@ test("under StrictMode a 503 busy revoke shows its retry state, never success", 
   expect(await screen.findByTestId("share-peer-busy")).toHaveTextContent(
     "A message is being delivered. Nothing changed. Try again.",
   );
-  expect(screen.queryByTestId("share-peer-done")).toBeNull();
+  expect(screen.getByTestId("share-peer")).toBeInTheDocument();
 });
 
 // ---- a grant whose numbers are not a date ----------------------------------------------------------
@@ -890,5 +887,5 @@ test("a refused raise reports the refusal and saves nothing on its own", async (
   await waitFor(() => expect(api.changeFederationGrant).toHaveBeenCalledTimes(1));
   expect(api.changeFederationGrant.mock.calls[0][1]).toMatchObject({ level: "send", guardrails: "Read only." });
   expect(await screen.findByTestId("share-peer-error")).toHaveTextContent("this grant changed since it was read");
-  expect(screen.queryByTestId("share-peer-done")).toBeNull();
+  expect(screen.getByTestId("share-peer")).toBeInTheDocument();
 });

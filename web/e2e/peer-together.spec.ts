@@ -440,11 +440,10 @@ test("Review and grant only preselects: Send shows its risk box unticked and Sha
   await expect(share).toBeEnabled();
   fake.accessRequests[0].state = "granted"; // what the server's grant change does to the request
   await share.click();
-  await expect(dialog.getByTestId("share-peer-done")).toBeVisible();
+  await expect(dialog).toHaveCount(0); // shared: it closes by itself
   const grantWrites = writes(fake, /^\/grants(\/[^/]+)?$/);
   expect(grantWrites).toHaveLength(1);
   expect(grantWrites[0].body).toMatchObject({ level: "send", accept_risk: true });
-  await expect(dialog.getByTestId("access-request")).toHaveCount(0);
   expect(writes(fake, /access-requests/)).toHaveLength(0); // there is no approve route to call
 });
 

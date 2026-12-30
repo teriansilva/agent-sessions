@@ -120,7 +120,7 @@ frames along unchanged. They hold no pairing key.
 
 Open the session's **Share** menu and choose **Peer…**. It is in the session's header and in
 the session's **⋯** menu. Pick the peer, the access and when the share ends, then press
-**Share**.
+**Share**. The dialog closes once it is shared; open it again to see or revoke who has access.
 
 You can share with a peer that is offline. It sees the session when it next connects.
 
