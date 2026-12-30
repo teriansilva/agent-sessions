@@ -899,6 +899,9 @@ const OPERATION_GROUP: Record<string, string> = {
   get workflow() {
     return tr("hqCards.group.workflow");
   },
+  get forge() {
+    return tr("hqCards.group.forge"); // #2998
+  },
 };
 
 /** What a card HQ ran itself is called (#2390, #2391, #2396): the verb once it went through,
@@ -1135,7 +1138,7 @@ function ActLine({
   const ok = tone === "ok";
   const mark = undone ? "↺" : ok ? "✓" : "!";
   // What HQ filed (#2875) says where, in every state: another account's files land out of sight.
-  const whole = !ok || /^(storage|calendar)\./.test(p.op);
+  const whole = !ok || /^(storage|calendar|forge)\./.test(p.op);
   const told = undone ? t("hqCards.act.undone") : p.summary && whole ? p.summary : word;
   return (
     <div data-testid="ask-act-line-wrap">
@@ -1156,6 +1159,7 @@ function ActLine({
             {told}
           </span>
         </span>
+        <OpenOnForge card={p} />
         {p.can_undo && onUndo ? (
           <button
             type="button"
@@ -1174,6 +1178,23 @@ function ActLine({
         </p>
       ) : null}
     </div>
+  );
+}
+
+/** The page of what a forge card wrote (#2998), in a new tab. */
+function OpenOnForge({ card }: { card: AskOperationCard }) {
+  const t = useT();
+  if (!card.forge_url || !/^https?:\/\//.test(card.forge_url)) return null;
+  return (
+    <a
+      className={c.libraryLink}
+      href={card.forge_url}
+      target="_blank"
+      rel="noopener noreferrer"
+      data-testid="ask-open-forge"
+    >
+      {t("hqCards.act.openForge")}
+    </a>
   );
 }
 
@@ -1271,7 +1292,8 @@ export function OperationCard({
     out &&
     fold === undefined &&
     LINE_STATES.has(p.state) &&
-    !p.content &&
+    // A forge card's text (#2998) is on the forge by then, one tap away.
+    (!p.content || p.op.startsWith("forge.")) &&
     !p.team &&
     !p.library &&
     !p.mission &&
@@ -1583,6 +1605,7 @@ export function OperationCard({
             <OpenInLibrary saved={p.library} />
           ) : null}
           <OpenWorkflow card={p} />
+          <OpenOnForge card={p} />
           <OpenMission card={p} />
           {p.undone ? (
             <span className={c.od} data-testid="ask-operation-undone">

@@ -75,6 +75,7 @@
   "tool.webSite": "Opening a saved website",
   "tool.webFillLogin": "Filling in a saved login",
   "tool.proposeStorage": "Filing into your storage",
+  "tool.proposeForge": "Writing to your forge",
   "tool.calendarEvents": "Reading your calendar",
   "tool.proposeCalendar": "Updating your calendar or contacts",
   "tool.listRecipients": "Listing the recipients",

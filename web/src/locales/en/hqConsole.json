@@ -123,6 +123,7 @@
   "you.queued": "You — {state}",
   "you.label": "You",
   "you.from": "· From {via}",
+  "you.fromRoom": "· From the Matrix room {room}",
   "queue.withdrawLabel": "Withdraw: {question}",
   "queue.withdraw": "Withdraw",
   "queue.resendLabel": "Re-send: {question}",

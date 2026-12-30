@@ -117,6 +117,7 @@
   "store.hqLineNeverSentRoom": "die Zeile von HQ wird nie an einen Raum gesendet",
   "store.hqMayDoCalendar": "HQ darf das in diesem Kalender oder Adressbuch gerade nicht tun",
   "store.hqMayFileThere": "HQ darf dort gerade nichts ablegen",
+  "store.hqMayWriteThere": "HQ darf dort gerade nichts schreiben",
   "store.httpOrigin": "ein http(s)-Origin",
   "store.kindWorkflowAutomationId": "only ist 1 bis {onlyMax} Einträge '{'kind: workflow or automation, id'}', jeder einmal",
   "store.labelPlainTextMost": "eine Bezeichnung ist einfacher Text mit höchstens {labelMax} Zeichen",

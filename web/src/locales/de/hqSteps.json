@@ -75,6 +75,7 @@
   "tool.webSite": "Öffnet eine gespeicherte Website",
   "tool.webFillLogin": "Füllt eine gespeicherte Anmeldung aus",
   "tool.proposeStorage": "Legt in deinem Speicher ab",
+  "tool.proposeForge": "Schreibt auf deine Forge",
   "tool.calendarEvents": "Liest deinen Kalender",
   "tool.proposeCalendar": "Aktualisiert Kalender oder Kontakte",
   "tool.listRecipients": "Listet die Empfänger auf",

@@ -46,15 +46,19 @@ AUTH_KIND_SCHEMES = {
 }
 
 #: `auth.scopes`: what the Commander is told to grant the token (shown, never enforced here).
-#: GitHub's are the fine-grained token permissions, read-only (#1826).
+#: GitHub's are the fine-grained token permissions (#1826; issues and pull requests also to write,
+#: #2998).
 AUTH_SCOPES = frozenset(
     {
         "read:user",
         "read:issue",
         "read:repository",
+        "write:issue",
         "contents:read",
         "issues:read",
+        "issues:write",
         "pull_requests:read",
+        "pull_requests:write",
         "commit_statuses:read",
         "actions:read",
         "app-password",
@@ -90,6 +94,14 @@ SEND_OPS = frozenset({"message"})
 STORAGE_WRITE_APPROVED = True
 #: The adapters that can write files (#2875).
 STORAGE_WRITERS = frozenset({"nextcloud"})
+
+#: Writing to the Commander's forge (#2998): open an issue, comment on one or on a pull request, as
+#: the account whose token is connected. False switches it all off: `store.forge_writable` is
+#: always False, so the transport never gets the credential for it. True: a connected forge is one
+#: HQ writes to, wherever its token may; there is no second switch or repository list.
+FORGE_WRITE_APPROVED = True
+#: The adapters that can write to a forge (#2998).
+FORGE_WRITERS = frozenset({"forgejo-api", "github-rest"})
 
 #: `origin.mode`. `operator`: the Commander enters the origin (self-hosted Forgejo). `fixed`: the
 #: manifest names it (a hosted service: GitHub, #1826).

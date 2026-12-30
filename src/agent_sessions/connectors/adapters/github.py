@@ -1,4 +1,5 @@
-"""The `github-rest` adapter (#1826): github.com's REST API, read-only, exactly these routes under
+"""The `github-rest` adapter (#1826): github.com's REST API, reading only (issues and comments
+are written by `connector_http._forge_write`, #2998), exactly these routes under
 the fixed origin ``https://api.github.com``.
 
 * ``GET /user`` and one ``/user/repos`` page — the probe
@@ -125,8 +126,8 @@ async def probe(bound: Bound) -> dict:
     if wide:
         scopes = ", ".join(wide)
         out["warning"] = said(
-            f"This token can also write ({scopes}). HQ only reads; a fine-grained, "
-            "read-only token is safer.",
+            f"This token can write to everything its account can ({scopes}). With a fine-grained "
+            "token you choose the repositories and what HQ may do there.",
             "errorsConnectorAdapters.github.writeScopes",
             scopes=scopes,
         )

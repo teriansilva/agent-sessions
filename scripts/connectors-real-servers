@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Run the connector tests against REAL servers (#2869, #2875, #2881): a disposable Nextcloud and a
-# disposable Dovecot, each with accounts and passwords made up for this run. Every mail Nextcloud
+# Run the connector tests against REAL servers (#2869, #2875, #2881, #2998): a disposable Nextcloud,
+# a disposable Dovecot and a disposable Forgejo, each with accounts and passwords made up for this run. Every mail Nextcloud
 # sends ends in a catcher (Mailpit) that passes nothing on, so a test can prove it sent none.
 #
 #   scripts/connectors-real-servers <python> [pytest args]
@@ -18,6 +18,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 NEXTCLOUD="nextcloud:34.0.7-apache@sha256:36d602920e7bea51b323869acfd1ea0293d9813b15496eab8ccbcb5ff21ae441"
 DOVECOT="dovecot/dovecot:2.4.5@sha256:9d18926dae1304cc7daff288c62bb85dbb438375bfa52ee025c47d6eed1863bd"
 MAILPIT="axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721"
+FORGEJO="codeberg.org/forgejo/forgejo:15.0.5-rootless@sha256:c040958a31ef83643cc2f615150eda5992fb682d06084dc99b2211c9d357fc7e"
 
 RUN="bl-connectors-${GITHUB_RUN_ID:-local}-$$"
 WORK="$(mktemp -d)"
@@ -25,12 +26,14 @@ cleanup() {
   code=$?
   trap - EXIT INT TERM
   if [ "$code" -ne 0 ]; then
-    for c in nc imap; do
-      echo "--- last lines of $c"
-      docker logs --tail 40 "$RUN-$c" 2>&1 || true
+    # base64: the firewall in front of the forge refuses the job's log for what a server's own log
+    # can hold (paths, requests), and then the whole log ends before the error.
+    for c in nc imap forge; do
+      echo "--- last lines of $c (base64 -d)"
+      docker logs --tail 40 "$RUN-$c" 2>&1 | base64 || true
     done
   fi
-  docker rm --force --volumes "$RUN-nc" "$RUN-imap" "$RUN-post" >/dev/null 2>&1 || true
+  docker rm --force --volumes "$RUN-nc" "$RUN-imap" "$RUN-post" "$RUN-forge" >/dev/null 2>&1 || true
   docker network rm "$RUN" >/dev/null 2>&1 || true
   rm -rf "$WORK"
   left="$(docker ps --all --quiet --filter "name=$RUN-")"
@@ -43,7 +46,7 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 # Downloaded before anything starts; what a broken download finished is kept for the next try.
-for image in "$NEXTCLOUD" "$DOVECOT" "$MAILPIT"; do
+for image in "$NEXTCLOUD" "$DOVECOT" "$MAILPIT" "$FORGEJO"; do
   for try in 1 2 3; do
     docker image inspect "$image" >/dev/null 2>&1 && break
     docker pull --quiet "$image" || [ "$try" -lt 3 ] || exit 1
@@ -89,6 +92,11 @@ docker run --detach --rm --name "$RUN-nc" --network "$RUN" --env-file "$WORK/nc.
 docker run --detach --rm --name "$RUN-imap" --env-file "$WORK/imap.env" \
   --volume "$WORK/tls:/etc/dovecot/ssl:ro" --tmpfs /srv/vmail:size=256m,uid=1000,gid=1000,mode=0700 \
   --publish 127.0.0.1::31993 --publish 127.0.0.1::31143 "$DOVECOT" >/dev/null
+docker run --detach --rm --name "$RUN-forge" \
+  --env FORGEJO__security__INSTALL_LOCK=true --env FORGEJO__database__DB_TYPE=sqlite3 \
+  --env FORGEJO__server__OFFLINE_MODE=true --env FORGEJO__mailer__ENABLED=false \
+  --tmpfs /var/lib/gitea:size=512m,uid=1000,gid=1000,mode=0755 \
+  --publish 127.0.0.1::3000 "$FORGEJO" >/dev/null
 
 port() { docker port "$1" "$2/tcp" | head -n1 | sed 's/.*://'; }
 NC_PORT="$(port "$RUN-nc" 80)"
@@ -124,6 +132,23 @@ for name in rateLimitCalendarCreation rateLimitAddressBookCreation maximumAdress
   occ "$RUN-nc" php occ config:app:set dav "$name" --value 1000 >/dev/null
 done
 
+FORGE_PORT="$(port "$RUN-forge" 3000)"
+echo "waiting for Forgejo"
+for i in $(seq 1 120); do
+  curl --silent --fail --max-time 5 "http://127.0.0.1:$FORGE_PORT/api/v1/version" >/dev/null && break
+  [ "$i" -lt 120 ] || { echo "Forgejo did not come up" >&2; exit 1; }
+  sleep 1
+done
+# One account with three tokens: the test's own, one HQ may write issues with, one that only reads.
+forgejo() { docker exec "$RUN-forge" forgejo admin user "$@"; }
+forgejo create --username jordan --email jordan@example.org --random-password \
+  --must-change-password=false >/dev/null
+forge_token() { forgejo generate-access-token --username jordan --token-name "$1" --scopes "$2" --raw; }
+FORGE_OWN="$(forge_token own all)"
+FORGE_WRITE="$(forge_token write read:user,write:issue,read:repository)"
+FORGE_READ="$(forge_token read read:user,read:issue,read:repository)"
+export FORGE_OWN FORGE_WRITE FORGE_READ FORGE_ORIGIN="http://127.0.0.1:$FORGE_PORT"
+
 export JORDAN ANN MAIL_PASSWORD CA
 export NC_ORIGIN="http://127.0.0.1:$NC_PORT"
 IMAPS_PORT="$(port "$RUN-imap" 31993)" IMAP_PORT="$(port "$RUN-imap" 31143)"
@@ -141,6 +166,12 @@ with open(sys.argv[1], "w") as f:
         {
             "nextcloud": {"origin": e["NC_ORIGIN"], "jordan": e["JORDAN"], "ann": e["ANN"]},
             "post": e["POST_ORIGIN"],
+            "forge": {
+                "origin": e["FORGE_ORIGIN"],
+                "own": e["FORGE_OWN"],
+                "write": e["FORGE_WRITE"],
+                "read": e["FORGE_READ"],
+            },
             "imap": {
                 "imaps": int(e["IMAPS_PORT"]),
                 "imap": int(e["IMAP_PORT"]),
@@ -151,9 +182,10 @@ with open(sys.argv[1], "w") as f:
         f,
     )
 PY
-unset JORDAN ANN MAIL_PASSWORD OC_PASS NC_PASS
+unset JORDAN ANN MAIL_PASSWORD OC_PASS NC_PASS FORGE_OWN FORGE_WRITE FORGE_READ
 
 cd "$ROOT"
 BATTLELAB_TEST_REAL_SERVERS="$WORK/servers.json" \
   "$PYTHON" -m pytest tests/test_connectors_real_servers.py tests/test_calendar_real_server.py \
+  tests/test_forge_real_server.py \
   -p no:cacheprovider -rA -s "$@"

@@ -195,7 +195,7 @@ export async function routeConnectors(page: Page, instances: Inst[] = []): Promi
         return route.fulfill({
           json: {
             status: "ok", login: "commander", repos: 3, generation: gen,
-            warning: "This token can also write (repo). HQ only reads; a fine-grained, read-only token is safer.",
+            warning: "This token can write to everything its account can (repo). With a fine-grained token you choose the repositories and what HQ may do there.",
           },
         });
       }

@@ -100,7 +100,7 @@ import type {
 } from "./librarySharing";
 import type { RemoteFrameAnswer } from "./federationScreen";
 import type { Collection, ConnectorCatalog, ConnectorDelivery, ConnectorInstance, ConnectorTestResult, MailFolder, NotifyBody, RecipientCandidate, RoomInvite } from "./connectors";
-import { parseHqInbound } from "./connectors";
+import { parseHqInbound, parseHqRooms } from "./connectors";
 import type { DeploymentReceipt, DeploymentRemoval, DeploymentReview, DeploymentStatus, PlaybookInputs } from "../types/playbookDeployment";
 // Typed client for the FastAPI `/api/*` surface. Same-origin; cookie session auth.
 // Mutations (later) attach the CSRF token + are origin-checked server-side.
@@ -2183,6 +2183,23 @@ export const api = {
       enabled,
       generation,
     }).then(parseHqInbound),
+  connectorHqRooms: (id: string, offset: number) =>
+    getJsonWithDetail<unknown>(
+      `/api/connectors/instances/${enc(id)}/hq-rooms${offset ? `?offset=${offset}` : ""}`,
+    ).then(parseHqRooms),
+  setConnectorHqRoom: (
+    id: string,
+    body: {
+      room: string;
+      enabled: boolean;
+      people: { id: string; guardrails: string }[];
+      guardrails: string;
+      generation: number;
+    },
+  ) =>
+    mutateJson<unknown>("POST", `/api/connectors/instances/${enc(id)}/hq-rooms`, body).then(
+      (r) => parseHqRooms({ rooms: [(r as { room?: unknown } | null)?.room] }).rooms[0],
+    ),
   removeConnector: (id: string) =>
     mutateJson<{ removed: string }>("DELETE", `/api/connectors/instances/${enc(id)}`),
   publicGallery: () => getJsonWithDetail<GalleryIndex>("/api/gallery"),

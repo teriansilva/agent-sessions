@@ -218,6 +218,44 @@ export function parseHqInbound(raw: unknown): HqInbound {
   return r as HqInbound;
 }
 
+/** One Matrix room HQ's bot is in, who is in it, and whom HQ answers there (#2991). */
+export type HqRoom = {
+  id: string;
+  label: string;
+  /** Why HQ can't answer in it, in words; null when it can. */
+  unavailable: string | null;
+  enabled: boolean;
+  holds: boolean;
+  why_not: string | null;
+  guardrails: string;
+  people: { id: string; name: string; picked: boolean; guardrails: string }[];
+  /** People of a very large room who aren't listed. */
+  more_people: number;
+  recent: (HqInboundMessage & { name: string })[];
+};
+
+/** Checked before the page renders it, as `parseHqInbound`. */
+export function parseHqRooms(raw: unknown): { rooms: HqRoom[]; next_offset: number | null } {
+  const r = raw as { rooms?: Partial<HqRoom>[]; next_offset?: unknown } | null;
+  if (
+    typeof r !== "object" ||
+    r === null ||
+    !Array.isArray(r.rooms) ||
+    !r.rooms.every(
+      (x) =>
+        typeof x?.id === "string" &&
+        typeof x.enabled === "boolean" &&
+        Array.isArray(x.people) &&
+        Array.isArray(x.recent),
+    )
+  )
+    throw new Error("unreadable");
+  return {
+    rooms: r.rooms as HqRoom[],
+    next_offset: typeof r.next_offset === "number" ? r.next_offset : null,
+  };
+}
+
 /** One message, in plain words. */
 export function inboundWords(m: HqInboundMessage): string {
   const what =

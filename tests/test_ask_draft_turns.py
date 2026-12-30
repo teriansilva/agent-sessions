@@ -61,6 +61,7 @@ GATED = {
     "propose_secret",
     "propose_mcp",
     "propose_calendar",  # #2881: writes into the Commander's calendar
+    "propose_forge",  # #2998: writes on the Commander's connected forge
     "propose_storage",  # #2875: files into the Commander's Nextcloud
     "propose_workflow",
     # #2738: writes when HQ looks again on its own; offered on a proactive turn only.

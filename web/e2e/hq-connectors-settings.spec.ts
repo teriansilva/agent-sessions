@@ -51,7 +51,7 @@ test("add, save and test, then switch reading on — and the token never comes b
   await expect(save).toBeDisabled(); // no token yet
   await expect(c.getByText("read:issue, read:repository")).toBeVisible();
   await c.getByLabel("Access token").fill(GOOD_TOKEN);
-  const read = c.getByRole("checkbox", { name: "Let HQ read through this connector" });
+  const read = c.getByRole("checkbox", { name: "Let HQ read and write through this connector" });
   await expect(read).toBeDisabled();
   await save.click();
 
@@ -88,7 +88,7 @@ test("a rejected token shows the forge's words and keeps reading off", async ({ 
   await c.getByRole("button", { name: "Save and test" }).click();
   await expect(c.getByTestId("connector-test-failed")).toHaveText("git.example.com rejected the token (401)");
   await expect(c.getByTestId("connector-status")).toHaveText("Test failed");
-  await expect(c.getByRole("checkbox", { name: "Let HQ read through this connector" })).toBeDisabled();
+  await expect(c.getByRole("checkbox", { name: "Let HQ read and write through this connector" })).toBeDisabled();
 
   // After a reload only the stored code is left, and it still reads as words.
   await page.reload();
@@ -103,7 +103,7 @@ test("a failed re-test stops reading, says so, and survives a reload; a passing 
   ]);
   await open(page);
   const c = card(page);
-  const read = c.getByRole("checkbox", { name: "Let HQ read through this connector" });
+  const read = c.getByRole("checkbox", { name: "Let HQ read and write through this connector" });
   await expect(c.getByTestId("connector-status")).toHaveText("HQ reads through it");
   await expect(read).toBeChecked();
 
@@ -118,7 +118,7 @@ test("a failed re-test stops reading, says so, and survives a reload; a passing 
   await page.reload();
   const again = card(page);
   await expect(again.getByTestId("connector-status")).toHaveText("Test failed");
-  await expect(again.getByRole("checkbox", { name: "Let HQ read through this connector" })).not.toBeChecked();
+  await expect(again.getByRole("checkbox", { name: "Let HQ read and write through this connector" })).not.toBeChecked();
   await expect(again.getByTestId("connector-test-failed")).toContainText("The forge refused the token");
 
   srv.revoked = false;
@@ -135,7 +135,7 @@ test("an older listing that arrives late never undoes a newer read switch (Herme
   ]);
   await open(page);
   const [a, b] = [card(page).nth(0), card(page).nth(1)];
-  const readB = b.getByRole("checkbox", { name: "Let HQ read through this connector" });
+  const readB = b.getByRole("checkbox", { name: "Let HQ read and write through this connector" });
 
   // Card A's re-test: its refresh is taken now (B reading off) and held.
   let release!: () => void;
@@ -227,7 +227,7 @@ test("GitHub's address is fixed, and a classic token that can write passes with 
   await c.getByLabel("Access token").fill(CLASSIC_TOKEN);
   await c.getByRole("button", { name: "Save and test" }).click();
   await expect(c.getByTestId("connector-tested")).toHaveText(/Signed in as commander/);
-  await expect(c.getByTestId("connector-test-warning")).toContainText("This token can also write (repo)");
+  await expect(c.getByTestId("connector-test-warning")).toContainText("This token can write to everything its account can (repo)");
   // The fixed origin never travels in the PATCH: only the token does.
   expect(srv.patches).toEqual([{ token: CLASSIC_TOKEN }]);
   if (PHONE(page)) await touchTargets(c);

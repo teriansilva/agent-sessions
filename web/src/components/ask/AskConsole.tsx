@@ -237,6 +237,8 @@ export interface AskTurn {
   continuation?: boolean;
   /** #2739: the messenger the Commander wrote this question in, when not typed here. */
   from?: "telegram" | "matrix" | null;
+  /** #2991: the person the Commander picked in a Matrix room who asked this, and the room. */
+  by?: { name: string; room: string } | null;
   /** #2475: the step whose card the Commander asked for, on an old turn that began that way. */
   createCard?: string | null;
   /** #2726: HQ started this turn itself from a standing instruction; its question is the
@@ -333,6 +335,7 @@ function fromServer(t: AskConversationTurn): AskTurn {
     shows: (t.shows ?? []).map(showOf).filter((s): s is ScreenShow => s !== null),
     continuation: t.via === "card",
     from: messengerOf(t.via),
+    by: t.by ?? null,
     createCard: t.create_card ?? null,
     startedBy: t.via === "initiative" ? (t.initiative ?? null) : null,
     queue: queueStateOf(t.status),
@@ -2262,13 +2265,15 @@ export function AskConsole({
                   <article
                     className={`${styles.event} ${a.you} ${turn.queue ? a.youQueued : ""}`}
                     aria-label={
-                      turn.queue ? t("hqConsole.you.queued", { state: queueLabel(turn.queue) }) : t("hqConsole.you.label")
+                      turn.queue ? t("hqConsole.you.queued", { state: queueLabel(turn.queue) }) : (turn.by?.name ?? t("hqConsole.you.label"))
                     }
                     data-queue={turn.queue ?? undefined}
                   >
                     <div className={`${styles.eventHead} ${a.label}`}>
-                      {t("hqConsole.you.label")}
-                      {turn.from ? (
+                      {turn.by ? turn.by.name : t("hqConsole.you.label")}
+                      {turn.by ? (
+                        <span data-testid="ask-from"> {t("hqConsole.you.fromRoom", { room: turn.by.room })}</span>
+                      ) : turn.from ? (
                         <span data-testid="ask-from"> {t("hqConsole.you.from", { via: MESSENGER[turn.from] })}</span>
                       ) : null}
                     </div>

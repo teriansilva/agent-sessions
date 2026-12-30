@@ -54,7 +54,7 @@ import uuid
 from collections.abc import Callable
 from pathlib import Path
 
-from . import brand
+from . import brand, hq_rooms
 from .atomicjson import atomic_write_json, json_write_lock
 
 log = logging.getLogger(__name__)
@@ -116,6 +116,8 @@ GAP_LINE = (
     "what still matters (and “stop”, if you meant it)."
 )
 
+OWN_CHAT_LINE = "This is already your own chat with HQ."
+
 #: Why a message was dropped (never answered), and the words the settings page shows.
 DROP_REASONS = {
     "other_chat": "another chat",
@@ -134,7 +136,8 @@ DROP_REASONS = {
 #: stop word (`parse_command`) waiting to run; ``done`` needs nothing more.
 STATES = frozenset({"received", "admitting", "admitted", "joined", "command", "done", "dropped"})
 REPLY_STATES = frozenset({"owed", "sending", "sent", "failed", "unconfirmed"})
-_KEY_RE = re.compile(r"c_[0-9a-f]{12}\|[0-9]{1,20}")
+#: ``c_…`` is a connector's private route, ``r_…`` a room of one (`hq_rooms`, #2991).
+_KEY_RE = re.compile(r"[cr]_[0-9a-f]{12}\|[0-9]{1,20}")
 _NS = uuid.UUID("6f1d3a2e-8b7c-4e59-9a41-2739a0b1c0de")
 
 
@@ -169,10 +172,11 @@ def _num(v: object) -> bool:
     return isinstance(v, int | float) and not isinstance(v, bool)
 
 
-def _valid_route(r: object) -> bool:
+def _valid_route(rid: str, r: object) -> bool:
+    room = hq_rooms.is_room(rid)
     return (
         isinstance(r, dict)
-        and set(r)
+        and set(r) - (hq_rooms.KEYS if room else frozenset())
         == {
             "on",
             "destination",
@@ -183,6 +187,7 @@ def _valid_route(r: object) -> bool:
             "revision",
             "off",
         }  # fmt: skip
+        and (not room or (set(r) >= hq_rooms.KEYS and hq_rooms.valid(r)))
         and isinstance(r["on"], bool)
         and isinstance(r["destination"], str)
         and len(r["destination"]) <= 255
@@ -201,7 +206,7 @@ def _valid_message(m: object) -> bool:
         return False
     if not isinstance(m.get("command", ""), str):
         return False
-    if not isinstance(m.get("eid", ""), str):
+    if not all(isinstance(m.get(k, ""), str) for k in ("eid", "who", "name")):
         return False
     if not isinstance(m.get("rev", 0), int) or isinstance(m.get("rev", 0), bool):
         return False
@@ -231,7 +236,7 @@ def _shape(raw: object) -> dict:
     routes, cursor, messages = raw["routes"], raw["cursor"], raw["messages"]
     if not (isinstance(routes, dict) and isinstance(cursor, dict) and isinstance(messages, dict)):
         raise StoreUnreadable("a part is malformed")
-    if not all(isinstance(k, str) and _valid_route(r) for k, r in routes.items()):
+    if not all(isinstance(k, str) and _valid_route(k, r) for k, r in routes.items()):
         raise StoreUnreadable("a route is malformed")
     if not all(
         isinstance(k, str)
@@ -334,12 +339,26 @@ async def _consent_now(m: dict) -> str | None:
         conn = await asyncio.to_thread(store.read)
     except (StoreUnreadable, store.StoreUnreadable):
         return "unreadable"
-    iid = m["route"]
-    inst = next((i for i in conn["instances"] if i["id"] == iid), None)
-    return route_ok_for(m, doc["routes"].get(iid), inst)
+    route = doc["routes"].get(m["route"])
+    return route_ok_for(m, route, _inst(conn, m["route"], route))
 
 
 # ---- the switch ---------------------------------------------------------------------------------
+
+
+def _inst(conn: dict, rid: str, route: dict | None) -> dict | None:
+    """The connector a route belongs to: its own id, or the one its room names."""
+    iid = route["iid"] if route is not None and hq_rooms.is_room(rid) else rid
+    return next((i for i in conn["instances"] if i["id"] == iid), None)
+
+
+def _bound(rid: str, route: dict, inst: dict, mode: str):
+    """The binding a route reads (``inbound``) or answers (``reply``) on, each its own fence."""
+    from . import notify_routes
+
+    if hq_rooms.is_room(rid):
+        return hq_rooms.bound(inst, f"room-{mode}", route["destination"])
+    return notify_routes._bound(inst, mode, route["destination"])
 
 
 def _adapter(inst: dict) -> str:
@@ -366,6 +385,8 @@ def route_ok_for(m: dict, route: dict | None, inst: dict | None) -> str | None:
     why = route_ok(route, inst)
     if why is None and m.get("rev", 0) != route["revision"]:  # type: ignore[index]
         return "route_off"
+    if why is None and "people" in route and not hq_rooms.person_ok(m, route):  # type: ignore
+        return "not_picked"
     return why
 
 
@@ -374,6 +395,8 @@ def route_ok(route: dict | None, inst: dict | None) -> str | None:
     poll, at every admission, at every act (`grant`) and at the reply's outbound boundary."""
     from .connectors import store
 
+    if route is not None and "people" in route:
+        return hq_rooms.why_not(route, inst)
     if not ENABLEABLE:
         return "not_available"
     if route is None or not route["on"]:
@@ -404,6 +427,8 @@ def _why_words(code: str) -> str:
         "notify_off": "notifications to this chat are off",
         "not_private": "notifications go to a room with other people",
         "destination_changed": "notifications go to another chat now",
+        "not_ready": "the connector needs a new test",
+        "bot_changed": "the connector uses another bot or server now",
         "consent_changed": "your password changed since it was turned on",
     }.get(code, code)
 
@@ -450,6 +475,12 @@ def set_switch(iid: str, enabled: bool, generation: int) -> dict:
             if prev is not None:
                 prev.update(on=False, revision=prev["revision"] + 1)
             return prev or {}
+        room = doc["routes"].get(hq_rooms.route_id(iid, inst["notify"]["destination"]))
+        if room and room["on"]:
+            raise Refused(
+                "HQ already answers people you picked in that room. Untick the room first.",
+                "not_eligible",
+            )
         route = {
             "on": True,
             "destination": inst["notify"]["destination"],
@@ -629,8 +660,7 @@ def _record(
         "reason": why or "", "cid": "", "turn_id": "", "aids": [], "reply": None,
         "note": "", "command": "", "rev": rev,
     }  # fmt: skip
-    if kept.get("eid"):
-        rec["eid"] = kept["eid"]
+    rec.update({k: kept[k] for k in ("eid", "who", "name") if kept.get(k)})
     if why is not None:
         return rec, open_
     rec.update(
@@ -746,13 +776,14 @@ def check_event(
 
 def receive_matrix(
     iid: str, events: list[dict], next_batch: str, *, bot: str, member: str, room: str,
-    now: float | None = None, gap: bool = False,
+    now: float | None = None, gap: bool = False, names: dict | None = None,
 ) -> int:  # fmt: skip
     """Record one `/sync` batch of the route's room and store its ``next_batch``, in ONE locked
     write. The bot's own events are not recorded; an event id already stored is skipped (a lost
     token makes an initial sync, which sends recent events again). ``gap``: the batch was limited
     and what it left out couldn't be read back (`matrix.backfill`), so none of its messages is
-    run: a stop still is, and the newest message gets one line saying so (`GAP_LINE`)."""
+    run: a stop still is, and the newest message gets one line saying so (`GAP_LINE`).
+    ``names`` (a picked room, `hq_rooms`): who is in it now; ``member`` is then unused."""
     t = time.time() if now is None else now
 
     def apply(doc: dict) -> int:
@@ -769,7 +800,13 @@ def receive_matrix(
             if ev.get("sender") == bot:
                 continue  # HQ's own replies and notifications
             seen.add(eid)
-            why, kept = check_event(route, ev, member, room, t)
+            if hq_rooms.is_room(iid):
+                got = hq_rooms.check(route, ev, room, names or {}, t)
+                if got is None:
+                    continue  # not for HQ: nothing about it is kept
+                why, kept = got
+            else:
+                why, kept = check_event(route, ev, member, room, t)
             rec, open_ = _record(iid, why, kept, t, open_, route["revision"])
             n += why is None
             if gap and rec["state"] in ("received", "done"):
@@ -832,9 +869,9 @@ def _route_of(cid: str) -> tuple[str, int] | None:
     return m["route"], m.get("rev", 0)
 
 
-def live(iid: str, rev: int) -> bool:
-    """Whether route ``iid`` still passes `route_ok` NOW, at revision ``rev`` (no off/on since).
-    Blocking, cheap: two small reads."""
+def live(m: dict) -> bool:
+    """Whether the route of message ``m`` still passes `route_ok_for` NOW: no off/on since it
+    arrived, and in a room its sender still picked. Blocking, cheap: two small reads."""
     from .connectors import store
 
     try:
@@ -842,22 +879,33 @@ def live(iid: str, rev: int) -> bool:
         conn = store.read()
     except (StoreUnreadable, store.StoreUnreadable):
         return False
-    inst = next((i for i in conn["instances"] if i["id"] == iid), None)
-    return route_ok_for({"rev": rev}, doc["routes"].get(iid), inst) is None
+    iid = m["route"]
+    route = doc["routes"].get(iid)
+    return route_ok_for(m, route, _inst(conn, iid, route)) is None
 
 
-def grant(cid: str, stopped=None):
+def grant(cid: str, stopped=None, turn_id: str = ""):
     """The act grant of a messenger turn (R2): the Commander's own Authority snapshot, as for a
     typed turn, while the route it came from still passes `route_ok` at the revision the turn's
-    message arrived under (an off/on ends it). None when the route is not known (no act, cards
-    only)."""
+    message arrived under (an off/on ends it). A room's turn is found by its own id: two people
+    may have asked in one conversation, and each turn acts only while ITS sender is picked.
+    None when the route is not known (no act, cards only)."""
     from . import hq_authority
 
     got = _route_of(cid)
     if got is None:
         return None
-    iid, rev = got
-    return hq_authority.ActGrant.now(lambda: live(iid, rev), cid=cid, stopped=stopped)
+    m = {"route": got[0], "rev": got[1]}
+    if hq_rooms.is_room(got[0]):
+        try:
+            msgs = read_strict()["messages"].values()
+        except StoreUnreadable:
+            return None
+        mine = next((x for x in msgs if turn_id and x["turn_id"] == turn_id and x.get("who")), None)
+        if mine is None:
+            return None
+        m = {k: mine[k] for k in ("route", "rev", "who", "seen")}
+    return hq_authority.ActGrant.now(lambda: live(m), cid=cid, stopped=stopped)
 
 
 # ---- admission ----------------------------------------------------------------------------------
@@ -905,13 +953,13 @@ def _answering(records: list[dict], text: str) -> tuple[str | None, int | None, 
 
 
 async def _fetch_files(
-    iid: str, inst: dict, dest: str, cid: str, files: list[dict]
+    iid: str, inst: dict, route: dict, cid: str, files: list[dict]
 ) -> tuple[list[str], int]:
     """Read and publish the files of a message as staged HQ attachments. ``(aids, left out)``."""
-    from . import ask_attachments, connector_http, notify_routes
+    from . import ask_attachments, connector_http
     from .connectors.adapters import matrix, telegram
 
-    bound = notify_routes._bound(inst, "inbound", dest)
+    bound = _bound(iid, route, inst, "inbound")
     read = matrix.media if _adapter(inst) == "matrix-cs" else telegram.file_bytes
     aids: list[str] = []
     missed = 0
@@ -961,6 +1009,14 @@ def _admitted(keys: list[str]) -> None:
     _mutate(apply)
 
 
+def _room_turn(m: dict) -> dict | None:
+    """What a room's turn carries: who asked, and the note with the guardrails as they are now."""
+    if not hq_rooms.is_room(m["route"]):
+        return None
+    route = read_strict()["routes"][m["route"]]
+    return {"by": hq_rooms.by(route, m), "note": hq_rooms.note(route, m)}
+
+
 async def _admit_one(keys: list[str], now: float) -> None:
     """Admit one message (or one album: ``keys`` in order, the first carries the turn)."""
     from . import (
@@ -979,7 +1035,7 @@ async def _admit_one(keys: list[str], now: float) -> None:
     m = doc["messages"][head]
     iid = m["route"]
     route = doc["routes"].get(iid)
-    inst = next((i for i in conn["instances"] if i["id"] == iid), None)
+    inst = _inst(conn, iid, route)
     if route_ok_for(m, route, inst) is not None:
         for k in keys:
             await asyncio.to_thread(
@@ -1032,7 +1088,7 @@ async def _admit_one(keys: list[str], now: float) -> None:
     aids = list(m["aids"])
     note = m.get("note") or ""
     if files and not aids:
-        aids, missed = await _fetch_files(iid, inst, route["destination"], cid, files)
+        aids, missed = await _fetch_files(iid, inst, route, cid, files)
         if missed:
             many = "s" if missed != 1 else ""
             note = f"{missed} file{many} couldn't be taken (too large or unreadable)"
@@ -1076,6 +1132,7 @@ async def _admit_one(keys: list[str], now: float) -> None:
                 via=VIA_OF[_adapter(inst)],
                 attachments=aids or None,
                 operator=hq_identity.mint(),
+                room=await asyncio.to_thread(_room_turn, m),
                 app=_APP["app"],
             )
         except ask_orchestrator.TurnError as e:
@@ -1126,11 +1183,14 @@ def _card_line(n: int, p: dict, cut: bool = True) -> str:
     return f"Card {n} · {head}" + (f":\n“{body}”" if body else "")
 
 
-def compose(view: dict, cid: str, origin: str, note: str = "", cut: bool = True) -> str:
+def compose(
+    view: dict, cid: str, origin: str, note: str = "", cut: bool = True, room: bool = False
+) -> str:
     """The reply to one settled turn: HQ's answer (what it did, in its own words), anything that
     waits in the app, HQ's question in plain words and its numbered options, and the
     conversation's link. ``cut=False`` is the same reply with nothing shortened: what the text
-    boundary checks before anything is cut."""
+    boundary checks before anything is cut. ``room``: others read it, so no link, no error's
+    detail and nothing of a card but that something waits."""
     link = f"{origin}/hq/c/{cid}"
     parts: list[str] = []
     status = view.get("status")
@@ -1141,6 +1201,8 @@ def compose(view: dict, cid: str, origin: str, note: str = "", cut: bool = True)
         parts.append(answer or NO_ANSWER_LINE)
     elif status == "stopped":
         parts.append("Stopped before HQ answered.")
+    elif room:
+        parts.append("HQ couldn't answer that.")
     else:
         parts.append(FAILED_LINE.format(why=(view.get("detail") or "something went wrong")[:200]))
     if note:
@@ -1149,7 +1211,9 @@ def compose(view: dict, cid: str, origin: str, note: str = "", cut: bool = True)
         p for p in view.get("proposals") or []
         if p.get("state") == "pending" or p.get("can_approve") is True
     ]  # fmt: skip
-    if waiting:
+    if waiting and room:
+        parts.append(hq_rooms.waiting_line())
+    elif waiting:
         lines = [_card_line(i + 1, p, cut) for i, p in enumerate(waiting)]
         parts.append(brand.named("Waiting for you in {product}:\n") + "\n".join(lines))
     ask = view.get("ask")
@@ -1162,6 +1226,8 @@ def compose(view: dict, cid: str, origin: str, note: str = "", cut: bool = True)
             " or your own words." if ask.get("allow_text") else "."
         )
         parts.append("\n".join([q, *opts, reply_hint if opts else ""]).strip())
+    if room:
+        return hq_rooms.without_links("\n\n".join(p for p in parts if p), origin)
     parts.append(link)
     return "\n\n".join(p for p in parts if p)
 
@@ -1209,11 +1275,14 @@ async def _reply_text(key: str, m: dict) -> str | None:
         return brand.named("Not run: it was withdrawn or {product} stopped before it began.")
     (view,) = await asyncio.to_thread(ask_orchestrator.with_live, [view], m["cid"])
     note = m.get("note") or ""
-    whole = compose(view, m["cid"], origin, note, cut=False)
+    room = hq_rooms.is_room(m["route"])
+    whole = compose(view, m["cid"], origin, note, cut=False, room=room)
     if not await asyncio.to_thread(_clean, whole, m["cid"]):
         # A secret anywhere in the whole reply withholds all of it, even past a cut.
+        if room:
+            return hq_rooms.WITHHELD_LINE
         return f"{brand.named(WITHHELD_LINE)} {origin}/hq/c/{m['cid']}"
-    return compose(view, m["cid"], origin, note)
+    return compose(view, m["cid"], origin, note, room=room)
 
 
 def _clean(text: str, cid: str = "") -> bool:
@@ -1239,19 +1308,29 @@ async def _send_reply(key: str, text: str) -> None:
     iid = m["route"]
     route = doc["routes"].get(iid)
     conn = await asyncio.to_thread(store.read)
-    inst = next((i for i in conn["instances"] if i["id"] == iid), None)
+    inst = _inst(conn, iid, route)
     if route_ok_for(m, route, inst) is not None:
         await asyncio.to_thread(_settle_msg, key, reply={"state": "failed", "code": "route_off"})
         return
-    link = f"{store.app_origin()}/hq/c/{m['cid']}" if m["cid"] else ""
+    room = hq_rooms.is_room(iid)
+    link = f"{store.app_origin()}/hq/c/{m['cid']}" if m["cid"] and not room else ""
     if not await asyncio.to_thread(_clean, text, m["cid"]):  # the WHOLE text, before any cut
         text = f"{brand.named(WITHHELD_LINE)} {link}" if link else _fixed("")
+        text = hq_rooms.WITHHELD_LINE if room else text
     text = _cut(text, link)
     dest = route["destination"]
+    bound = _bound(iid, route, inst, "reply")
+
+    async def as_it_was() -> str:
+        if room:
+            return await hq_rooms.still_there(bound, route["bot"], dest, m["who"])
+        return await notify_routes._identity(bound, inst, dest)
+
     if _adapter(inst) == "matrix-cs":
         # The room is read again before the reply: exactly the bot and the pinned member,
-        # unencrypted. Anything else, or members that can't be read, sends nothing.
-        who = await notify_routes._identity(notify_routes._bound(inst, "reply", dest), inst, dest)
+        # unencrypted (a picked room: the bot and the person who asked still in it). Anything
+        # else, or members that can't be read, sends nothing.
+        who = await as_it_was()
         if who != "same":
             code = "destination_changed" if who == "changed" else "members_unknown"
             await asyncio.to_thread(_settle_msg, key, reply={"state": "failed", "code": code})
@@ -1269,20 +1348,19 @@ async def _send_reply(key: str, text: str) -> None:
 
     def final_check(fenced: bool) -> None:
         del fenced
-        if not live(iid, m.get("rev", 0)):
+        if not live(m):
             raise connector_http.ConnectorError("notify_off", "the route changed; nothing was sent")
         if not _clean(text, m["cid"]):
             raise connector_http.ConnectorError("secret", "the text changed; nothing was sent")
 
-    bound = notify_routes._bound(inst, "reply", dest)
     idem = hashlib.sha256(key.encode()).hexdigest()[:32]
 
     async def recheck() -> bool:
         # Before a Matrix repeat after an unconfirmed first send: the room is read live again,
         # and a room no longer {bot, pinned member} (or one that can't be read) gets no repeat.
-        if not await asyncio.to_thread(live, iid, m.get("rev", 0)):
+        if not await asyncio.to_thread(live, m):
             return False
-        return await notify_routes._identity(bound, inst, dest) == "same"
+        return await as_it_was() == "same"
 
     try:
         out = await connector_http._send(
@@ -1353,7 +1431,7 @@ async def _run_command(key: str) -> None:
     if m is None or m["state"] != "command":
         return
     iid = m["route"]
-    inst = next((i for i in conn["instances"] if i["id"] == iid), None)
+    inst = _inst(conn, iid, doc["routes"].get(iid))
     if route_ok_for(m, doc["routes"].get(iid), inst) is not None:
         await asyncio.to_thread(_settle_msg, key, state="dropped", reason="route_off")
         return
@@ -1367,7 +1445,7 @@ async def _run_command(key: str) -> None:
     seq = int(key.split("|")[1])
     _STOP_MARK[iid] = max(_STOP_MARK.get(iid, -1), seq)
     aside = await asyncio.to_thread(_set_aside, iid, seq)
-    line = await _stop()
+    line = await (_stop_room(doc, iid) if hq_rooms.is_room(iid) else _stop())
     if aside:
         line += f" Messages set aside: {aside}."
     await asyncio.to_thread(_settle_msg, key, state="done",
@@ -1395,6 +1473,19 @@ def _set_aside(iid: str, before: int) -> int:
         return n
 
     return _mutate(apply)  # type: ignore[return-value]
+
+
+async def _stop_room(doc: dict, rid: str) -> str:
+    """A picked person's stop ends this room's work only: the conversations its messages went to.
+    Everything else HQ does goes on; only the Commander's own stop ends that."""
+    from . import ask_orchestrator
+
+    cids = {m["cid"] for m in doc["messages"].values() if m["route"] == rid and m["cid"]}
+    ran = queued = 0
+    for cid in sorted(cids | {doc["routes"][rid]["conversation"]} - {""}):
+        out = await ask_orchestrator.stop_conversation(cid)
+        ran, queued = ran + out["stopped"], queued + out["withdrawn"]
+    return STOPPED_LINE + f" {ran} running, {queued} waiting."
 
 
 async def _stop() -> str:
@@ -1474,11 +1565,12 @@ async def poll_once(iid: str) -> int:
     doc = await asyncio.to_thread(read_strict)
     conn = await asyncio.to_thread(store.read)
     route = doc["routes"].get(iid)
-    inst = next((i for i in conn["instances"] if i["id"] == iid), None)
+    inst = _inst(conn, iid, route)
     if route_ok(route, inst) is not None:
         return -1
     dest = route["destination"]
-    bound = notify_routes._bound(inst, "inbound", dest)
+    bound = _bound(iid, route, inst, "inbound")
+    picked = hq_rooms.is_room(iid)
     if _adapter(inst) == "matrix-cs":
         events, nb, gap = await matrix.messages(bound, dest, doc["cursor"].get(f"{iid}#since"))
         lost = False
@@ -1494,13 +1586,24 @@ async def poll_once(iid: str) -> int:
                 back, whole = await matrix.backfill(bound, dest, gap, known, floor)
             lost = not whole
             events = back + events
-        bot, member = inst["tested"]["login"], inst["notify"]["identity"]["member"]
+        bot = inst["tested"]["login"]
+        member = "" if picked else inst["notify"]["identity"]["member"]
+        names: dict = {}
         # Who is in the room NOW, read once for the batch, only when someone but the bot wrote:
         # anything but exactly {bot, pinned member}, unencrypted, drops the batch's messages.
-        theirs = any(e.get("sender") != bot for e in events)
-        room = await notify_routes._identity(bound, inst, dest) if theirs else "same"
+        # In a picked room, only when someone picked did (`hq_rooms`).
+        if picked:
+            theirs = any(e.get("sender") in route["people"] for e in events)
+            room = "same"
+            if theirs:
+                room, names = await hq_rooms.facts(bound, bot, dest)
+        else:
+            theirs = any(e.get("sender") != bot for e in events)
+            room = await notify_routes._identity(bound, inst, dest) if theirs else "same"
         n = await asyncio.to_thread(
-            lambda: receive_matrix(iid, events, nb, bot=bot, member=member, room=room, gap=lost)
+            lambda: receive_matrix(
+                iid, events, nb, bot=bot, member=member, room=room, gap=lost, names=names
+            )
         )
         if not theirs:
             return 0

@@ -2,7 +2,7 @@
   "caldav.notCalendar": "the server did not answer as a calendar server does",
   "forgejo.notForgejo": "the forge did not answer as Forgejo does",
   "github.notGithub": "the address did not answer as GitHub does",
-  "github.writeScopes": "This token can also write ({scopes}). HQ only reads; a fine-grained, read-only token is safer.",
+  "github.writeScopes": "This token can write to everything its account can ({scopes}). With a fine-grained token you choose the repositories and what HQ may do there.",
   "imap.badReply": "the server gave an answer that can't be read",
   "imap.gone": "that message is no longer there; list the folder again",
   "imap.noAuth": "the server offers no sign-in this connector uses (LOGIN or PLAIN)",

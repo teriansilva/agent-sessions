@@ -206,7 +206,7 @@ def test_the_forgejo_setup_hint_names_every_scope_the_adapter_needs():
     """The probe reads ``/api/v1/user`` (``read:user``); a token made from a hint without it fails
     the test with "token does not have at least one of required scope(s): [read:user]"."""
     m = manifest.bundled()["forgejo"]
-    assert set(m.scopes) == {"read:user", "read:issue", "read:repository"}
+    assert set(m.scopes) == {"read:user", "read:issue", "read:repository", "write:issue"}
     assert set(m.scopes) <= kinds.AUTH_SCOPES
     for scope in m.scopes:
         assert scope in m.setup
@@ -640,6 +640,8 @@ def test_5c_search_repo_ci_dir_file_and_pr_head_ci(forge):
                 "host": "git.example",
                 "category": "versioning",
                 "search_kinds": ["repos", "issues", "pulls"],
+                "can_write": True,  # propose_forge (#2998), as this account
+                "account": "commander",
             }
         ]
     }

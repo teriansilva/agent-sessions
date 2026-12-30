@@ -1458,6 +1458,10 @@
   align-self: stretch;
   min-height: 44px;
 }
+.actLine .libraryLink {
+  flex: none;
+  padding-inline: var(--sp-2) var(--sp-3);
+}
 .actUndo:disabled {
   opacity: 0.5;
   cursor: not-allowed;

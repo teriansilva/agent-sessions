@@ -630,6 +630,15 @@ def _admit(rec: dict, secrets: list[str]) -> dict:
             if via not in VIAS:
                 raise ValueError("unknown channel")
             out["via"] = via
+        # Who in a Matrix room asked (#2991), the server's facts. Closed shape.
+        by = rec.get("by")
+        if by is not None:
+            if via != "matrix" or not isinstance(by, dict) or set(by) != {"id", "name", "room"}:
+                raise ValueError("malformed author")
+            out["by"] = {
+                "id": text(by["id"], 255),
+                **{k: text(by[k], 100) for k in ("name", "room")},
+            }
         # A self-started turn (#2726) names its instruction, revision and trigger, and nothing
         # else: the instruction's words are quoted in the turn's text, never here.
         initiative = rec.get("initiative")
@@ -2373,6 +2382,20 @@ def _admit_made(op: str, made: object, secrets: list[str]) -> dict | None:
     return {k: made[k] for k in sorted(keys)}
 
 
+def _admit_forge_made(op: str, made: object, secrets: list[str]) -> dict:
+    """What a forge confirmed (#2998): the issue's number and, for a comment, its id."""
+    if not (
+        op in {"forge.issue", "forge.comment"}
+        and isinstance(made, dict)
+        and set(made) == {"number", "comment"}
+        and all(type(v) is int and 0 <= v < 10**15 for v in made.values())
+        and made["number"] > 0
+        and (made["comment"] > 0) == (op == "forge.comment")
+    ):
+        raise ValueError("malformed forge record")
+    return {"number": made["number"], "comment": made["comment"]}
+
+
 def _admit_entry_made(op: str, made: object, secrets: list[str]) -> dict | None:
     """A calendar or contact step's record (#2881). None, which means no Undo, once a name holds
     text the guard changes."""
@@ -2414,7 +2437,10 @@ def _admit_operation(e: dict, pid: str, tid: str, secrets: list[str], *, fresh: 
             target == ""
             or _KEY_RE.match(target)
             or _PROJECT_ID_RE.match(target)
-            or (op.startswith(("storage.", "calendar.")) and _CONNECTOR_ID_RE.match(target))
+            or (
+                op.startswith(("storage.", "calendar.", "forge."))
+                and _CONNECTOR_ID_RE.match(target)
+            )
             or (op in {"storage.undo", "calendar.undo"} and _ACTION_ID_RE.match(target))
             or (
                 op in {"memory.edit", "memory.delete"}
@@ -2493,7 +2519,13 @@ def _admit_operation(e: dict, pid: str, tid: str, secrets: list[str], *, fresh: 
     # What a filing step made (#2875), the only thing its Undo works from.
     made = e.get("made")
     if made is not None:
-        admit = _admit_entry_made if op.startswith("calendar.") else _admit_made
+        admit = (
+            _admit_entry_made
+            if op.startswith("calendar.")
+            else _admit_forge_made
+            if op.startswith("forge.")
+            else _admit_made
+        )
         got = admit(op, made, secrets)
         if got is not None:
             out["made"] = got

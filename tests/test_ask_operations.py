@@ -151,7 +151,8 @@ def test_every_catalog_operation_names_a_route_the_app_registers(app, monkeypatc
         if op.group in (
             "storage",
             "calendar",
-        ):  # writes into the Commander's Nextcloud, through no route here
+            "forge",
+        ):  # writes to a connected service, through no route here
             assert op.run is not None
             continue
         target = {

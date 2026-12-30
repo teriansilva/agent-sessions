@@ -1,5 +1,5 @@
-# The bundled GitHub connector (#1826): github.com's REST API, read-only. Every value is a member of
-# a set in connectors/kinds.py; an unknown field anywhere refuses the manifest.
+# The bundled GitHub connector (#1826): github.com's REST API, for reading and for issues and
+# comments (#2998). Every value is a member of a set in connectors/kinds.py; an unknown field anywhere refuses the manifest.
 contract = 1
 
 [identity]
@@ -19,10 +19,10 @@ fixed = "https://api.github.com"
 [auth]
 kind = "token-header"
 scheme = "Bearer"
-scopes = ["contents:read", "issues:read", "pull_requests:read", "commit_statuses:read", "actions:read"]
+scopes = ["contents:read", "issues:read", "pull_requests:read", "commit_statuses:read", "actions:read", "issues:write", "pull_requests:write"]
 
 [capabilities]
 read = ["repos", "issues", "pulls", "ci", "files"]
 
 [docs]
-setup = "Create a fine-grained token on GitHub under Settings → Developer settings → Personal access tokens, for the repositories HQ may read, with read-only access to Contents, Issues, Pull requests, Commit statuses and Actions."
+setup = "Create a fine-grained token on GitHub under Settings → Developer settings → Personal access tokens, for the repositories HQ may read, with read-only access to Contents, Issues, Pull requests, Commit statuses and Actions. With read and write access to Issues and Pull requests, HQ can also open issues and comment."

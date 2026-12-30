@@ -59,6 +59,7 @@
   "import.size": "Größe",
   "import.lines": "Zeilen",
   "filesVerbatim": "Dateien, wörtlich",
+  "forge.noText": "Kein Text, nur der Titel.",
   "import.fileMeta": "{size} · {n} Zeilen",
   "import.caution": "Inhalt von Dritten: Agenten werden diese Anweisungen lesen. Prüfe sie vor dem Speichern.",
   "import.scripts": "{count, plural, one {Es enthält ein Skript, <0>{scripts}</0>, das ein Agent mit diesem Skill ausführen kann.} other {Es enthält Skripte, <0>{scripts}</0>, die ein Agent mit diesem Skill ausführen kann.}}",

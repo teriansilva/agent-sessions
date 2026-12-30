@@ -60,6 +60,7 @@ STOCK_WIRE_SHA = {
     "room_guardrails": "b52e03289728fee3",
     "session_call": "5596d7de8d55d980",
     "shared_session": "386fff4a5ba5cbee",
+    "hq_room": "6afcc7b850633ba2",
     "hq_standing_rules": "3b0ac3947d2f4c8f",
     "shared_session_owner": "63b329a11d338164",
     "shared_call": "9074a621cc31cf5d",

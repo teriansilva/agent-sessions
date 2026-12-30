@@ -72,6 +72,7 @@ def test_every_tool_that_can_change_or_reach_something_is_left_out():
     assert left_out == {
         "assemble", "assign", "browse_skill_library", "clear_override", "end_call", "file_write",
         "inspect_skill_repo", "learn_from_correction", "offer_cards", "offer_decisions",
+        "propose_forge",
         "propose_hq_memory_change", "propose_library", "propose_mcp", "propose_message",
         "propose_mission", "propose_project_change", "propose_relay", "propose_secret",
         "propose_workflow", "put_through", "remember_hq_memory",

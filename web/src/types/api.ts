@@ -1407,6 +1407,8 @@ export interface AskOperationCard {
   /** The mission this card names (#1950): a team card's mission, or the draft a mission card
    *  created. The server's own id; the card's Open mission link is built from it (`missionLink`). */
   mission?: { id: string };
+  /** The page of the issue or comment a done forge card wrote (#2998), built by the server. */
+  forge_url?: string;
   /** What a gallery card set up (#2731): its automation (the done card's link) and the setup
    *  itself (Continue setup while it is unfinished). The installer's own ids. */
   workflow?: { id: string; automation_id: string };
@@ -1435,6 +1437,8 @@ export interface AskOperationCard {
  *  automation's scope lines as the server renders them. Text, rendered as text — never markup. */
 export type AskLibraryContent =
   | { kind: "files"; files: { path: string; text: string | null }[]; relies?: AskReliesRow[] }
+  /** What HQ writes on a forge (#2998): an issue's text (may be empty) or a comment, as sent. */
+  | { kind: "text"; text: string }
   | {
       /** An MCP server from a repository link (#2353): what the link resolved to, and the server
        *  exactly as it will be registered (its binding id is never shown; the tap sends it). */
@@ -1781,6 +1785,8 @@ export interface AskConversationTurn {
    *  `telegram` / `matrix` = written in the Commander's own chat (#2739); `initiative` = a turn
    *  HQ started itself from a standing instruction (#2726). */
   via?: "call" | "card" | "telegram" | "matrix" | "initiative" | null;
+  /** #2991: who in a Matrix room asked, when a person the Commander picked there did. */
+  by?: { id: string; name: string; room: string };
   /** #2726: the standing instruction a self-started turn ran on, its revision and its trigger. */
   initiative?: AskInitiativeRef;
   /** On a settled view only, never stored (#1950): this turn's draft card was tapped while it

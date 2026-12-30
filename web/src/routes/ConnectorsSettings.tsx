@@ -33,6 +33,7 @@ import {
 
 import { ConnectorFolders } from "./ConnectorFolders";
 import { ConnectorHqInbound } from "./ConnectorHqInbound";
+import { ConnectorHqRooms } from "./ConnectorHqRooms";
 import { ConnectorNotify } from "./ConnectorNotify";
 import { ConnectorNotifyOverview } from "./ConnectorNotifyOverview";
 import { ConnectorRecipients } from "./ConnectorRecipients";
@@ -368,6 +369,7 @@ export function ConnectorCard({
   const ready = inst.status === "ready";
   /** A storage HQ also files into (#2875): one switch for both. */
   const files = manifest?.adapter === "nextcloud";
+  const forge = manifest?.category === "versioning"; // HQ also writes there (#2998)
   const repos = inst.tested
     ? `${inst.tested.repos}${inst.tested.repos >= REPO_PAGE ? "+" : ""}`
     : "";
@@ -632,6 +634,13 @@ export function ConnectorCard({
               busy={busy !== null}
             />
           )}
+          {ready && manifest?.adapter === "matrix-cs" && (
+            <ConnectorHqRooms
+              key={`rooms:${inst.id}:${inst.generation}`}
+              inst={inst}
+              busy={busy !== null}
+            />
+          )}
 
           {ready && inst.folders && (
             <ConnectorFolders inst={inst} busy={busy !== null} onChanged={onChanged} />
@@ -656,7 +665,15 @@ export function ConnectorCard({
                     }).finally(() => setPendingRead(null));
                   }}
                 />
-                <span>{t(files ? "connectors.card.fileToggle" : "connectors.card.readToggle")}</span>
+                <span>
+                  {t(
+                    files
+                      ? "connectors.card.fileToggle"
+                      : forge
+                        ? "connectors.card.writeToggle"
+                        : "connectors.card.readToggle",
+                  )}
+                </span>
               </label>
               {!ready && (
                 <p className={settings.hint}>{t("connectors.card.readNeedsTest")}</p>

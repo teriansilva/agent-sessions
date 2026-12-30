@@ -314,6 +314,7 @@ async def list_connectors(turn: TurnConnectors) -> tuple[dict, dict]:
                 "email": "sender" in i,
                 "folders": [f["name"] for f in i.get("folders") or []],
                 "can_file": store.writable(i, ("x",), bundled),
+                "can_write": store.forge_writable(i, bundled),
                 "account": store.account_shown(i),
                 "collections": [
                     {**c, "change": store.collection_open(i, c["path"], write=True)}
@@ -329,7 +330,9 @@ async def list_connectors(turn: TurnConnectors) -> tuple[dict, dict]:
         listed = await asyncio.to_thread(rows)
     except store.StoreUnreadable:
         raise Refused("refused: the connector store cannot be read", "store_unreadable") from None
-    named = any(r["category"] in ("mail", "calendar") or r["can_file"] for r in listed)
+    named = any(
+        r["category"] in ("mail", "calendar") or r["can_file"] or r["can_write"] for r in listed
+    )
     secrets = await asyncio.to_thread(_secrets) if named else []
     # A ref stays good while its connector is the same one at the same index: listing again used
     # to throw every ref away, and the next read was refused.
@@ -353,6 +356,9 @@ async def list_connectors(turn: TurnConnectors) -> tuple[dict, dict]:
             if r["can_file"]:  # propose_storage (#2875), in the account named here
                 row["can_file"] = True
                 row["account"] = _guard(r["account"], 100, secrets)
+        if r["can_write"]:  # propose_forge (#2998), as the account named here
+            row["can_write"] = True
+            row["account"] = _guard(r["account"], 100, secrets)
         if r["category"] == "mail":
             row["folders"] = [
                 {"ref": turn.mint(n, f"mailfolder:{f}"), "name": connector_imap.folder_shown(f)}

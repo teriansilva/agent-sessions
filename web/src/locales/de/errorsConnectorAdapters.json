@@ -2,7 +2,7 @@
   "caldav.notCalendar": "der Server hat nicht wie ein Kalenderserver geantwortet",
   "forgejo.notForgejo": "die Forge hat nicht wie Forgejo geantwortet",
   "github.notGithub": "die Adresse hat nicht wie GitHub geantwortet",
-  "github.writeScopes": "Dieses Token kann auch schreiben ({scopes}). HQ liest nur; ein feingranulares Token nur mit Lesezugriff ist sicherer.",
+  "github.writeScopes": "Dieses Token darf überall schreiben, wo sein Konto es darf ({scopes}). Bei einem fein abgestuften Token wählst du die Repositorys und was HQ dort darf.",
   "imap.badReply": "der Server hat eine Antwort gegeben, die sich nicht lesen lässt",
   "imap.gone": "diese Nachricht ist nicht mehr da; liste den Ordner erneut auf",
   "imap.noAuth": "der Server bietet keine Anmeldung an, die dieser Connector nutzt (LOGIN oder PLAIN)",

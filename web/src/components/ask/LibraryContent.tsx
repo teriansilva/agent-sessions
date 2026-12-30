@@ -452,6 +452,17 @@ export function LibraryContent({
   if (content.kind === "import") return <ImportBody content={content} />;
   if (content.kind === "mcp_link") return <McpLinkBody link={content.link} server={content.server} />;
   if (content.kind === "specialist") return <SpecialistContent content={content} stale={stale} />;
+  if (content.kind === "text") {
+    return content.text ? (
+      <div className={c.file}>
+        <Folded text={content.text} testid="ask-forge-text" />
+      </div>
+    ) : (
+      <div className={c.quiet} data-testid="ask-forge-no-text">
+        {t("hqLibrary.forge.noText")}
+      </div>
+    );
+  }
   // The specialists a playbook relies on (#1938) sit above its files; the note under them says
   // what saving does not do.
   const relies = content.kind === "files" || content.kind === "diff" ? content.relies : undefined;

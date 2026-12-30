@@ -1004,6 +1004,17 @@ def writable(
     )
 
 
+def forge_writable(inst: dict, bundled: dict[str, manifest_mod.Manifest] | None = None) -> bool:
+    """Whether HQ may write to this forge now (#2998): approved (`kinds`), the adapter writes, and
+    the connector is on (`readable`: one switch for reading and writing). Wherever its token may;
+    the Commander limits it with the token's own rights on the forge."""
+    if not kinds.FORGE_WRITE_APPROVED:
+        return False
+    bundled = _bundled() if bundled is None else bundled
+    m = bundled.get(inst["manifest_id"])
+    return m is not None and m.adapter in kinds.FORGE_WRITERS and readable(inst, bundled)
+
+
 def collection_open(
     inst: dict,
     path: str,
@@ -2499,6 +2510,7 @@ def token_for(
     for_write: tuple[str, ...] = (),
     collection: str = "",
     for_change: bool = False,
+    for_forge: bool = False,
 ) -> tuple[dict, str]:
     """``(instance, token)`` for a request bound to ``generation`` — `Refused` when the instance
     moved on, its token cannot be opened, or (``for_read``, every HQ read) read is not enabled
@@ -2520,6 +2532,13 @@ def token_for(
         if not writable(inst, for_write):
             raise Refused(
                 said("HQ may not file there now", "errorsConnectors.store.hqMayFileThere"),
+                "write_disabled",
+            )
+    elif for_forge:
+        # An issue or a comment (#2998) is fenced on the connector's switch NOW.
+        if not forge_writable(inst):
+            raise Refused(
+                said("HQ may not write there now", "errorsConnectors.store.hqMayWriteThere"),
                 "write_disabled",
             )
     elif collection:
@@ -2550,6 +2569,15 @@ def token_for(
             or inst["notify"]["destination"] != destination
             or notify_audience(inst) != AUDIENCE_PRIVATE
         ):
+            raise Refused(
+                said("that notify route is off now", "errorsConnectors.store.notifyRouteOffNow"),
+                "notify_off",
+            )
+    elif for_notify in ("room-inbound", "room-reply"):
+        # A room where the Commander picked who talks to HQ (#2991): on NOW, for this bot.
+        from .. import hq_rooms
+
+        if not hq_rooms.open_for(inst, destination):
             raise Refused(
                 said("that notify route is off now", "errorsConnectors.store.notifyRouteOffNow"),
                 "notify_off",

@@ -87,7 +87,7 @@ async def reachable(inst: dict, offset: int = 0) -> tuple[list[dict], int | None
     for r in found:
         fit = store.fit_recipient(r.get("id"), r.get("label"), r.get("kind"))
         if fit is not None:  # an id or kind the store can't hold is never offered
-            r = {k: v for k, v in r.items() if k != "member_ids"}  # who is joined stays here
+            r = {k: v for k, v in r.items() if k not in ("member_ids", "names")}  # stays here
             rows.append({**r, **fit})
         if len(rows) >= CANDIDATES_MAX:
             break

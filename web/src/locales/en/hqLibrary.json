@@ -59,6 +59,7 @@
   "import.size": "Size",
   "import.lines": "Lines",
   "filesVerbatim": "Files, verbatim",
+  "forge.noText": "No text, only the title.",
   "import.fileMeta": "{size} · {n} lines",
   "import.caution": "Third-party content: agents will read these instructions. Review before saving.",
   "import.scripts": "{count, plural, one {It includes a script, <0>{scripts}</0>, that an agent using this skill may run.} other {It includes scripts, <0>{scripts}</0>, that an agent using this skill may run.}}",

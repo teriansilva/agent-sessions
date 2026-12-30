@@ -694,16 +694,18 @@ HQ can also use your other services. The forge connectors are **Forgejo** (and G
 Codeberg, which speak the same API) and **GitHub**, and there is a storage connector for **Nextcloud** files and a **Mailbox** connector for mail. Through a forge, HQ can search your repositories, issues and
 pull requests, read an issue or PR with its recent comments (a very long thread is read without
 its comments, and HQ says so), check a commit's CI status, and read text files at a commit. An issue or PR comes with the link to its page on that
-forge, so HQ can give it to you. Through a forge it **only reads**: there is no commenting or merging.
+forge, so HQ can give it to you. When you ask, it also
+[opens issues and comments](#forge-writing). There is no merging or deleting.
 
 Set one up in **Settings → AI → HQ → Connectors**. You use your own account: create a personal
 access token in Forgejo under *Settings → Applications* with `read:user`, `read:issue` and `read:repository`
-(the test reads the token's own account, which needs `read:user`), then:
+(the test reads the token's own account, which needs `read:user`). With `write:issue` instead of
+`read:issue`, HQ can also open issues and comment. Then:
 
 1. **Add Forgejo** from the list of available connectors.
 2. Enter its **address** (for example `https://git.example.com`) and the **access token**, then
    **Save and test**. The test signs in and names the account the token belongs to.
-3. Tick **Let HQ read through this connector**. Untick it to stop HQ reading at once, even in the
+3. Tick **Let HQ read and write through this connector**. Untick it to stop HQ at once, even in the
    middle of an answer.
 
 A Forgejo or GitHub connector is also what **mission checks** read through (is a PR open, are its
@@ -716,13 +718,33 @@ confirm it.
 **GitHub** always talks to `api.github.com`, so it only needs a token. Create a
 **fine-grained** token on GitHub (*Settings → Developer settings → Personal access tokens*) for
 the repositories HQ may read, with read-only **Contents**, **Issues**, **Pull requests**, **Commit
-statuses** and **Actions**. A classic token works too, but if it can also write, the test says so:
-HQ only reads, and a read-only token is safer.
+statuses** and **Actions**. With **read and write** on Issues and Pull requests, HQ can also open
+issues and comment. A classic token works too, but one that can write can write everywhere its
+account can, and the test says so.
 
 GitHub reports CI in more than one place. HQ reads commit statuses and GitHub Actions runs for the
 commit, and check runs from other apps where the token may see them. A fine-grained token can't
 see other apps' check runs on a private repository, so there HQ calls the result **incomplete**
 rather than green, unless something it could see already failed.
+
+### Let HQ write on your forge {#forge-writing}
+
+Once a Forgejo or GitHub connector is on, and its token may write, HQ can **open an issue** and
+**comment** on an issue or a pull request: "open an issue in web about the slow login", "tell them
+on PR 42 that we'll look on Monday". There is nothing else to switch on.
+
+- **To limit HQ, limit the token.** HQ can write where the token can. With a read-only token it
+  only reads, and says so when you ask for more.
+- **It appears under the account** the connector signs in with, and everyone who can read the
+  repository sees it. `@name` in the text notifies that person.
+- **Whether HQ asks first** is the *external* row in [Authority](#authority). When it asks, the card
+  shows the whole text, exactly as it will be posted. When it's done, **View** takes you to its page.
+- **Only when you ask.** A turn HQ started itself writes nothing on a forge.
+- **Nothing with a secret in it is sent**, neither one BattleLab stores nor text that looks like one.
+- **When the connection breaks**, HQ says it may or may not be there and doesn't try again, so nothing
+  is posted twice. Look on the forge first.
+- At most 20 an hour through one connector, one after the other. There is no Undo; edit or close it
+  on the forge.
 
 **Nextcloud** lets HQ read your own files: it lists folders, finds files by name, and reads a
 text file (Markdown, plain text, JSON, YAML and the like, up to 256 KiB; images and other binary
@@ -1076,6 +1098,33 @@ BattleLab. Photos and files you send arrive as HQ attachments.
 
 Only you can switch it, in BattleLab: HQ can't. The API: `GET` and `POST
 /api/connectors/instances/<id>/hq-inbound` (`{enabled, generation}`).
+
+#### Let people in a Matrix room talk to HQ {#matrix-room-people}
+
+A Matrix connector also has **People who can talk to HQ**. It lists the rooms the bot is in. Tick
+a room, tick the people HQ should answer there, and save.
+
+- **They get your HQ.** HQ does for them what it does for you, under your own HQ Authority
+  setting: it can run commands, start sessions and read your mail, files and sessions. Everyone in
+  the room sees the answer. Pick only people you would hand your BattleLab to.
+- **Guardrails** are your instructions to HQ, one text for the room and one for each person, for
+  example "Only the webshop" or "No deploys". Nobody in the room sees them. They guide HQ; they
+  are not a lock. If somebody must not reach something at all, don't pick them.
+- **Mention HQ to ask it**, or reply to one of its messages. In a room of just the bot and one
+  other person, every message is a question to HQ.
+- **Everyone else is ignored.** BattleLab keeps nothing of what they write there, and HQ never
+  sees it.
+- **In HQ** each question shows who asked and from which room. The room shares one conversation.
+- **`stop`** from a picked person (mention HQ in a larger room) stops what HQ is doing for that
+  room, nothing else.
+- Untick a person or a room and save: it ends at once, including work still waiting. Changing your
+  password, or the connector's bot or server, ends all rooms until you save them again.
+- Encrypted rooms aren't supported yet. A room that is already your own chat with HQ can't be used
+  here as well.
+
+HQ can't change any of this itself. The API: `GET` and `POST
+/api/connectors/instances/<id>/hq-rooms` (`{room, enabled, people: [{id, guardrails}], guardrails,
+generation}`).
 
 **What happens to the token.** It is stored encrypted, never shown again, and sent only to the
 address you saved it for: over HTTPS (plain HTTP only to this machine itself), or, for the Email

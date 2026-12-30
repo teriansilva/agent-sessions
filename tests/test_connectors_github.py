@@ -308,6 +308,8 @@ def test_hq_reads_github_end_to_end(gh):
             "host": "api.github.com",
             "category": "versioning",
             "search_kinds": ["repos", "issues", "pulls"],
+            "can_write": True,
+            "account": "commander",
         }
     ]
     assert repos["untrusted_connector_content"]["items"][0]["ref"] == "repo:ops/app"

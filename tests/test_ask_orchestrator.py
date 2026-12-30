@@ -393,6 +393,7 @@ def test_the_tool_list_and_each_tools_kind_are_pinned():
         "web_save": "read",
         "web_site": "read",  # the websites the Commander saved
         "web_fill_login": "web",
+        "propose_forge": "proposal",  # #2998: issues and comments on a connected forge
         "propose_storage": "proposal",  # #2875: files into chosen Nextcloud folders
         # #1833: a messenger's allowed recipients, and a message the Commander's tap sends.
         "list_recipients": "read",

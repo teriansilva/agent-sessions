@@ -405,3 +405,25 @@
   flex-wrap: wrap;
   gap: 0 24px;
 }
+
+/* One Matrix room whose people can talk to HQ (#2991). */
+.hqRoom {
+  display: grid;
+  gap: var(--sp-2);
+  padding: var(--sp-3) 0;
+  border-top: 1px solid var(--line);
+}
+.read .guardrails {
+  display: grid;
+  gap: var(--sp-1);
+  margin: 0;
+}
+.guardrails textarea {
+  width: 100%;
+  resize: vertical;
+}
+.read .hqRoom > label:first-child,
+.hqRoom li > label:first-child {
+  min-height: 44px;
+  margin: 0;
+}

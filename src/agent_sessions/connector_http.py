@@ -215,6 +215,11 @@ REPLY_HEADERS = frozenset({"x-oauth-scopes", "etag"})
 _BOT_PATH_RE = re.compile(r"/bot[0-9]{1,20}:[A-Za-z0-9_-]+")
 
 
+#: The notify fences a message may leave on (beside a plain send): a copy, HQ's answer in the
+#: Commander's chat (#2739), HQ's answer in a room they picked (#2991, `hq_rooms`).
+REPLIES_ON = ("send", "reply", "room-reply")
+
+
 class _RedactBotPaths(logging.Filter):
     """httpx logs every request's URL at INFO (``HTTP Request: GET https://…/bot<token>/getMe``),
     and a Telegram URL holds the bot token. This filter, on httpx's own logger, rewrites the token
@@ -272,6 +277,8 @@ class Bound:
     #: delivered under. Never `send`: a route sends without the send switch, and only to itself.
     #: HQ inbound (#2739): ``"inbound"`` reads the Commander's messages and files, ``"reply"``
     #: answers them; both fenced on the route being on, private, to ``destination``.
+    #: ``"room-inbound"`` / ``"room-reply"`` (#2991): the same for a room the Commander picked,
+    #: fenced on that room being on (`hq_rooms.open_for`).
     for_notify: str = ""
     destination: str = ""
     #: A write into storage (#2875): the paths it names, in the account's files. The token fetch
@@ -281,6 +288,9 @@ class Bound:
     #: the token fetch asks `store.collection_open`, and a request outside it is refused.
     collection: str = ""
     for_change: bool = False
+    #: An issue or a comment on a forge (#2998): the token fetch asks `store.forge_writable`, and
+    #: only `_forge_write` sends with it.
+    for_forge: bool = False
 
 
 async def _resolve(host: str, port: int) -> list[str]:
@@ -468,6 +478,7 @@ def _token(bound: Bound) -> tuple[str, str]:
             for_write=bound.for_write,
             collection=bound.collection,
             for_change=bound.for_change,
+            for_forge=bound.for_forge,
         )
     except store.NotFound:
         raise ConnectorError(
@@ -524,7 +535,11 @@ async def _request(
     mx_inbound = path.endswith("/messages") or (
         path == "/_matrix/client/v3/sync" and params != MX_INVITES
     )
-    if bound.adapter == "matrix-cs" and (mx_media or mx_inbound) and bound.for_notify != "inbound":
+    if (
+        bound.adapter == "matrix-cs"
+        and (mx_media or mx_inbound)
+        and bound.for_notify not in ("inbound", "room-inbound")
+    ):
         raise ConnectorError(
             "refused",
             said("not a path this connector reads", "errorsConnectors.http.pathConnectorReads"),
@@ -961,6 +976,19 @@ _SEND_PATHS = {
         r"/_matrix/client/v3/rooms/[A-Za-z0-9._~%-]+/send/m\.room\.message/[A-Za-z0-9._~%-]+"
     ),
 }
+#: What HQ writes on a forge (#2998), one request each and nothing else: the path with its owner,
+#: repository and number, and the JSON fields it may carry. No route deletes anything.
+FORGE_WRITES = {
+    "issue": ("/repos/{o}/{r}/issues", ("title", "body")),
+    "comment": ("/repos/{o}/{r}/issues/{n}/comments", ("body",)),
+}
+FORGE_BASES = {"forgejo-api": "/api/v1", "github-rest": ""}
+_FORGE_PATH_RE = re.compile(
+    r"(?:/api/v1)?/repos/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}"
+    r"/issues(?:/[1-9][0-9]{0,9}/comments)?"
+)
+#: A forge answers with what it stored, so its reply is as long as the text and more.
+_FORGE_REPLY_MAX = 1024 * 1024
 #: Before any byte of the request left: nothing was sent.
 _PRE_WRITE = (
     httpx.ConnectError,
@@ -1104,6 +1132,32 @@ def _message_id(adapter: str, reply: object) -> str:
     return eid[:255] if isinstance(eid, str) and eid.startswith("$") else ""
 
 
+def _forge_id(what: str, reply: object) -> str:
+    """The number of the issue a forge opened, or the id of the comment it stored."""
+    got = reply.get("number" if what == "issue" else "id") if isinstance(reply, dict) else None
+    return str(got) if type(got) is int and 0 < got < 10**15 else ""
+
+
+def _forge_refusal(status: int, headers: httpx.Headers) -> dict:
+    """Why a forge did not take a write. A spent rate limit is told apart from a missing
+    permission: GitHub answers both with 403. A redirect (a renamed repository) isn't followed,
+    and 408 says nothing about what was stored."""
+    if status == 408:
+        return {"outcome": "unconfirmed", "code": "no_answer", "message_id": "", "status": status}
+    limited = status == 429 or (
+        status == 403 and (headers.get("x-ratelimit-remaining") == "0" or "retry-after" in headers)
+    )
+    code = (
+        "rate_limited"
+        if limited
+        else "moved"
+        if status < 400
+        else {401: "rejected", 403: "forbidden", 404: "not_found", 410: "issues_off",
+              413: "too_large", 422: "invalid", 423: "archived"}.get(status, "refused")
+    )  # fmt: skip
+    return {"outcome": "failed", "code": code, "message_id": "", "status": status}
+
+
 #: ``final_check(fenced)`` raises `ConnectorError` when the request may no longer leave (#1833,
 #: Hermes 7610): the recipient withdrawn, a secret now in the text. Called twice per request.
 FinalCheck = Callable[[bool], None]
@@ -1117,6 +1171,7 @@ async def _send_once(
     final_check: FinalCheck | None = None,
     *,
     edit: bool = False,
+    forge: str = "",
 ) -> dict:
     """ONE provider request. ``{outcome, code, message_id}``, where `failed` means it is PROVEN
     that nothing was sent (refused before any byte left, or the provider answered 4xx), `sent`
@@ -1182,7 +1237,7 @@ async def _send_once(
                     buf = bytearray()
                     async for chunk in resp.aiter_bytes():
                         buf += chunk
-                        if len(buf) > 64 * 1024:
+                        if len(buf) > (_FORGE_REPLY_MAX if forge else 64 * 1024):
                             break
                 finally:
                     await resp.aclose()
@@ -1193,6 +1248,8 @@ async def _send_once(
         return {"outcome": "unconfirmed", "code": "no_answer", "message_id": ""}
     if edit and _not_modified(bound.adapter, status, bytes(buf)):
         return {"outcome": "sent", "code": "not_modified", "message_id": ""}
+    if forge and 300 <= status < 500:
+        return _forge_refusal(status, resp.headers)
     if 400 <= status < 500:
         code = (
             "rejected" if status in (401, 403) else "rate_limited" if status == 429 else "refused"
@@ -1209,7 +1266,7 @@ async def _send_once(
         reply = json.loads(bytes(buf))
     except (ValueError, UnicodeDecodeError, RecursionError):
         reply = None
-    mid = _message_id(bound.adapter, reply)
+    mid = _forge_id(forge, reply) if forge else _message_id(bound.adapter, reply)
     if not mid:
         return {"outcome": "unconfirmed", "code": "no_message_id", "message_id": ""}
     return {"outcome": "sent", "code": "", "message_id": mid}
@@ -1229,7 +1286,7 @@ async def _send(
     asked once more with the SAME key after an ambiguous end, within this one call only."""
     from .connectors import kinds
 
-    if bound.adapter not in SENDS or not (bound.for_send or bound.for_notify in ("send", "reply")):
+    if bound.adapter not in SENDS or not (bound.for_send or bound.for_notify in REPLIES_ON):
         return {"outcome": "failed", "code": "refused", "message_id": ""}
     try:
         method, path, body = _send_request(bound.adapter, recipient_id, text, idem_key)
@@ -1250,6 +1307,23 @@ async def _send(
             if again["outcome"] == "sent":
                 out = again
     return out
+
+
+async def _forge_write(
+    bound: Bound, what: str, at: dict[str, str], body: dict[str, str], final_check: FinalCheck
+) -> dict:
+    """THE forge write site (#2998): one member of `FORGE_WRITES`, in one request, never repeated.
+    A forge has no key that would make a repeat harmless, so a lost answer stays `unconfirmed`."""
+    path, keys = FORGE_WRITES[what]
+    path = FORGE_BASES.get(bound.adapter, "") + path.format(**at)
+    if (
+        not bound.for_forge
+        or bound.adapter not in FORGE_BASES
+        or set(body) != set(keys)
+        or not _FORGE_PATH_RE.fullmatch(path)
+    ):
+        return {"outcome": "failed", "code": "refused", "message_id": ""}
+    return await _send_once(bound, "POST", path, body, final_check, forge=what)
 
 
 async def _edit(

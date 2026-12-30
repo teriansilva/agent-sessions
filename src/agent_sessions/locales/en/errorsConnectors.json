@@ -117,6 +117,7 @@
   "store.hqLineNeverSentRoom": "HQ's line is never sent to a room",
   "store.hqMayDoCalendar": "HQ may not do that in this calendar or address book now",
   "store.hqMayFileThere": "HQ may not file there now",
+  "store.hqMayWriteThere": "HQ may not write there now",
   "store.httpOrigin": "an http(s) origin",
   "store.kindWorkflowAutomationId": "only is 1 to {onlyMax} of '{'kind: workflow or automation, id'}', each once",
   "store.labelPlainTextMost": "a label is plain text, at most {labelMax} characters",

@@ -978,6 +978,7 @@ def _ops() -> tuple[Operation, ...]:
 def _all_ops() -> tuple[Operation, ...]:
     from .ask_calendar import calendar_ops
     from .ask_drive import drive_ops
+    from .ask_forge import forge_ops
     from .ask_library import library_ops
     from .ask_mcp import mcp_ops
     from .ask_memory import operations as memory_ops
@@ -1003,6 +1004,7 @@ def _all_ops() -> tuple[Operation, ...]:
         *workflow_ops(),
         *storage_ops(),
         *calendar_ops(),
+        *forge_ops(),
     )
 
 
@@ -1037,6 +1039,10 @@ async def facts_for(
         from . import ask_calendar
 
         return await ask_calendar.facts(op, target, fields, cid=cid)
+    if op.group == "forge":  # an issue or a comment on a connected forge (#2998)
+        from . import ask_forge
+
+        return await ask_forge.facts(op, target, fields)
     if op.target == "session":
         facts = await _session_facts(app, operator, target)
         if facts is not None and op.id == "session.move" and fields.get("project_id"):
@@ -1276,6 +1282,8 @@ def changed(before: dict, now: dict | None) -> str:
         return _why("connection", "the connector changed")
     if "chosen" in before and before["chosen"] != now.get("chosen"):
         return _why("chosen", "HQ may no longer file through this connector")
+    if "writes" in before and before["writes"] != now.get("writes"):  # (#2998)
+        return _why("writes", "HQ may no longer write through this connector")
     if "picked" in before and before["picked"] != now.get("picked"):  # (#2881)
         return _why("picked", "what HQ may change in that calendar or address book changed")
     if "bypass" in before and before["bypass"] != now.get("bypass"):
@@ -1513,6 +1521,11 @@ def view(row: dict) -> dict:
     if op is not None and op.draft:
         # The card fetches what it shows from the content route (#1611), never from this poll.
         out["content"] = True
+    if op is not None and op.group == "forge" and state == DONE:
+        from . import ask_forge
+
+        if url := ask_forge.link(row):  # the page of what it wrote (#2998)
+            out["forge_url"] = url
     if (
         op is not None
         and op.group in ("playbook", "skill", "automation")
@@ -1848,6 +1861,10 @@ def content(pid: str) -> tuple[int, dict]:
         from . import ask_workflows
 
         return 200, ask_workflows.content_view(draft)
+    if op_id.startswith("forge."):  # the issue's text or the comment (#2998)
+        from . import ask_forge
+
+        return 200, ask_forge.content_view(draft)
     if op_id == "memory.edit":
         return 200, {
             "kind": "diff",

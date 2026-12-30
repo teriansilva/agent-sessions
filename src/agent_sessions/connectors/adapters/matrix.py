@@ -57,13 +57,14 @@ async def probe(bound: Bound) -> dict:
 
 
 async def room_facts(bound: Bound, room_id: str) -> dict:
-    """``{label, members, member_ids, unavailable}`` for one room the bot is in. ``unavailable``
-    is a short reason (encrypted, or could not be checked), or None when the room may receive
-    messages.
+    """``{label, members, member_ids, names, unavailable}`` for one room the bot is in.
+    ``unavailable`` is a short reason (encrypted, or could not be checked), or None
+    when the room may receive messages.
 
     ``member_ids`` (#1841) is WHO is joined: the sorted user ids, the keys of the same
     ``/joined_members`` reply ``members`` counts. A reply of the wrong shape, or any id that is not
-    a user id, gives None — never a partial list — so an identity check can't pass on a guess."""
+    a user id, gives None — never a partial list — so an identity check can't pass on a guess.
+    ``names`` is what each calls themselves ("" for none): shown, never proof of who it is."""
     if not valid_room(room_id):
         raise ConnectorError(
             "refused", said("not a room id", "errorsConnectorAdapters.matrix.notRoomId")
@@ -87,6 +88,7 @@ async def room_facts(bound: Bound, room_id: str) -> dict:
     # counted (an error, a timeout, a reply of the wrong shape) is not eligible (Hermes 7605).
     members: int | None = None
     member_ids: list[str] | None = None
+    names: dict[str, str] = {}
     try:
         joined = await _get(bound, f"{base}/joined_members")
         if isinstance(joined, dict) and isinstance(joined.get("joined"), dict):
@@ -94,6 +96,9 @@ async def room_facts(bound: Bound, room_id: str) -> dict:
             ids = list(joined["joined"])
             if all(isinstance(u, str) and USER_ID_RE.fullmatch(u) for u in ids):
                 member_ids = sorted(ids)
+                for u, p in joined["joined"].items():
+                    n = text(p.get("display_name"), 80) if isinstance(p, dict) else ""
+                    names[u] = " ".join(n.split()) if n.isprintable() else ""
     except ConnectorError:
         members = None
     if members is None and unavailable is None:
@@ -102,6 +107,7 @@ async def room_facts(bound: Bound, room_id: str) -> dict:
         "label": label,
         "members": members,
         "member_ids": member_ids,
+        "names": names,
         "unavailable": unavailable,
     }
 

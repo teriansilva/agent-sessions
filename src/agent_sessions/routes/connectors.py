@@ -22,6 +22,7 @@ from .. import (
     connector_http,
     error_text,
     hq_inbound,
+    hq_rooms,
     notify_routes,
     template_secrets,
     view_text,
@@ -90,6 +91,28 @@ async def _run(fn: Callable, *args):
         ) from None
     except store.Refused as e:
         raise _BadRequest(error_text.of(e), 409 if e.code in _CONFLICTS else 422, e.code) from None
+
+
+async def _rooms(inst: dict, work) -> dict:
+    """Run one read or change of a Matrix connector's HQ rooms (#2991), its refusals as answers."""
+    if hq_inbound._adapter(inst) != "matrix-cs" or not store.tested_current(inst):
+        work.close()
+        raise _BadRequest("this needs a tested Matrix connector", 409, "not_eligible")
+    try:
+        return await work
+    except hq_inbound.Refused as e:
+        raise _BadRequest(e.detail, 422 if e.code == "bad_body" else 409, e.code) from None
+    except hq_inbound.StoreUnreadable:
+        raise _BadRequest(
+            said(
+                "HQ's messenger store can't be read; nothing was changed",
+                "errorsConnectors.route.hqMessengerStoreNothingChanged",
+            ),
+            503,
+            "inbound_unreadable",
+        ) from None
+    except connector_http.ConnectorError as e:
+        raise _BadRequest(e.detail, 502, e.code) from None
 
 
 _CONFLICTS = frozenset(
@@ -473,6 +496,49 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             ) from None
         inst = await _run(_instance, iid)
         return _json(await asyncio.to_thread(hq_inbound.public, iid, inst))
+
+    @app.get(PREFIX + "/instances/{iid}/hq-rooms")
+    async def get_hq_rooms(iid: str, offset: int = 0, _user: str = Depends(logged_in)):
+        """The Matrix rooms the bot is in, who is in each, and whom HQ answers there (#2991)."""
+        inst = await _run(_instance, iid)
+        return _json(await _rooms(inst, hq_rooms.listing(inst, max(0, min(offset, 100_000)))))
+
+    @app.post(PREFIX + "/instances/{iid}/hq-rooms")
+    async def set_hq_room(
+        iid: str,
+        request: Request,
+        _user: str = Depends(logged_in),
+        _csrf: None = Depends(csrf_guard),
+    ):
+        """Whom HQ answers in one Matrix room, and the guardrails (#2991): ``{room, enabled,
+        people: [{id, guardrails}], guardrails, generation}``. They get the Commander's own HQ,
+        so only the Commander's own request may change it: HQ's in-process ones are refused."""
+        if asgi_call.in_process(request.scope):
+            raise _BadRequest(
+                brand.named("only you can change this, in {product}"), 403, "locked_from_hq"
+            )
+        body = await _body(request)
+        if (
+            set(body) != {"room", "enabled", "people", "guardrails", "generation"}
+            or not isinstance(body["room"], str)
+            or not isinstance(body["enabled"], bool)
+            or not isinstance(body["generation"], int)
+            or isinstance(body["generation"], bool)
+        ):
+            raise _BadRequest("send exactly {room, enabled, people, guardrails, generation}")
+        inst = await _run(_instance, iid)
+        await _rooms(
+            inst,
+            hq_rooms.save(
+                inst,
+                body["room"],
+                body["enabled"],
+                body["people"],
+                body["guardrails"],
+                body["generation"],
+            ),
+        )
+        return _json({"room": await _rooms(inst, hq_rooms.one(inst, body["room"]))})
 
     @app.delete(PREFIX + "/instances/{iid}")
     async def delete_instance(

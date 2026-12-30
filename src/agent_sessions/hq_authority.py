@@ -211,6 +211,9 @@ CLASS_OF: dict[str, str] = {
     "storage.delete": "destructive",
     # its Undo: only his tap stages it (`ask_undo`)
     "storage.undo": "external",
+    # an issue or a comment on the Commander's connected forge (#2998), under his account there
+    "forge.issue": "external",
+    "forge.comment": "external",
     # single entries in the Commander's own calendar and contacts (#2881), never one with guests,
     # only where he let HQ change things
     "calendar.add": "external",
