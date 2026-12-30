@@ -54,6 +54,7 @@ bracketed paste it can end the paste early and turn the rest of the text into ke
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import json
 import logging
@@ -66,7 +67,7 @@ from collections.abc import Callable
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from . import brand, error_text, variable_names
+from . import brand, error_text, parsed_file, variable_names
 from .atomicjson import atomic_write_json, json_write_lock
 from .error_text import said
 from .federation import library_ids
@@ -76,7 +77,6 @@ log = logging.getLogger(__name__)
 
 STORE_VERSION = 3
 
-TEMPLATES_MAX = 200
 NAME_MAX = 120
 DESCRIPTION_MAX = 300
 TAGS_MAX = 8
@@ -118,7 +118,6 @@ _SURROGATE_RE = re.compile(r"[\ud800-\udfff]")
 
 #: What the client may show as caps. Served with the library so the editor needs no copy.
 LIMITS = {
-    "templates_max": TEMPLATES_MAX,
     "name_max": NAME_MAX,
     "description_max": DESCRIPTION_MAX,
     "tags_max": TAGS_MAX,
@@ -561,15 +560,38 @@ def _coerce_record(raw: object, *, stored_dir: Path) -> dict:
 # ---- store I/O -------------------------------------------------------------------------------
 
 
-def _read(path: Path) -> tuple[list[dict], bool]:
-    """The trustworthy records plus whether the file needs quarantining before the next write."""
+def _read(path: Path, *, only: str | None = None, shared: bool = False) -> tuple[list[dict], bool]:
+    """The trustworthy records plus whether the file needs quarantining before the next write.
+    ``only`` returns that one record (or none): a send needs one of possibly thousands.
+    ``shared`` returns the kept records themselves, which the caller must not change."""
+    # All stored paths in this read share the same textual boundary. Write-time checks
+    # still bind and open each upload individually.
+    stored_dir = uploads_dir()
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        return parsed_file.load(
+            "templates",
+            path,
+            lambda data: _parse(data, path, stored_dir),
+            context=stored_dir,
+            shared=shared,
+            pick=lambda got: (
+                got if only is None else ([r for r in got[0] if r["id"] == only], got[1])
+            ),
+        )
     except FileNotFoundError:
         return [], False
     except (OSError, ValueError) as e:
         log.warning("templates: %s is unreadable (%s); serving an empty library", path, e)
         return [], True
+
+
+#: The last parse's records by id, each with the stored item it was made from. Every send moves one
+#: template's usage counter, so the file changes each time while all others stay as they were.
+_checked: dict[Path, dict[str, tuple[dict, dict]]] = {}
+
+
+def _parse(data: str, path: Path, stored_dir: Path) -> tuple[list[dict], bool]:
+    raw = json.loads(data)
     if not isinstance(raw, dict):
         log.warning("templates: %s is not a template store; serving an empty library", path)
         return [], True
@@ -588,12 +610,16 @@ def _read(path: Path) -> tuple[list[dict], bool]:
     records: list[dict] = []
     seen: set[str] = set()
     damaged = False
-    # All stored paths in this read share the same textual boundary. Write-time checks
-    # still bind and open each upload individually.
-    stored_dir = uploads_dir()
+    before, after = _checked.get(stored_dir, {}), {}
     for item in raw["templates"]:
         try:
-            rec = _coerce_record(item, stored_dir=stored_dir)
+            tid = item.get("id") if isinstance(item, dict) else None
+            same = before.get(tid) if isinstance(tid, str) else None
+            if same is not None and same[0] == item:
+                rec = same[1]
+            else:
+                rec = _coerce_record(item, stored_dir=stored_dir)
+            after[rec["id"]] = (item, rec)
         except TemplateError as e:
             log.warning("templates: skipping an unreadable record in %s: %s", path, e)
             damaged = True
@@ -604,6 +630,8 @@ def _read(path: Path) -> tuple[list[dict], bool]:
             continue
         seen.add(rec["id"])
         records.append(rec)
+    _checked.clear()
+    _checked[stored_dir] = after
     return records, damaged
 
 
@@ -631,16 +659,21 @@ def _quarantine(path: Path) -> Path:
 
 
 def _write(path: Path, records: list[dict]) -> None:
-    atomic_write_json(path, {"version": STORE_VERSION, "templates": records}, mode=0o600)
+    # No indent: every send writes this file, and indenting is most of the time that takes.
+    atomic_write_json(
+        path, {"version": STORE_VERSION, "templates": records}, mode=0o600, indent=None
+    )
 
 
-def _mutate(fn: Callable[[list[dict]], dict | None]) -> dict | None:
+def _mutate(fn: Callable[[list[dict]], dict | None], *, replaces: bool = False) -> dict | None:
     """Read-modify-write the whole library under the sidecar lock.
 
     ``fn`` edits ``records`` in place and returns the record the caller wants back. It runs
     BEFORE the quarantine, so a refused mutation (validation, a stale edit) leaves a damaged file
     untouched; only an accepted one links it aside and then publishes the new document over
     the original name. A newer store version raises out of ``_read`` before anything happens.
+    A ``fn`` that only replaces whole records in the list, changes none, and can't make one
+    invalid says ``replaces``: the others are then neither copied nor checked again.
     """
     path = store_path()
     # Under the write seam's cross-process fence: a template send's fingerprint re-reads these
@@ -648,11 +681,15 @@ def _mutate(fn: Callable[[list[dict]], dict | None]) -> dict | None:
     from . import session_input
 
     with session_input.mutation_fence(), json_write_lock(path):
-        records, damaged = _read(path)
+        records, damaged = _read(path, shared=replaces)
+        records = list(records)
         result = fn(records)
         if damaged and path.exists():
             _quarantine(path)
         _write(path, records)
+        if replaces:
+            with contextlib.suppress(OSError, ValueError):  # only the next read's speed
+                parsed_file.wrote("templates", path, (records, False), context=uploads_dir())
     return result
 
 
@@ -731,10 +768,10 @@ def parse_fence(value: object) -> float:
 # ---- public API ------------------------------------------------------------------------------
 
 
-def _read_leniently(path: Path) -> list[dict]:
+def _read_leniently(path: Path, *, only: str | None = None) -> list[dict]:
     """The read-side contract: a store this build cannot understand is an empty library."""
     try:
-        records, _ = _read(path)
+        records, _ = _read(path, only=only)
     except TemplateStoreUnsupported as e:
         log.warning("templates: %s; serving an empty library", e)
         return []
@@ -810,7 +847,7 @@ def library_references_checked(name: str) -> list[dict]:
 
 
 def get_template(tid: str) -> dict:
-    return _find(_read_leniently(store_path()), tid)
+    return _find(_read_leniently(store_path(), only=tid), tid)
 
 
 def _check_library_fields(fields: dict, previous: dict | None = None) -> None:
@@ -873,7 +910,7 @@ def create_template(payload: object, *, tid: str | None = None, _mirror: bool = 
     """A new template. Its id is minted from the name, or is exactly ``tid`` (a share-bundle
     import, #1714 P3): then a held id raises ``TemplateIdTaken`` and nothing is written. An id in
     the reserved mirror shape is refused unless ``_mirror`` (the federation's mirror-apply path,
-    #2128 P4b) asks for it; mirrors count against ``TEMPLATES_MAX`` like every template."""
+    #2128 P4b) asks for it."""
     fields = validate(payload)
     if tid is not None and (not isinstance(tid, str) or not ID_RE.fullmatch(tid)):
         raise TemplateError(said("not a template id", "errorsLibrary.templates.templateId"))
@@ -898,14 +935,6 @@ def create_template(payload: object, *, tid: str | None = None, _mirror: bool = 
                     f"a template {tid} already exists",
                     "errorsLibrary.templates.templateAlreadyExists",
                     tid=str(tid),
-                )
-            )
-        if len(records) >= TEMPLATES_MAX:
-            raise TemplateError(
-                said(
-                    f"too many templates (max {TEMPLATES_MAX})",
-                    "errorsLibrary.templates.tooManyTemplatesMax",
-                    templatesMax=TEMPLATES_MAX,
                 )
             )
         _check_library_fields(fields)
@@ -1051,14 +1080,16 @@ def mark_used(tid: str) -> dict:
     """Bump the usage counters. ``updated_at`` is left alone: a send is not an edit."""
 
     def fn(records: list[dict]) -> dict:
-        rec = _find(records, tid)
+        found = _find(records, tid)
+        rec = dict(found)
+        records[records.index(found)] = rec
         # Saturate at the accepted maximum rather than write a count the next read refuses
         # (Hermes on #906: 2**53 + 1 made the whole template unreadable).
         rec["used_count"] = min(rec["used_count"] + 1, int(NUMBER_MAX))
         rec["last_used_at"] = time.time()
-        return dict(rec)
+        return parsed_file.copied(rec)
 
-    return _mutate(fn)  # type: ignore[return-value]
+    return _mutate(fn, replaces=True)  # type: ignore[return-value]
 
 
 __all__ = [
@@ -1073,7 +1104,6 @@ __all__ = [
     "LIMITS",
     "NAME_MAX",
     "TAGS_MAX",
-    "TEMPLATES_MAX",
     "NUMBER_MAX",
     "NUMBER_MAX_INT",
     "TemplateConflict",

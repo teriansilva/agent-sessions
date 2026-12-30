@@ -144,7 +144,7 @@ def test_round_trip_with_used_by_and_an_owner_only_file(auth_cfg, tmp_home):
     body = r.json()
     assert [v["name"] for v in body["variables"]] == ["staging_host", "test_cmd"]
     assert body["variables"][0]["used_by"] == [{"id": t["id"], "name": t["name"]}]
-    assert body["limits"]["variables_max"] == template_vars.VARIABLES_MAX
+    assert "variables_max" not in body["limits"]
 
     path = template_vars.store_path()
     assert path == tmp_home / ".config" / "agent-sessions" / "template-variables.json"
@@ -182,11 +182,6 @@ def test_duplicate_names_and_the_cap_are_refused(auth_cfg, tmp_home, monkeypatch
         "/api/template-variables", json={"name": "a", "value": "2"}, headers=_hdr(auth_cfg, csrf)
     )
     assert r.status_code == 422 and "already exists" in r.json()["detail"]
-    monkeypatch.setattr(template_vars, "VARIABLES_MAX", 1)
-    r = c.post(
-        "/api/template-variables", json={"name": "b", "value": "2"}, headers=_hdr(auth_cfg, csrf)
-    )
-    assert r.status_code == 422 and "too many" in r.json()["detail"]
 
 
 def test_patch_is_fenced_and_cannot_rename(auth_cfg, tmp_home):
@@ -423,9 +418,9 @@ def test_listing_reads_the_template_store_once_however_many_variables(tmp_home, 
     reads = []
     real = templates._read
 
-    def counting(path):
+    def counting(path, **how):
         reads.append(path)
-        return real(path)
+        return real(path, **how)
 
     monkeypatch.setattr(templates, "_read", counting)
     listed = template_vars.list_variables()

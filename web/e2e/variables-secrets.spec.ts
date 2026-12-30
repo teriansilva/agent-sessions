@@ -8,7 +8,7 @@ import { TOUCH_FLOOR } from "./touchTarget";
 // agent access, projects. The API is an in-page stub; the stored file's bytes never come back.
 // Runs on desktop AND mobile, light AND dark.
 
-const LIMITS = { variables_max: 100, value_max: 2000, name_max: 32, secret_min: 8, collections_max: 50 };
+const LIMITS = { value_max: 2000, name_max: 32, secret_min: 8 };
 const KEY_BYTES = "-----BEGIN PRIVATE KEY-----\nMIGTAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBHkwdwIBAQQgE2ESECRET\n";
 
 type Row = Record<string, unknown>;

@@ -8,7 +8,6 @@ import { expect, test, type Page } from "@playwright/test";
 // never offered for such a template. Runs on desktop AND mobile.
 
 const LIMITS = {
-  templates_max: 200,
   name_max: 120,
   description_max: 300,
   tags_max: 8,
@@ -161,7 +160,7 @@ async function boot(page: Page) {
       json: {
         variables: vars.map((v) => ({ ...v, used_by: [{ id: "migrate", name: "Run migration" }] })),
         collections: [], migration_required: false,
-        limits: { variables_max: 100, value_max: 2000, name_max: 32, secret_min: 8, collections_max: 50 },
+        limits: { value_max: 2000, name_max: 32, secret_min: 8 },
       },
     });
   });

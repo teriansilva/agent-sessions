@@ -9,7 +9,6 @@ import { TOUCH_FLOOR } from "./touchTarget";
 // on the phone. Runs on desktop AND mobile.
 
 const LIMITS = {
-  templates_max: 200,
   name_max: 120,
   description_max: 300,
   tags_max: 8,
@@ -85,7 +84,7 @@ async function boot(page: Page) {
     r.fulfill({
       json: {
         variables: [], collections: [], migration_required: false,
-        limits: { variables_max: 100, value_max: 2000, name_max: 32, secret_min: 8, collections_max: 50 },
+        limits: { value_max: 2000, name_max: 32, secret_min: 8 },
       },
     }),
   );

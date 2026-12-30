@@ -79,7 +79,7 @@ leaves the editor, asking before discarding unsaved changes. Navigating away als
 
 Variable names follow the field-name rule (a lowercase letter, then letters, digits or `_`, up to
 32 characters). A value is up to 2,000 characters, with the same control-character rule as the
-instructions. The library holds up to 100 variables, in its own file
+instructions. The library holds any number of variables, in its own file
 `~/.config/agent-sessions/template-variables.json` beside `templates.json` (override:
 `AGENT_SESSIONS_TEMPLATE_VARS`), written atomically at mode `0600`, with the same damaged-file and
 newer-version protections as the template library below.
@@ -286,7 +286,6 @@ gallery and the pickers, never at app start, and every templates response is sen
 
 | Bound | Value |
 |---|---|
-| Templates in the library | 200 |
 | Name | 120 characters |
 | Description | 300 characters |
 | Tags per template | 8, each up to 24 characters |
@@ -307,7 +306,7 @@ Two protections are worth knowing about:
   understand.
 
 ::: info Verified against
-Commit `8b1c66b` — `src/agent_sessions/templates.py § TEMPLATES_MAX, NAME_MAX, DESCRIPTION_MAX, TAGS_MAX, TAG_RE, BODY_MAX, FIELDS_MAX, FIELD_NAME_RE, LABEL_MAX, DEFAULT_MAX, IMAGES_MAX, IMAGE_SUFFIXES, store_path, _write, _read, _quarantine, _sorted`; `src/agent_sessions/routes/templates.py`; `src/agent_sessions/routes/upload.py § DIR_MODE, FILE_MODE, IMAGE_TYPES, upload_context`; `web/src/routes/Templates.tsx`, `web/src/routes/TemplateEditor.tsx`, `web/src/components/templates/`, `web/src/components/terminal/Compose.tsx`, `web/src/components/pulse/Composer.tsx`, `web/src/lib/templateMessage.ts`.
+Commit `8b1c66b` — `src/agent_sessions/templates.py § NAME_MAX, DESCRIPTION_MAX, TAGS_MAX, TAG_RE, BODY_MAX, FIELDS_MAX, FIELD_NAME_RE, LABEL_MAX, DEFAULT_MAX, IMAGES_MAX, IMAGE_SUFFIXES, store_path, _write, _read, _quarantine, _sorted`; `src/agent_sessions/routes/templates.py`; `src/agent_sessions/routes/upload.py § DIR_MODE, FILE_MODE, IMAGE_TYPES, upload_context`; `web/src/routes/Templates.tsx`, `web/src/routes/TemplateEditor.tsx`, `web/src/components/templates/`, `web/src/components/terminal/Compose.tsx`, `web/src/components/pulse/Composer.tsx`, `web/src/lib/templateMessage.ts`.
 :::
 
 

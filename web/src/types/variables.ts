@@ -40,7 +40,7 @@ export interface SharedVariablesResponse {
   variables: SharedVariable[];
   collections: VariableCollection[];
   migration_required: boolean;
-  limits: { variables_max: number; value_max: number; name_max: number; secret_min: number; collections_max: number };
+  limits: { value_max: number; name_max: number; secret_min: number };
 }
 export interface SharedVariableInput {
   name: string;

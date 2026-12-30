@@ -24,7 +24,7 @@ vi.mock("../lib/api", async () => {
       createTemplate: vi.fn(),
       deleteTemplate: vi.fn(),
       templateVariables: vi.fn(() =>
-        Promise.resolve({ variables: [], limits: { variables_max: 100, value_max: 2000, name_max: 32 } }),
+        Promise.resolve({ variables: [], limits: { value_max: 2000, name_max: 32 } }),
       ),
       createTemplateVariable: vi.fn(),
       updateTemplateVariable: vi.fn(),
@@ -52,7 +52,6 @@ beforeEach(() => {
 });
 
 const LIMITS = {
-  templates_max: 200,
   name_max: 120,
   description_max: 300,
   tags_max: 8,

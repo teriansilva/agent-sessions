@@ -16,6 +16,7 @@ import { api, ApiError } from "../lib/api";
 import { keep, said, type Said } from "../lib/i18n/said";
 import { protect, rich } from "../lib/i18n/rich";
 import { useT } from "../lib/i18n/useT";
+import { useGrowing } from "../lib/useGrowing";
 import type {
   Template,
   TemplateLimits,
@@ -128,6 +129,7 @@ export default function Templates() {
     const q = query.trim().toLowerCase();
     return (templates ?? []).filter((t) => (!effTag || t.tags.includes(effTag)) && matches(t, q));
   }, [templates, effTag, query]);
+  const { n: drawn, markAt, nearEnd } = useGrowing(visible.length, `${effTag ?? ""}\n${query}`);
 
   const duplicate = async (t: Template) => {
     setBusy(true);
@@ -400,10 +402,10 @@ export default function Templates() {
 
             {visible.length > 0 && (
               <ul className={styles.cards} aria-label={t("templates.picker.list")}>
-                {visible.map((tpl) => {
+                {visible.slice(0, drawn).map((tpl, i) => {
                   const mirrored = !!mirrorOf(mirrors, "template", tpl.id);
                   return (
-                  <li key={tpl.id} className={styles.card} data-template-id={tpl.id}>
+                  <li key={tpl.id} ref={i === markAt ? nearEnd : undefined} className={styles.card} data-template-id={tpl.id}>
                     {/* The dossier's stamp line (#1574 board L1): kind, then the template's place
                         in the library (the list's order, last used first). */}
                     <div className={styles.dh} aria-hidden="true">

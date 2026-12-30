@@ -7,7 +7,7 @@ import { expect, test, type Page } from "@playwright/test";
 // in a clipped box — so this test scrolls the way a person does (a wheel on desktop, a touch
 // swipe on a phone) and never clicks or focuses its way down.
 
-const LIMITS = { variables_max: 100, value_max: 2000, name_max: 32, secret_min: 8, collections_max: 50 };
+const LIMITS = { value_max: 2000, name_max: 32, secret_min: 8 };
 const PROJECTS = Array.from({ length: 14 }, (_, i) => ({
   id: `p${i}`,
   name: `Project ${String(i + 1).padStart(2, "0")}`,

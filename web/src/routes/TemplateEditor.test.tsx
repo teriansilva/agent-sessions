@@ -39,7 +39,6 @@ beforeEach(() => {
 });
 
 const LIMITS = {
-  templates_max: 200,
   name_max: 120,
   description_max: 300,
   tags_max: 8,
@@ -620,7 +619,7 @@ test("the save-as-template prefill is consumed once: the entry's state is cleare
 test("switching a field to Library clears its default, shows the library's value, previews it, and saves source=library", async () => {
   mocked.templateVariables.mockResolvedValue({
     variables: [{ name: "issue_ref", value: "ACME-7", created_at: 1, updated_at: 1, used_by: [] }],
-    limits: { variables_max: 100, value_max: 2000, name_max: 32 },
+    limits: { value_max: 2000, name_max: 32 },
   });
   mocked.updateTemplate.mockResolvedValue(tpl({ updated_at: 1_788_440_000 }));
   renderEditor("/templates/pr-review");
@@ -647,7 +646,7 @@ test("switching a field to Library clears its default, shows the library's value
 test("a library field whose variable does not exist says so and previews its token", async () => {
   mocked.templateVariables.mockResolvedValue({
     variables: [],
-    limits: { variables_max: 100, value_max: 2000, name_max: 32 },
+    limits: { value_max: 2000, name_max: 32 },
   });
   renderEditor("/templates/pr-review");
   await userEvent.selectOptions(await screen.findByLabelText(/field 2 source/i), "library");
@@ -660,7 +659,7 @@ test("a library field whose variable does not exist says so and previews its tok
 test("a field set to Secret drops its default, previews a mask, and saves kind=secret (#1090 Phase 2)", async () => {
   mocked.templateVariables.mockResolvedValue({
     variables: [],
-    limits: { variables_max: 100, value_max: 2000, name_max: 32, secret_min: 8 },
+    limits: { value_max: 2000, name_max: 32, secret_min: 8 },
   });
   mocked.updateTemplate.mockResolvedValue(tpl({ updated_at: 1_788_440_000 }));
   renderEditor("/templates/pr-review");

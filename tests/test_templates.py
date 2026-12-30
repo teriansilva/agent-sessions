@@ -117,7 +117,7 @@ def test_create_list_get_round_trip(auth_cfg, tmp_home):
 
     listed = c.get("/api/templates").json()
     assert [t["id"] for t in listed["templates"]] == ["pr-review-checklist"]
-    assert listed["limits"]["templates_max"] == templates.TEMPLATES_MAX
+    assert "templates_max" not in listed["limits"]
     assert listed["limits"]["body_max"] == templates.BODY_MAX
 
     # On disk: owner-only, the documented shape.
@@ -245,15 +245,19 @@ def test_image_must_be_inside_uploads_and_be_a_picture(auth_cfg, tmp_home):
     assert not templates.store_path().exists()
 
 
-def test_library_cap(auth_cfg, tmp_home, monkeypatch):
-    monkeypatch.setattr(templates, "TEMPLATES_MAX", 2)
+def test_the_library_has_no_count(auth_cfg, tmp_home):
+    """#3008: 200 had no reason. The new one is found and listed like the others."""
     c = _client(auth_cfg)
     csrf = _login(c, auth_cfg)
-    _create(c, auth_cfg, csrf, name="one")
-    _create(c, auth_cfg, csrf, name="two")
-    r = c.post("/api/templates", json=_payload(name="three"), headers=_hdr(auth_cfg, csrf))
-    assert r.status_code == 422 and "too many templates" in r.json()["detail"]
-    assert len(c.get("/api/templates").json()["templates"]) == 2
+    first = _create(c, auth_cfg, csrf, name="one")
+    path = templates.store_path()
+    doc = json.loads(path.read_text())
+    doc["templates"] = [{**doc["templates"][0], "id": f"t{n}"} for n in range(250)]
+    path.write_text(json.dumps(doc))
+    made = _create(c, auth_cfg, csrf, name="one more")
+    listed = c.get("/api/templates").json()["templates"]
+    assert len(listed) == 251 and made["id"] in {t["id"] for t in listed}
+    assert templates.get_template("t249")["body"] == first["body"]
 
 
 # ---- the upload read-back route --------------------------------------------------------------

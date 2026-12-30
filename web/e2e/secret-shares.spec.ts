@@ -9,7 +9,7 @@ import { TOUCH_FLOOR } from "./touchTarget";
 // in-page model of routes/federation_secrets.py; no value is ever part of it.
 
 const NOW = () => Date.now() / 1000;
-const LIMITS = { variables_max: 100, value_max: 2000, name_max: 32, secret_min: 8, collections_max: 50 };
+const LIMITS = { value_max: 2000, name_max: 32, secret_min: 8 };
 const LAB = "a".repeat(32);
 const OFFICE = "b".repeat(32);
 const QA = "c".repeat(32);

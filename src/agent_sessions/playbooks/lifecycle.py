@@ -234,10 +234,7 @@ def _prepared(records: list[dict], pid: str, choices: list[dict]) -> tuple[list[
         after.append(item)
         written[name] = item
     after.sort(key=template_vars._key)
-    if (
-        len(after) > template_vars.RECORDS_MAX
-        or len(_mine(after, pid)) > template_vars.PROJECT_VARIABLES_MAX
-    ):
+    if len(_mine(after, pid)) > template_vars.PROJECT_VARIABLES_MAX:
         raise store.StoreError(
             said("the variables store is full", "errorsPlaybookDeploy.lifecycle.variablesStoreFull")
         )

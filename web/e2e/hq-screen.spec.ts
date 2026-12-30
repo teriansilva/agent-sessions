@@ -53,7 +53,6 @@ const titleOf = (key: string) => sessions.find((s) => s.id === key)!.title;
 const M1 = `msn_${"a".repeat(32)}`;
 const A1 = "1234-5678-1234-5678";
 const TEMPLATE_LIMITS = {
-  templates_max: 200,
   name_max: 120,
   description_max: 300,
   tags_max: 8,

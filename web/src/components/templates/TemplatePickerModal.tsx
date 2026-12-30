@@ -7,6 +7,7 @@ import { api } from "../../lib/api";
 import { protect, rich } from "../../lib/i18n/rich";
 import { keep, said, type Said } from "../../lib/i18n/said";
 import { useT } from "../../lib/i18n/useT";
+import { useGrowing } from "../../lib/useGrowing";
 import {
   hasSecret,
   maskedValues,
@@ -183,6 +184,9 @@ export function TemplatePickerModal({
     const q = query.trim().toLowerCase();
     return (templates ?? []).filter((t) => matches(t, q));
   }, [templates, query]);
+  // A template picked in the gallery is drawn however far down the list it is.
+  const picked = preselect ? visible.findIndex((tpl) => tpl.id === preselect) + 1 : 0;
+  const { n: drawn, markAt, nearEnd } = useGrowing(visible.length, query, picked);
   const selected = templates?.find((t) => t.id === selectedId) ?? null;
   const missing = selected ? missingRequired(selected.fields, values) : [];
   const unset = selected ? missingLibrary(selected.fields, library ?? NO_LIBRARY, secretLib) : [];
@@ -326,10 +330,10 @@ export function TemplatePickerModal({
 
         {visible.length > 0 && (
           <ul className={styles.list} aria-label={t("templatePicker.picker.list")}>
-            {visible.map((tpl) => {
+            {visible.slice(0, drawn).map((tpl, i) => {
               const on = tpl.id === selectedId;
               return (
-                <li key={tpl.id} className={`${styles.row} ${on ? styles.rowOn : ""}`}>
+                <li key={tpl.id} ref={i === markAt ? nearEnd : undefined} className={`${styles.row} ${on ? styles.rowOn : ""}`}>
                   <button
                     type="button"
                     className={styles.pick}

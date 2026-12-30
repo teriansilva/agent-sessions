@@ -855,7 +855,7 @@ export async function mockMcp(page: Page, f: Fake): Promise<void> {
         variables: f.variables.map((v) => ({ ...v, definition: { value_type: "text" }, set: true, created_at: v.updated_at })),
         collections: [],
         migration_required: false,
-        limits: { variables_max: 200, collections_max: 100, secret_min: 8, value_max: 10000, name_max: 64 },
+        limits: { secret_min: 8, value_max: 10000, name_max: 64 },
       });
     if (path === "/api/variables" && req.method() === "POST") {
       // The store is name-unique: an existing name is refused, never replaced (`template_vars`).

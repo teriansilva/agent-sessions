@@ -72,7 +72,7 @@ test("Library names its seven entries; Automations light Workflows, not Missions
 test("Variables is a tab of Prompt Templates with its own screen (#2626)", async ({ page }) => {
   await page.route("**/api/variables", (r) => r.fulfill({ json: {
     variables: [], collections: [], migration_required: false,
-    limits: { variables_max: 200, collections_max: 100, secret_min: 8, value_max: 10000, name_max: 64 },
+    limits: { secret_min: 8, value_max: 10000, name_max: 64 },
   } }));
   await page.goto(TEMPLATES_PATH);
   await page

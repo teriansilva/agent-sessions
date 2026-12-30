@@ -85,7 +85,7 @@ def library() -> dict:
     return {
         **_snapshot(records, raw.get("collections", [])),
         "migration_required": bool(raw) and raw.get("version", 0) < 4,
-        "limits": {**store.LIMITS, "collections_max": variable_document.COLLECTIONS_MAX},
+        "limits": store.LIMITS,
     }
 
 
@@ -207,10 +207,6 @@ def create(payload: object, *, mirror: bool = False) -> dict:
         projects = store._project_dependants(records, name)
         if dependants or projects:
             raise store.VariableInUse(name, dependants, projects)
-        if len(globals_) >= store.VARIABLES_MAX:
-            raise store.VariableError(
-                said("the variables library is full", "errorsLibrary.shared.variablesLibraryFull")
-            )
         # Live AND retired: a deleted record's id is never reused (its access log, an agent's
         # copies and any leftover sealed blob are keyed by it — independent review of #1816).
         if chosen is not None and (
@@ -739,7 +735,7 @@ def _collection_fields(payload: object, records: list[dict]) -> dict:
         )
     name = templates._text(payload, "name", max_len=80, required=True)
     members = payload["variable_ids"]
-    if not isinstance(members, list) or len(members) > store.VARIABLES_MAX:
+    if not isinstance(members, list):
         raise store.VariableError(
             said(
                 "variable_ids must be a list of shared variable IDs",
@@ -776,12 +772,6 @@ def save_collection(payload: object, cid: str | None = None, expected: float | N
                 said(
                     "a collection with this name already exists",
                     "errorsLibrary.shared.collectionNameAlreadyExists",
-                )
-            )
-        if previous is None and len(collections) >= variable_document.COLLECTIONS_MAX:
-            raise store.VariableError(
-                said(
-                    "the collections library is full", "errorsLibrary.shared.collectionsLibraryFull"
                 )
             )
         now = time.time()

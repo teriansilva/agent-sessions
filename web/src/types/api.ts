@@ -240,7 +240,6 @@ export type TemplateInput = Pick<
 
 /** The server's bounds, served with the library so the editor never hardcodes a cap. */
 export interface TemplateLimits {
-  templates_max: number;
   name_max: number;
   description_max: number;
   tags_max: number;
@@ -284,7 +283,6 @@ export interface TemplateVariable {
 }
 
 export interface TemplateVariableLimits {
-  variables_max: number;
   value_max: number;
   name_max: number;
   /** Minimum length of any secret, stored or typed once. */

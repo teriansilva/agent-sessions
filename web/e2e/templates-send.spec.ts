@@ -8,7 +8,6 @@ import { expect, test, type Page } from "@playwright/test";
 
 const UP = "/home/u/.agent-sessions/uploads";
 const LIMITS = {
-  templates_max: 200,
   name_max: 120,
   description_max: 300,
   tags_max: 8,

@@ -249,8 +249,8 @@ export default function Variables() {
     <header className={styles.head}>
       <div><div className={`nj-kicker ${styles.eyebrow}`}><span className="nj-notch" aria-hidden="true" />{rich(t("variables.page.kicker"), [(s) => <b>{s}</b>])}</div><h1 ref={titleRef} tabIndex={-1}>{t("variables.page.heading")}</h1></div>
       <ShareActions kind="variable" onImported={() => { setShareRound(n => n + 1); void load(); }}>
-        <button className={buttons.ghost} disabled={locked || !library || needsMigration || variables.length >= library.limits.variables_max} onClick={() => editVariable(undefined, "secret")}><LockKeyhole size={14} aria-hidden="true" /> {t("variables.page.newSecret")}</button>
-        <button className={buttons.primary} disabled={locked || !library || needsMigration || variables.length >= library.limits.variables_max} onClick={() => editVariable()}><Plus size={14} aria-hidden="true" /> {t("variables.page.newVariable")}</button>
+        <button className={buttons.ghost} disabled={locked || !library || needsMigration} onClick={() => editVariable(undefined, "secret")}><LockKeyhole size={14} aria-hidden="true" /> {t("variables.page.newSecret")}</button>
+        <button className={buttons.primary} disabled={locked || !library || needsMigration} onClick={() => editVariable()}><Plus size={14} aria-hidden="true" /> {t("variables.page.newVariable")}</button>
       </ShareActions>
     </header>
     <LinkTabs label={t("variables.page.tabs")} tabs={TEMPLATE_TABS} here={VARIABLES_PATH} />
@@ -269,7 +269,7 @@ export default function Variables() {
         </div>
         {((copies?.variables.length ?? 0) > 0 || Object.keys(copies?.refusals ?? {}).length > 0) && <button className={styles.collection} aria-pressed={selected === "shared"} disabled={locked} data-testid="rail-shared-with-you" onClick={() => setSelected("shared")}><span>{t("variables.page.sharedWithYou")}</span><span className={styles.count}>{copies?.variables.length}</span></button>}
         <button className={styles.collection} aria-pressed={selected === "peers"} disabled={locked} data-testid="rail-shared-with-me" onClick={() => setSelected("peers")}><span>{t("variables.page.sharedWithMe")}</span><span className={styles.count}>{[...mirrors.values()].filter(m => m.kind === "variable").length}</span></button>
-        <button className={`${buttons.ghost} ${styles.newCollection}`} disabled={locked || needsMigration || collections.length >= library.limits.collections_max} onClick={() => editCollection()}><Plus size={14} aria-hidden="true" /> {t("variables.page.newCollection")}</button>
+        <button className={`${buttons.ghost} ${styles.newCollection}`} disabled={locked || needsMigration} onClick={() => editCollection()}><Plus size={14} aria-hidden="true" /> {t("variables.page.newCollection")}</button>
       </aside>
       <section className={styles.content} aria-label={editor ? t("variables.page.editItem") : t("variables.page.variables")}>
         {editor ? <form

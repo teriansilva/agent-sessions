@@ -129,7 +129,7 @@ const VARIABLES = {
   ],
   collections: [{ id: "c1", name: "Prod", variable_ids: ["id-1"], created_at: 1, updated_at: 1 }],
   migration_required: false,
-  limits: { variables_max: 100, collections_max: 50, secret_min: 8, value_max: 2000, name_max: 32 },
+  limits: { secret_min: 8, value_max: 2000, name_max: 32 },
 };
 
 type Writes = { path: string; body: unknown }[];
@@ -141,7 +141,7 @@ async function setup(page: Page) {
     r.fulfill({
       json: {
         templates: [],
-        limits: { templates_max: 200, name_max: 120, description_max: 300, tags_max: 8, body_max: 100000, fields_max: 12, label_max: 60, default_max: 500, images_max: 8, image_suffixes: [".png"] },
+        limits: { name_max: 120, description_max: 300, tags_max: 8, body_max: 100000, fields_max: 12, label_max: 60, default_max: 500, images_max: 8, image_suffixes: [".png"] },
       },
     }),
   );

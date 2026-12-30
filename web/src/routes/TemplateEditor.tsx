@@ -68,7 +68,6 @@ type Form = TemplateInput;
 const EMPTY: Form = { name: "", description: "", tags: [], body: "", fields: [], images: [] };
 
 const FALLBACK_LIMITS: TemplateLimits = {
-  templates_max: 200,
   name_max: 120,
   description_max: 300,
   tags_max: 8,

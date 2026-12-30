@@ -120,7 +120,6 @@ const PNG = Buffer.from(
 );
 const IMAGE_PATH = "/home/u/.agent-sessions/uploads/20260903-1-shot.png";
 const TEMPLATE_LIMITS = {
-  templates_max: 200,
   name_max: 120,
   description_max: 300,
   tags_max: 8,
@@ -147,7 +146,7 @@ const TEMPLATE = {
 
 // --- Variables (from `variables-secrets.spec.ts`) --------------------------------------------------
 
-const VARIABLE_LIMITS = { variables_max: 100, value_max: 2000, name_max: 32, secret_min: 8, collections_max: 50 };
+const VARIABLE_LIMITS = { value_max: 2000, name_max: 32, secret_min: 8 };
 const TEXT_VARIABLE = {
   id: "id-host",
   name: "default_branch",
@@ -412,7 +411,7 @@ async function instance(page: Page, lang: "en" | "de") {
     r.fulfill({ json: { templates: [TEMPLATE], limits: TEMPLATE_LIMITS } }),
   );
   await page.route(/\/api\/template-variables(\?.*)?$/, (r) =>
-    r.fulfill({ json: { variables: [], limits: { variables_max: 100, value_max: 2000, name_max: 32 } } }),
+    r.fulfill({ json: { variables: [], limits: { value_max: 2000, name_max: 32 } } }),
   );
   await page.route("**/api/uploads/*", (r) => r.fulfill({ status: 200, contentType: "image/png", body: PNG }));
   // Variables, and the secret-sharing reads beside them (no peers, nothing shared).

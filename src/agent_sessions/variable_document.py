@@ -21,8 +21,6 @@ from .error_text import said
 ID_RE = re.compile(r"[0-9a-f]{32}")
 IDENTITY_KEYS = frozenset({"id", "scope", "project_id", "name", "kind"})
 DOCUMENT_KEYS = frozenset({"version", "variables", "identities", "collections"})
-COLLECTIONS_MAX = 100
-IDENTITIES_MAX = 32_000
 
 
 class IdentityError(ValueError):
@@ -58,13 +56,6 @@ def validate(doc: dict, records: list[dict]) -> list[dict]:
             )
         )
     ledger = doc["identities"]
-    if len(ledger) > IDENTITIES_MAX:
-        raise IdentityError(
-            said(
-                "the variable identity ledger is full",
-                "errorsLibrary.identity.variableIdentityLedgerFull",
-            )
-        )
     by_id: dict[str, dict] = {}
     # Retired entries still validate completely; they are never silently repaired from a
     # same-name record. Imports are deferred to avoid the store/format import cycle.
@@ -111,7 +102,7 @@ def validate(doc: dict, records: list[dict]) -> list[dict]:
             )
         live_ids.add(vid)
     collections = doc.get("collections")
-    if not isinstance(collections, list) or len(collections) > COLLECTIONS_MAX:
+    if not isinstance(collections, list):
         raise IdentityError(
             said(
                 "the variable collections inventory is unreadable",

@@ -101,7 +101,7 @@ async function setup(page: Page) {
         variables: [],
         collections: [],
         migration_required: false,
-        limits: { variables_max: 200, collections_max: 100, secret_min: 8, value_max: 10000, name_max: 64 },
+        limits: { secret_min: 8, value_max: 10000, name_max: 64 },
       },
     }),
   );

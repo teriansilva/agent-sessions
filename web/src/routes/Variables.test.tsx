@@ -15,7 +15,7 @@ const variable = (patch: Partial<SharedVariable> = {}): SharedVariable => ({ id:
 let data: SharedVariablesResponse;
 beforeEach(() => {
   vi.resetAllMocks();
-  data = { variables: [variable()], collections: [], migration_required: false, limits: { variables_max: 100, value_max: 2000, name_max: 32, secret_min: 8, collections_max: 50 } };
+  data = { variables: [variable()], collections: [], migration_required: false, limits: { value_max: 2000, name_max: 32, secret_min: 8 } };
   mocked.variables.mockImplementation(async () => structuredClone(data));
   mocked.projectPickerEntities.mockResolvedValue({ projects: [{ id: "atlas", name: "Atlas iOS" }, { id: "beta", name: "Beta" }] } as never);
   mocked.variableAccessLog.mockResolvedValue({ entries: [] });

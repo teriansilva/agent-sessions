@@ -6,7 +6,7 @@ import { expect, test, type Page } from "@playwright/test";
 // Variables list or the form wider than the screen.
 
 const LONG = "supabase_service_role_key_for_the_production_environment_eu_west"; // 64
-const LIMITS = { variables_max: 100, value_max: 2000, name_max: 64, secret_min: 8, collections_max: 50 };
+const LIMITS = { value_max: 2000, name_max: 64, secret_min: 8 };
 
 async function boot(page: Page, created: { name: string }[] = []) {
   const rows = [

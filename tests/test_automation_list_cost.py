@@ -5,7 +5,7 @@ from collections import Counter
 from functools import wraps
 
 from agent_sessions import automations_store as store
-from agent_sessions import projects, templates
+from agent_sessions import parsed_file, projects, templates
 from agent_sessions.routes import automations as routes
 from test_automation_blocks import _body, world  # noqa: F401
 
@@ -34,11 +34,15 @@ def test_the_complete_list_validates_each_template_once_within_300_ms(world, mon
         for name in ("_read", "_coerce_record", "uploads_dir"):
             count(mp, name)
         for read in (routes._list, lambda: routes.public(row)):
-            calls.clear()
-            assert read()
-            assert calls["_read"] == 1
-            assert calls["_coerce_record"] == 100
-            assert calls["uploads_dir"] <= 1
+            # As after a restart, then again with the library unchanged (#3008).
+            parsed_file._kept.clear()
+            templates._checked.clear()
+            for checked in (100, 0):
+                calls.clear()
+                assert read()
+                assert calls["_read"] == 1
+                assert calls["_coerce_record"] == checked
+                assert calls["uploads_dir"] <= 1
 
     # Time the synchronous handler on its reading thread, without the instrumentation.
     # This first request warms the caches. The p95 nearest rank of 20 is the 19th.

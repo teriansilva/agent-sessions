@@ -124,7 +124,7 @@ async function mockApp(page: Page, opts: Opts = {}): Promise<Mocks> {
         })),
         collections: [],
         migration_required: false,
-        limits: { variables_max: 1, value_max: 1, name_max: 1, secret_min: 1, collections_max: 1 },
+        limits: { value_max: 1, name_max: 1, secret_min: 1 },
       },
     }),
   );

@@ -42,6 +42,7 @@ from pathlib import Path
 from . import (
     brand,
     error_text,
+    parsed_file,
     template_secrets,
     variable_document,
     variable_names,
@@ -58,12 +59,9 @@ STORE_VERSION = 4
 # Deployment journals and review fingerprints retain their exact pre-ID record shape.
 BINDING_SNAPSHOT_VERSION = 3
 
-VARIABLES_MAX = 100
 VALUE_MAX = 2_000
 #: Bindings one project may hold (a playbook declares at most 32 variables; room for two).
 PROJECT_VARIABLES_MAX = 64
-#: Every record across every scope: the file stays small enough to read on every send.
-RECORDS_MAX = 4_000
 
 EDITABLE_KEYS = frozenset({"name", "value", "kind"})
 KINDS = ("text", "secret", "secret_file")
@@ -79,7 +77,6 @@ REF_GLOBAL = "global"
 PROJECT_ID_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 
 LIMITS = {
-    "variables_max": VARIABLES_MAX,
     "value_max": VALUE_MAX,
     "name_max": variable_names.VARIABLE_NAME_MAX,
     "secret_min": 8,
@@ -610,7 +607,12 @@ def public_binding(rec: dict) -> dict:
 def _read(path: Path, *, document: dict | None = None) -> tuple[list[dict], bool]:
     """The trustworthy records plus whether the file needs quarantining before the next write."""
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        got = parsed_file.load(
+            "template vars",
+            path,
+            lambda data: _parse(data, path),
+            pick=lambda parsed: parsed if document is not None else parsed[:2],
+        )
     except FileNotFoundError:
         return [], False
     except (OSError, ValueError, RecursionError) as e:
@@ -618,10 +620,21 @@ def _read(path: Path, *, document: dict | None = None) -> tuple[list[dict], bool
             "template vars: %s is unreadable (%s); serving an empty library", path, type(e).__name__
         )
         return [], True
+    records, damaged = got[:2]
+    if document is not None:
+        document.update(got[2])
+    return records, damaged
+
+
+def _parse(data: str, path: Path) -> tuple[list[dict], bool, dict]:
+    raw = json.loads(data)
+    records, damaged = _checked(raw, path)
+    return records, damaged, raw if isinstance(raw, dict) else {}
+
+
+def _checked(raw: object, path: Path) -> tuple[list[dict], bool]:
     if not isinstance(raw, dict):
         return [], True
-    if document is not None:
-        document.update(raw)
     # Version BEFORE shape, for the reason templates._read gives.
     version = raw.get("version")
     if isinstance(version, int) and not isinstance(version, bool) and version > STORE_VERSION:
@@ -851,14 +864,6 @@ def _transaction(
     collections = original.get("collections", [])
     before = {_key(r): _labels_and_value(r) for r in records}
     result = fn(records, collections)
-    if len(records) > RECORDS_MAX:
-        raise VariableError(
-            said(
-                f"the variables store is full (max {RECORDS_MAX} records)",
-                "errorsLibrary.variables.variablesStoreFullMax",
-                recordsMax=RECORDS_MAX,
-            )
-        )
     records[:] = [_coerce_record(rec, STORE_VERSION) for rec in records]
     _guard_changed_labels(records, before)
     globals_ = {r["name"]: r for r in records if _is_global(r)}
@@ -1092,44 +1097,17 @@ def _secret_values_checked(*, lenient_files: bool = False) -> list[str]:
     nothing to redact" (Hermes on #1105). A single record that does not validate is skipped: its
     plaintext is unknowable whichever way this answers.
     """
-    path = store_path()
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        entries = parsed_file.load("template vars, redaction", store_path(), _entries)
     except FileNotFoundError:
-        return {}
-    if not isinstance(raw, dict) or not isinstance(raw.get("variables"), list):
-        raise VariableError(
-            said(
-                "the variables store is not readable as a store",
-                "errorsLibrary.variables.variablesStoreReadableStore",
-            )
-        )
-    version = raw.get("version")
-    if isinstance(version, int) and not isinstance(version, bool) and version > STORE_VERSION:
-        raise VariableStoreUnsupported(version)
-    if isinstance(version, bool) or not isinstance(version, int) or version < 1:
-        raise VariableError(
-            said(
-                "the variables store is not readable as a store",
-                "errorsLibrary.variables.variablesStoreReadableStore",
-            )
-        )
-    if version >= 4 and set(raw) != variable_document.DOCUMENT_KEYS:
-        raise VariableError(
-            said(
-                "the variables store has unknown or missing metadata",
-                "errorsLibrary.variables.variablesStoreUnknownMissing",
-            )
-        )
+        return []
     # A LIST, not a map keyed by identity: two records that claim the same identity (a damaged or
     # hand-edited file) both carry a plaintext, and keying by identity let the later one hide the
     # earlier from redaction (Hermes 5512). Use is refused for duplicates elsewhere; redaction
     # covers every value.
     out: list[str] = []
-    for item in raw["variables"]:
-        try:
-            rec = _coerce_record(item, version)
-        except VariableError:
+    for rec, item, version in entries:
+        if rec is None:
             # A record that fails validation may still carry a decryptable secret (damaged
             # METADATA — a bad timestamp — does not touch the authenticated envelope). Recover it
             # from the envelope alone; if it looks like a secret and cannot be recovered, the
@@ -1172,6 +1150,43 @@ def _secret_values_checked(*, lenient_files: bool = False) -> list[str]:
             )
             if v is not None:
                 out.append(v)
+    return out
+
+
+def _entries(data: str) -> list[tuple[dict | None, object, int]]:
+    """``(record, None, version)`` for each one that validates, ``(None, raw item, version)`` for
+    each that does not. Raises where the file as a whole is not a store."""
+    raw = json.loads(data)
+    if not isinstance(raw, dict) or not isinstance(raw.get("variables"), list):
+        raise VariableError(
+            said(
+                "the variables store is not readable as a store",
+                "errorsLibrary.variables.variablesStoreReadableStore",
+            )
+        )
+    version = raw.get("version")
+    if isinstance(version, int) and not isinstance(version, bool) and version > STORE_VERSION:
+        raise VariableStoreUnsupported(version)
+    if isinstance(version, bool) or not isinstance(version, int) or version < 1:
+        raise VariableError(
+            said(
+                "the variables store is not readable as a store",
+                "errorsLibrary.variables.variablesStoreReadableStore",
+            )
+        )
+    if version >= 4 and set(raw) != variable_document.DOCUMENT_KEYS:
+        raise VariableError(
+            said(
+                "the variables store has unknown or missing metadata",
+                "errorsLibrary.variables.variablesStoreUnknownMissing",
+            )
+        )
+    out: list[tuple[dict | None, object, int]] = []
+    for item in raw["variables"]:
+        try:
+            out.append((_coerce_record(item, version), None, version))
+        except VariableError:
+            out.append((None, item, version))
     return out
 
 
@@ -1375,14 +1390,6 @@ def create_variable(payload: object) -> dict:
         dependants = tstore.library_references_checked(fields["name"])
         if projects or dependants:
             raise VariableInUse(fields["name"], dependants, projects)
-        if len(globals_) >= VARIABLES_MAX:
-            raise VariableError(
-                said(
-                    f"too many variables (max {VARIABLES_MAX})",
-                    "errorsLibrary.variables.tooManyVariablesMax",
-                    variablesMax=VARIABLES_MAX,
-                )
-            )
         now = time.time()
         rec = _stored(fields, SCOPE_GLOBAL, None, now, now)
         records.append(rec)
@@ -1790,7 +1797,6 @@ __all__ = [
     "SCOPES",
     "STORE_VERSION",
     "VALUE_MAX",
-    "VARIABLES_MAX",
     "BindingMissing",
     "BindingUnusable",
     "ResolutionUnavailable",

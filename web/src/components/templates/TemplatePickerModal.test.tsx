@@ -18,7 +18,6 @@ vi.mock("../../lib/api", async () => {
 });
 
 const LIMITS = {
-  templates_max: 200,
   name_max: 120,
   description_max: 300,
   tags_max: 8,
@@ -80,7 +79,7 @@ function library(values: Record<string, string>) {
       updated_at: 1,
       used_by: [],
     })),
-    limits: { variables_max: 100, value_max: 2000, name_max: 32 },
+    limits: { value_max: 2000, name_max: 32 },
   };
 }
 
@@ -371,7 +370,7 @@ function secretLibrary(state: "ok" | "reentry" | "absent" = "ok") {
               used_by: [],
             },
           ],
-    limits: { variables_max: 100, value_max: 2000, name_max: 32, secret_min: 8 },
+    limits: { value_max: 2000, name_max: 32, secret_min: 8 },
   };
 }
 

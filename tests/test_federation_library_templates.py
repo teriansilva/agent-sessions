@@ -512,16 +512,20 @@ async def test_a_failure_part_way_rolls_the_variable_and_the_template_back_uploa
 
 
 @pytest.mark.anyio
-async def test_a_full_template_library_fails_the_apply_with_a_reason(lib, tmp_path, monkeypatch):
+async def test_a_refused_template_fails_the_apply_with_a_reason(lib, tmp_path, monkeypatch):
     async with paired(tmp_path, monkeypatch) as p:
         await ready(p, monkeypatch)
         tid = templates.create_template(payload("Solo", body="Hi.", fields=[], images=[]))["id"]
         made = await share(p, "template", tid)
         await catch_up(p)
-        monkeypatch.setattr(templates, "TEMPLATES_MAX", 1)
+
+        def refuse(*_args, **_kw):
+            raise templates.TemplateError("not this one")
+
+        monkeypatch.setattr(templates, "create_template", refuse)
         with pytest.raises(library_sync.SyncError) as err:
             await accept(p, made)
-        assert err.value.code == "refused" and "too many templates" in err.value.detail
+        assert err.value.code == "refused" and "not this one" in err.value.detail
         assert staged(p, made) is not None and p.b.store.open_library_applies() == []
 
 
