@@ -289,12 +289,12 @@ export function FilePanel({
       // focus-gated above and never owns keys), and not this sheet itself — owns the keyboard
       // while it is open. Escape belongs to the topmost dialog, not to the panel under it
       // (Hermes on #1109: Escape in the Session brief was closing the Files sheet beneath).
-      const above = document.querySelector<HTMLElement>(
-        '[role="dialog"][aria-modal="true"]:not([data-file-panel])',
-      );
-      if (above && !sheetRef.current?.contains(above) && !above.closest("[data-session-window]")) {
-        return;
-      }
+      // A dialog this sheet itself lies in (a flow's agent sheet, #3004) is under it, not above.
+      const self = sheetRef.current;
+      const above = Array.from(
+        document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]:not([data-file-panel])'),
+      ).some((d) => !self?.contains(d) && !(self && d.contains(self)) && !d.closest("[data-session-window]"));
+      if (above) return;
       if (e.key === "Escape") {
         e.stopPropagation();
         close();

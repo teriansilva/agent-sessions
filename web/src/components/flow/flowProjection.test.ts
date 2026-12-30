@@ -5,7 +5,7 @@ import { expect, test } from "vitest";
 import { t } from "../../lib/i18n/runtime";
 import type { AutomationFlow, FlowStep } from "../../types/automationFlow";
 import { layoutFlow, layoutKey, NODE } from "./flowLayout";
-import { projectFlow } from "./flowProjection";
+import { flowAgents, projectFlow } from "./flowProjection";
 
 const step = (id: string, after: string[] = [], over: Partial<FlowStep> = {}): FlowStep => ({
   id,
@@ -207,4 +207,20 @@ test("the first step of an objective names the open last steps of the objectives
   const { nodes, edges } = projectFlow(f, false, t);
   expect(edges.map((e) => e.id)).toContain("after:step:o1.review:step:o2.send");
   expect(nodes.find((n) => n.id === "step:o2.send")!.why).toBe("Waits for: Do o1.review");
+});
+
+test("a step's agent is its newest session; an older round still names the newer one (#3004)", () => {
+  const run = (episode: number, session_key: string | null) =>
+    ({ step_id: "o1.build", episode, revision: 1, state: "done", session_key, detail: null, specialist: null }) as unknown as FlowStep["runs"][number];
+  const f = flow({
+    source: "run",
+    steps: [step("o1.build", [], { runs: [run(1, "claude-api:one"), run(2, "claude-api:two"), run(3, null)] }), step("o1.review", ["o1.build"])],
+  });
+  const node = (id: string) => projectFlow(f, false, t).nodes.find((n) => n.id === `step:${id}`);
+  expect(node("o1.build")?.agent).toMatchObject({ key: "claude-api:two", step: "o1.build", round: 2 });
+  // Nothing ran yet: there is no agent to open.
+  expect(node("o1.review")?.agent).toBeNull();
+  const agents = flowAgents(f, t);
+  expect([...agents.keys()]).toEqual(["claude-api:one", "claude-api:two"]);
+  expect(agents.get("claude-api:one")).toMatchObject({ agent: { round: 1 }, newest: { key: "claude-api:two" } });
 });

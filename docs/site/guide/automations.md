@@ -243,7 +243,19 @@ where work can go back, with its condition and how often.
 - **Hide steps** folds a mission to one part.
 - Select a part to see why it waits and to open its session, mission, specialist or settings.
 
-You can't change or start anything here.
+**Open agent** on a step opens its agent beside it, joined to the step by a line. It is the same
+session as on its own page: write to it, answer its permission prompts, interrupt it or look at its
+files. The mission keeps the session.
+
+- Open as many as your window limit on the map allows. At the limit nothing is closed for you: close
+  one, or open the full session.
+- **Arrange windows** puts them side by side, **Close windows** closes them all.
+- A window stays open, with what you typed, while you look at the list or another run. It closes
+  when you close it or leave the page. The map's own windows are not changed.
+- If the step goes on in a new round, the window stays on its session and offers the new one.
+- On a phone the agent opens over the whole screen, one at a time.
+
+You can't change the flow itself or start a run here.
 
 ## Running and history
 

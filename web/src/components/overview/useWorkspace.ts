@@ -801,6 +801,8 @@ export interface Workspace extends State {
     anchor: Point | null,
     bounds: Size,
     fresh?: FreshSession,
+    /** Where to put it; without one it cascades off the anchor. */
+    rect?: Rect,
   ) => void;
   /** Ask for a window from OUTSIDE the map (sidebar, session pane, new-session flow). Queued;
    *  the canvas opens it once it is mounted and measured. */
@@ -853,7 +855,7 @@ export type WorkspaceCommand = Extract<
 >;
 export type { State as WorkspaceState };
 
-function init(): State {
+function init(stored = true): State {
   return {
     windows: [],
     focusedKey: null,
@@ -867,8 +869,8 @@ function init(): State {
     acks: [],
     seq: 0,
     bounds: null,
-    restorable: loadWorkspace(),
-    hydrated: false,
+    restorable: stored ? loadWorkspace() : [],
+    hydrated: !stored,
   };
 }
 
@@ -880,9 +882,13 @@ function init(): State {
  *  measurement, projection and the tether, and windows still mount only inside `WindowLayer`.
  *
  *  Persistence is device-local (`localStorage`), which is #872's option B: the workspace is
- *  device-shaped, and choosing it means this whole feature has no server surface at all. */
-export function useWorkspace(): Workspace {
-  const [state, dispatch] = useReducer(reduce, undefined, init);
+ *  device-shaped, and choosing it means this whole feature has no server surface at all.
+ *
+ *  `stored: false` is a workspace of its own for another surface (a flow's canvas, #3004): it
+ *  restores no layout and writes none, so the map's windows are the same before and after. It
+ *  reads the operator's cap, which is one limit for this browser. */
+export function useWorkspace({ stored = true }: { stored?: boolean } = {}): Workspace {
+  const [state, dispatch] = useReducer(reduce, stored, init);
 
   // The transient markers expire in EFFECTS keyed on the value, not in the action that set them:
   // a timer armed inside a dispatch would be armed twice under StrictMode's double invocation,
@@ -908,10 +914,10 @@ export function useWorkspace(): Workspace {
   // Gated on `hydrated`: before the stored layout has been read back, the state is legitimately
   // empty, and writing that would erase the layout it is about to restore.
   useEffect(() => {
-    if (!hydrated) return;
+    if (!stored || !hydrated) return;
     const t = setTimeout(() => saveWorkspace(windows), PERSIST_DEBOUNCE_MS);
     return () => clearTimeout(t);
-  }, [windows, hydrated]);
+  }, [stored, windows, hydrated]);
 
   // Before hydration the stored layout IS the workspace's record of its windows. A command from
   // outside the map can change it (HQ closing or parking a window while the map has not mounted
@@ -923,8 +929,8 @@ export function useWorkspace(): Workspace {
   useEffect(() => {
     if (restorableWritten.current === restorable) return;
     restorableWritten.current = restorable;
-    if (!hydrated) saveStoredWorkspace(restorable);
-  }, [restorable, hydrated]);
+    if (stored && !hydrated) saveStoredWorkspace(restorable);
+  }, [stored, restorable, hydrated]);
 
   // The cap is written on change, not debounced — a stepper press is one discrete decision, and
   // the first render must not write the value it just read back (which would be harmless but is
@@ -942,7 +948,8 @@ export function useWorkspace(): Workspace {
       anchor: Point | null,
       bounds: Size,
       fresh?: FreshSession,
-    ) => dispatch({ type: "open", seed, anchor, bounds, fresh }),
+      rect?: Rect,
+    ) => dispatch({ type: "open", seed, anchor, bounds, fresh, rect }),
     [],
   );
   const requestOpen = useCallback(

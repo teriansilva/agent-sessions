@@ -60,5 +60,14 @@
   "history.failed": "{title} fehlgeschlagen",
   "history.stopped": "{title} wurde gestoppt",
   "history.refused": "{title} konnte nicht starten",
-  "history.unknown": "{title}: Das Ergebnis ist unbekannt"
+  "history.unknown": "{title}: Das Ergebnis ist unbekannt",
+  "agent.open": "Agent öffnen",
+  "agent.openRound": "Agent öffnen (Runde {n})",
+  "agent.full": "Ganze Sitzung",
+  "agent.sheet": "Agent: {title}",
+  "agent.moved": "{title} ist nicht mehr die aktuelle Runde. Der Schritt läuft in Runde {n} weiter.",
+  "agent.openNewer": "Runde {n} öffnen",
+  "agent.refused": "{count, plural, one {{n} Fenster ist offen, mehr erlaubst du nicht.} other {{n} Fenster sind offen, mehr erlaubst du nicht.}} Schließ eines oder öffne die ganze Sitzung.",
+  "agent.arrange": "Fenster anordnen",
+  "agent.closeAll": "Fenster schließen"
 }

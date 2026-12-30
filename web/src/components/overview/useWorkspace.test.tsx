@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { StrictMode } from "react";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useWorkspace, type WindowSeed } from "./useWorkspace";
 import { CAP_KEY, WORKSPACE_KEY } from "./windowStore";
 import {
@@ -669,5 +669,32 @@ describe("before hydration: commands act on the stored layout, and the change is
     act(() => result.current.command({ type: "closeAll", seq: 3 }));
     act(() => result.current.command({ type: "closeAll", seq: 2 })); // never goes back
     expect(result.current.seq).toBe(3);
+  });
+});
+
+describe("a workspace that is not stored (#3004)", () => {
+  it("restores no layout, writes none, and opens where it is told", () => {
+    vi.useFakeTimers();
+    try {
+      const map = setup();
+      act(() => map.result.current.restore(BOUNDS));
+      act(() => map.result.current.open(session(1), { x: 10, y: 10 }, BOUNDS));
+            act(() => void vi.advanceTimersByTime(5_000));
+      const stored = localStorage.getItem(WORKSPACE_KEY);
+      expect(stored).toContain(session(1).key);
+      map.unmount();
+
+      const { result } = renderHook(() => useWorkspace({ stored: false }), { wrapper: StrictMode });
+      expect(result.current.windows).toEqual([]);
+      const rect = { x: 200, y: 50, w: 600, h: 500 };
+      act(() => result.current.open(session(2), null, BOUNDS, undefined, rect));
+      expect(result.current.windows[0].rect).toEqual(rect);
+      act(() => void vi.advanceTimersByTime(5_000));
+      act(() => result.current.close(result.current.windows[0].actionKey));
+      act(() => void vi.advanceTimersByTime(5_000));
+      expect(localStorage.getItem(WORKSPACE_KEY)).toBe(stored);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

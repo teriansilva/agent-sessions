@@ -21,6 +21,15 @@ export interface FlowLink {
   to: string;
   label: string;
 }
+/** A step's agent, by the session it runs in. */
+export interface FlowAgent {
+  /** `<engine>:<id>`. */
+  key: string;
+  step: string;
+  title: string;
+  round: number;
+}
+
 export interface FlowNode {
   id: string;
   kind: FlowKind;
@@ -33,6 +42,8 @@ export interface FlowNode {
   working: boolean;
   /** Why it waits, for the canvas; also the first of `notes`. */
   why: string | null;
+  /** The newest session that worked on this step. */
+  agent: FlowAgent | null;
   /** Everything else there is to say, one sentence each. */
   notes: string[];
   links: FlowLink[];
@@ -63,7 +74,7 @@ export interface FlowPicture {
 
 export const START = "flow:start";
 const ACTION = "flow:action";
-const MISSION = "flow:mission";
+export const MISSION = "flow:mission";
 export const stepNode = (id: string) => `step:${id}`;
 
 const TONE: Record<"up" | "degraded" | "down" | "idle", LedTone> = {
@@ -108,6 +119,7 @@ function startNode(flow: AutomationFlow, t: T): FlowNode {
     state: null,
     working: false,
     why: null,
+    agent: null,
     notes: [...(run ? [t("flow.startedBy", { how: runTriggerWords(run) })] : []), ...missing(hooks, t)],
     links: links([
       ...hooks.map((b) => blockLink(b, t)),
@@ -132,6 +144,7 @@ function actionNode(flow: AutomationFlow, t: T): FlowNode {
     // A run that started a mission is worked on in the mission's steps.
     working: !!run && !run.mission_id && (run.state === "dispatching" || run.outcome === "started"),
     why: run?.reason || null,
+    agent: null,
     notes: [
       ...(run?.reason ? [run.reason] : []),
       ...(act?.start === "approval" ? [t("flow.startApproval")] : []),
@@ -166,6 +179,7 @@ function missionNode(flow: AutomationFlow, t: T): FlowNode {
     detail: t("flow.steps", { count: flow.steps.length, n: String(flow.steps.length) }),
     working: false,
     why: null,
+    agent: null,
     state: m?.state ? { word: missionStateLabel(m.state), tone: MISSION_TONE[m.state] ?? "idle" } : null,
     notes: [],
     links: m ? [{ to: missionLink(m.id), label: t("flow.openMission") }] : [],
@@ -220,6 +234,7 @@ function stepOf(s: FlowStep, from: FlowStep[], planned: boolean, t: T): FlowNode
     state: planned ? null : { word: st.word, tone: ledTone(s, st) },
     working: !planned && isWorking(s),
     why: reason,
+    agent: stepAgents(s, t).at(-1) ?? null,
     notes: [...(reason ? [reason] : []), ...(s.rework ? [s.rework.text] : [])],
     links: links([
       session ? { to: session, label: t("flow.openSession") } : null,
@@ -233,6 +248,26 @@ const isWorking = (s: FlowStep) => {
   const last = s.runs[s.runs.length - 1];
   return last?.state === "claimed" || last?.state === "running";
 };
+
+/** Every session that worked on a step, oldest round first. */
+function stepAgents(s: FlowStep, t: T): FlowAgent[] {
+  return s.runs.flatMap((r) => {
+    if (!r.session_key || !sessionPathFromKey(r.session_key)) return [];
+    const title = r.episode > 1 ? t("flow.history.round", { title: s.title, n: String(r.episode) }) : s.title;
+    return [{ key: r.session_key, step: s.id, title, round: r.episode }];
+  });
+}
+
+/** The shown run's agents by session, each with its step's newest one: an open window stays on its
+ *  session when the step goes on in another. */
+export function flowAgents(flow: AutomationFlow, t: T): Map<string, { agent: FlowAgent; newest: FlowAgent }> {
+  return new Map(
+    flow.steps.flatMap((s) => {
+      const all = stepAgents(s, t);
+      return all.map((agent) => [agent.key, { agent, newest: all[all.length - 1] }] as const);
+    }),
+  );
+}
 
 /** `folded`: the mission is one node and its steps are hidden. */
 export function projectFlow(flow: AutomationFlow, folded: boolean, t: T): FlowPicture {

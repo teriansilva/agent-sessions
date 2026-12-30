@@ -25,6 +25,8 @@ import { useTheme } from "../../theme/themeStore";
 import buttons from "../ui/actionButton.module.css";
 import { KindWord, NodeState } from "./FlowFacts";
 import { HandOff, Working } from "./FlowMotion";
+import { boxOf } from "./flowWindowRect";
+import { FlowWindows, type FlowWindowsProps } from "./FlowWindows";
 import { layoutFlow, layoutKey, NODE } from "./flowLayout";
 import { START, type FlowNode, type FlowPicture } from "./flowProjection";
 import styles from "./flow.module.css";
@@ -120,6 +122,7 @@ function BackEdge({ id, sourceX, sourceY, targetX, targetY, label, markerEnd, da
   );
 }
 
+const NO_ATTRIBUTION = { hideAttribution: true };
 const nodeTypes = { part: Part, box: ObjectiveBox };
 const edgeTypes = { order: OrderEdge, back: BackEdge };
 /** Below this a part's words can't be read: the picture opens at its start instead of shrinking. */
@@ -130,6 +133,7 @@ const marker = { type: MarkerType.ArrowClosed, color: "var(--text-2)" };
 
 interface Props {
   picture: FlowPicture;
+  windows: FlowWindowsProps;
   picked: string | null;
   onPick: (id: string) => void;
 }
@@ -142,7 +146,7 @@ export function FlowCanvas(props: Props) {
   );
 }
 
-function Canvas({ picture, picked, onPick }: Props) {
+function Canvas({ picture, picked, onPick, windows }: Props) {
   const t = useT();
   const rf = useReactFlow();
   const { theme } = useTheme();
@@ -150,7 +154,7 @@ function Canvas({ picture, picked, onPick }: Props) {
   // Keyed on ids and arrows: a state change is not a new layout.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const layout = useMemo(() => layoutFlow(picture), [key]);
-  const titles = new Map(picture.nodes.map((n) => [n.id, n.title]));
+  const titles = useMemo(() => new Map(picture.nodes.map((n) => [n.id, n.title])), [picture]);
   const frame = useRef<HTMLDivElement>(null);
 
   // Where a run is worked on when the view opens; read there only, so a refresh never pans.
@@ -208,7 +212,9 @@ function Canvas({ picture, picked, onPick }: Props) {
     return () => cancelAnimationFrame(id);
   }, [picked, layout, rf]);
 
-  const nodes: (PartNode | BoxNode)[] = [
+  // Memoized: a window being dragged renders this component on every pointer move, and must not
+  // hand React Flow new nodes (`docs/invariants/map-window-layer.md`).
+  const nodes = useMemo<(PartNode | BoxNode)[]>(() => [
     ...picture.groups.map((g): BoxNode => {
       const b = layout.groups.get(g.id)!;
       return {
@@ -232,8 +238,8 @@ function Canvas({ picture, picked, onPick }: Props) {
         data: { node, selected: node.id === picked, onPick },
       }),
     ),
-  ];
-  const edges: Edge[] = picture.edges.map((e) => {
+  ], [picture, layout, picked, onPick]);
+  const edges = useMemo<Edge[]>(() => picture.edges.map((e) => {
     const back = e.kind === "rework";
     return {
       id: e.id,
@@ -250,7 +256,9 @@ function Canvas({ picture, picked, onPick }: Props) {
       markerEnd: marker,
       style: { stroke: "var(--text-2)", strokeWidth: 1.5 },
     };
-  });
+  }), [picture, titles, t]);
+  const { ws } = windows;
+  const open = ws.windows.length > 0;
   return (
     <div className={styles.canvasSide}>
         <div className={styles.tools} role="group" aria-label={t("flow.zoom")}>
@@ -263,8 +271,18 @@ function Canvas({ picture, picked, onPick }: Props) {
           <button type="button" className={buttons.ghost} onClick={() => void rf.fitView({ padding: 0.08, maxZoom: 1 })}>
             {t("flow.fit")}
           </button>
+          {open && (
+            <>
+              <button type="button" className={buttons.ghost} onClick={() => frame.current && ws.arrange(boxOf(frame.current))}>
+                {t("flow.agent.arrange")}
+              </button>
+              <button type="button" className={buttons.ghost} onClick={ws.closeAll}>
+                {t("flow.agent.closeAll")}
+              </button>
+            </>
+          )}
         </div>
-        <div className={styles.canvas} role="group" aria-label={t("flow.canvas")} data-testid="flow-canvas" ref={frame}>
+        <div className={styles.canvas} role="group" aria-label={t("flow.canvas")} data-testid="flow-canvas" data-windows={open || windows.request ? true : undefined} ref={frame}>
           <ReactFlow
             colorMode={theme}
             nodes={nodes}
@@ -282,10 +300,11 @@ function Canvas({ picture, picked, onPick }: Props) {
             deleteKeyCode={null}
             zoomOnScroll={false}
             preventScrolling={false}
-            proOptions={{ hideAttribution: true }}
+            proOptions={NO_ATTRIBUTION}
           >
             <Background variant={BackgroundVariant.Dots} gap={22} size={1} color="var(--border)" />
           </ReactFlow>
+          <FlowWindows {...windows} frame={frame} />
         </div>
     </div>
   );

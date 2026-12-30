@@ -161,6 +161,43 @@ def test_a_mission_is_derived_never_stored(host, project):
     assert e.value.status == 409
 
 
+def test_the_operator_at_work_in_a_mission_session_leaves_it_with_the_mission(app, host, project):
+    """Typing, stopping and answering from a flow's window (#3004) are the pane's own requests."""
+    key = new_session(project)
+    m = missions.create_mission("ship the strings")
+    mission_dispatch.fenced_adopt(m["id"], key)
+    base = f"/api/structured/sessions/{key}"
+
+    def held():
+        v = session_driver.view(key)
+        assert (v["who"], v["mission_id"]) == ("mission", m["id"])
+
+    def turn():
+        return next(t for t in asyncio.run(runtime.snapshot(key))["turns"] if t["text"] == "HANG")
+
+    assert _type(app, key, "HANG").status_code < 300
+    asyncio.run(settle(key, turn()["turn_id"], state=("running",)))
+    held()
+    stop = {"operation_id": ident(), "turn_id": turn()["turn_id"]}
+    assert app.c.post(f"{base}/interrupt", json=stop, headers=app.hdr).status_code < 300
+    asyncio.run(settle(key, turn()["turn_id"], state=("interrupted", "failed", "completed")))
+    held()
+    asked = ident()
+    body = {"operation_id": asked, "text": "APPROVE"}
+    assert app.c.post(f"{base}/turns", json=body, headers=app.hdr).status_code < 300
+    asyncio.run(settle(key, asked, state=("awaiting_approval",)))
+    request = asyncio.run(runtime.snapshot(key))["pending_requests"][0]
+    decide = {
+        "decision_id": ident(),
+        "turn_id": asked,
+        "request_id": request["request_id"],
+        "decision": "approve",
+    }
+    assert app.c.post(f"{base}/decisions", json=decide, headers=app.hdr).status_code < 300
+    asyncio.run(settle(key, asked))
+    held()
+
+
 def test_views_read_the_store_and_the_memberships_once(host, project, monkeypatch):
     keys = [new_session(project) for _ in range(3)]
     session_driver.record_start(keys[0], "c" * 32)

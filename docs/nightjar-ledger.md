@@ -245,6 +245,7 @@ the same list.
 | `components/files/RowMenu.tsx` | popup | 3 | done | popup:git-row-menu | appear (fade, no rise), row tint transition (anchored on a phone too, design.md §5) |
 | `components/files/UploadControl.tsx` | popup | 3 | done | popup:upload-menu | appear (fade, no rise), row tint transition (anchored on a phone too, design.md §5) |
 | `components/files/UploadQueue.tsx` | popup | 3 | done | popup:upload-collision | deploy-in (fade + 6 px rise + scan), scrim fade, ≤800px sheet slide-up, 120 ms fade in Reduced |
+| `components/flow/AgentSheet.tsx` | popup | 10 | todo | no sweep id yet: `e2e/flow-agent-window.spec.ts` opens it on a phone and closes it back to its row (#3004) | none: a full-height sheet that opens in place |
 | `components/FolderPickerModal.tsx` | popup | 3 | done | popup:folder-picker | deploy-in (fade + 6 px rise + scan), scrim fade, ≤800px sheet slide-up, 120 ms fade in Reduced |
 | `components/links/OpenLinkDialog.tsx` | popup | 3 | done | popup:open-link | deploy-in (fade + 6 px rise + scan), scrim fade, ≤800px sheet slide-up, 120 ms fade in Reduced |
 | `components/newSession/NewSessionControls.tsx` | popup | 6 | done | route:new-session newsession:loading newsession:list-failed newsession:no-folder newsession:no-project newsession:many newsession:api | route sector fade (App); tile lock-on (one-shot `nj-glitch-step` as a tile is chosen, Full only); Start press glitch (`.shine`, Full only); `nj-skeleton` scan band on the loading rows (Full only); edge and fill transitions at `--t-fast`; nothing moves in Off |

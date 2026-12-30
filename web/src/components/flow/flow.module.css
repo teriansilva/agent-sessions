@@ -44,10 +44,41 @@
 .tools button {
   min-width: 44px;
 }
+/* The list and the canvas share one cell. A canvas kept behind the list for its windows has its
+   full width and no height of its own, so nothing in it is resized. */
+.view {
+  display: grid;
+  min-width: 0;
+  align-content: start;
+}
+.view > * {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+.canvasView[data-behind] {
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
+.body[data-loading] :global(.react-flow) {
+  visibility: hidden;
+}
+.moved {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+}
 .canvas {
+  position: relative;
   height: clamp(320px, 52vh, 760px);
   border: 1px solid var(--line-strong);
   background: var(--bg-0);
+}
+/* Room for a window beside its step. */
+.canvas[data-windows] {
+  height: clamp(480px, 72vh, 900px);
 }
 .port {
   opacity: 0;
@@ -327,4 +358,49 @@ button.event:focus-visible {
   font-family: var(--font-mono);
   font-size: var(--fs-label);
   color: var(--text-2);
+}
+.sheet {
+  position: fixed;
+  inset: 0;
+  /* Over the page and under every menu, dialog and viewer the pane opens. */
+  z-index: var(--z-shell);
+  display: flex;
+  flex-direction: column;
+  padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+  background: var(--bg-1);
+}
+.sheetHead {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--line-strong);
+}
+.sheetHead h2 {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sheetBody {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* The file panel over the pane: a column at the right edge, or all of it. */
+.sheetFiles {
+  position: absolute;
+  inset: 0;
+  z-index: calc(var(--z-raised) + 7);
+  display: flex;
+  flex-direction: column;
+}
+.sheetFiles[data-mode="dock"] {
+  left: auto;
+  flex-direction: row;
+  align-items: stretch;
+  background: var(--bg-1);
+  border-left: 2px solid var(--hud);
+  box-shadow: var(--shadow-drawer);
 }

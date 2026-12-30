@@ -60,5 +60,14 @@
   "history.failed": "{title} failed",
   "history.stopped": "{title} was stopped",
   "history.refused": "{title} could not start",
-  "history.unknown": "{title}: the outcome is unknown"
+  "history.unknown": "{title}: the outcome is unknown",
+  "agent.open": "Open agent",
+  "agent.openRound": "Open agent (round {n})",
+  "agent.full": "Full session",
+  "agent.sheet": "Agent: {title}",
+  "agent.moved": "{title} is no longer the current round. The step went on in round {n}.",
+  "agent.openNewer": "Open round {n}",
+  "agent.refused": "{count, plural, one {{n} window is open, the most you allow.} other {{n} windows are open, the most you allow.}} Close one, or open the full session.",
+  "agent.arrange": "Arrange windows",
+  "agent.closeAll": "Close windows"
 }

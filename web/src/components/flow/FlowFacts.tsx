@@ -3,7 +3,8 @@ import { Link } from "react-router-dom";
 
 import { useT } from "../../lib/i18n/useT";
 import { Led } from "../hud/Meters";
-import type { FlowKind, FlowNode } from "./flowProjection";
+import buttons from "../ui/actionButton.module.css";
+import type { FlowAgent, FlowKind, FlowNode } from "./flowProjection";
 import styles from "./flow.module.css";
 
 export function KindWord({ kind }: { kind: FlowKind }) {
@@ -27,7 +28,11 @@ export function NodeState({ state }: { state: FlowNode["state"] }) {
   );
 }
 
-export function FlowFacts({ node }: { node: FlowNode }) {
+export type OpenAgent = (agent: FlowAgent, opener: HTMLElement) => void;
+
+export function FlowFacts({ node, onOpenAgent }: { node: FlowNode; onOpenAgent: OpenAgent }) {
+  const t = useT();
+  const { agent } = node;
   return (
     <>
       <NodeState state={node.state} />
@@ -37,6 +42,16 @@ export function FlowFacts({ node }: { node: FlowNode }) {
           {n}
         </p>
       ))}
+      {agent && (
+        <button
+          type="button"
+          className={buttons.primary}
+          data-testid="flow-open-agent"
+          onClick={(e) => onOpenAgent(agent, e.currentTarget)}
+        >
+          {agent.round > 1 ? t("flow.agent.openRound", { n: String(agent.round) }) : t("flow.agent.open")}
+        </button>
+      )}
       {node.links.length > 0 && (
         <div className={styles.links}>
           {node.links.map((l) => (

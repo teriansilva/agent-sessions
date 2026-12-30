@@ -1,11 +1,11 @@
 /** A flow as a list (#2981 P1a): everything the canvas shows, in order, without a picture. It is
  *  what a phone opens with. */
 import { useT } from "../../lib/i18n/useT";
-import { FlowFacts, KindWord } from "./FlowFacts";
+import { FlowFacts, KindWord, type OpenAgent } from "./FlowFacts";
 import type { FlowNode, FlowPicture } from "./flowProjection";
 import styles from "./flow.module.css";
 
-export function FlowList({ picture }: { picture: FlowPicture }) {
+export function FlowList({ picture, onOpenAgent }: { picture: FlowPicture; onOpenAgent: OpenAgent }) {
   const t = useT();
   const byId = new Map(picture.nodes.map((n) => [n.id, n]));
   const row = (n: FlowNode) => {
@@ -16,7 +16,7 @@ export function FlowList({ picture }: { picture: FlowPicture }) {
         <KindWord kind={n.kind} />
         <h3 className={styles.rowTitle}>{n.title}</h3>
         {after.length > 0 && <p className={styles.after}>{t("flow.after", { names: after.join(", ") })}</p>}
-        <FlowFacts node={n} />
+        <FlowFacts node={n} onOpenAgent={onOpenAgent} />
         {back.map((e) => (
           <p key={e.id} className={styles.after}>
             {t("flow.backTo", { name: byId.get(e.to)!.title, rule: e.label })}
