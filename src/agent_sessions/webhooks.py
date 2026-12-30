@@ -446,6 +446,15 @@ def list_all(*, now: float | None = None) -> list[dict]:
         return [_public(con, r, ts, users[r["id"]], detail=False) for r in rows]
 
 
+def pickable() -> list[dict]:
+    """``{id, name}`` of every webhook an automation may pick (`exists_pickable`), oldest first."""
+    with store._read() as con:
+        rows = con.execute(
+            "SELECT id, name, legacy_automation FROM webhooks ORDER BY created_at"
+        ).fetchall()
+    return [{"id": r["id"], "name": r["name"]} for r in rows if not r["legacy_automation"]]
+
+
 def exists_pickable(wid: str) -> bool:
     with store._read() as con:
         r = con.execute("SELECT legacy_automation FROM webhooks WHERE id=?", (wid,)).fetchone()

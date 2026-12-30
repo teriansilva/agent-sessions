@@ -121,6 +121,7 @@ from .routes import federation_library as federation_library_routes
 from .routes import federation_rooms as federation_rooms_routes
 from .routes import federation_secrets as federation_secrets_routes
 from .routes import files as files_routes
+from .routes import flows as flows_routes
 from .routes import handoff as handoff_routes
 from .routes import history as history_routes
 from .routes import hooks as hooks_routes
@@ -1119,6 +1120,7 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
     )
     # Library → Actions (#2248 P1): the action gallery, read-only, same login as automations.
     actions_routes.register(app, logged_in=_logged_in)
+    flows_routes.register(app, logged_in=_logged_in)
     # Workflows (#2604): one-step setup over the automation, project and folder stores.
     workflows_routes.register(app, logged_in=_logged_in, csrf_guard=_csrf_guard, registry=registry)
     # The webhook addresses (#2221): NO cookie, CSRF or Origin — each delivery authenticates

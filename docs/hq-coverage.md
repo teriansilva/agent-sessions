@@ -299,6 +299,7 @@ fails on an entry here that no longer exists. So a new capability can't skip the
 | Automations: create, edit | POST /api/automations, PATCH /api/automations/{aid} | have (`propose_library`: saved off; an enabled one's widening edit is a consent card; never bypass on or auto-choose, #1611) |
 | Automations: duplicate, delete | POST/DELETE /api/automations* | P4 W |
 | Actions (#2248): the gallery — every action automations can take, what it needs and how many use it (read-only) | GET /api/actions | P4 R (HQ's action tools are #2248 P4) |
+| Flows (#3010): the node catalog — every action, connection, tool, playbook, specialist, webhook and automation that can become a node, and why one can't be used now (read-only) | GET /api/flows/nodes | P4 R (HQ drafts flows from it in #2981 P2d) |
 | Automations: a "Call a webhook" action's signing secret (make a new one, shown once) (#2248 P2) | POST /api/automations/{aid}/destination-secret | **never** (a credential) |
 | Automations: "Run a playbook" (#2221 P3): what a project could run (its deployed procedures, the team the pool gives each); clear an item whose last run was interrupted | GET /api/actions/procedures, POST /api/automations/{aid}/ledger/clear | **never** (HQ never authors an unattended start, and "its outcome is unknown, start it again" is the operator's own look) |
 | Webhooks (#2221): list, read (field names and types), rename, delete an unused one | GET/PATCH/DELETE /api/webhooks* | P7 R/W |
@@ -550,6 +551,7 @@ POST   /api/files/upload                                                        
 POST   /api/files/upload/batch                                                    n/a  # operator-supplied files
 POST   /api/files/upload/skip                                                     n/a  # operator-supplied files
 POST   /api/files/write                                                           P6
+GET    /api/flows/nodes                                                           P4  # read: what can become a node in a flow (#3010); HQ drafts from it in #2981 P2d
 GET    /api/folders                                                               P1  # folder card
 POST   /api/folders/mkdir                                                         P1  # folder card
 GET    /api/fs/dirs                                                               P1  # folder card

@@ -1888,6 +1888,46 @@ def launch_specs(pid: str | None, secrets_env: Mapping[str, str] | None) -> list
     return out
 
 
+def project_tools(pid: str) -> list[dict]:
+    """``{id, name, state, tools}`` for every server switched on for project ``pid``: the flow
+    catalog's read (#3010). ``state`` is ``ready`` under exactly the rule `launch_specs` delivers
+    by; otherwise why not: ``off`` (the server's own switch), ``needs_credentials``,
+    ``check_required`` or ``unreadable``. A server that is not ready keeps the names its last
+    passing check in this project recorded, so its parts keep their place. Raises `RegistryError`
+    when a store can't be read. The names are the server's own words: outside text."""
+    doc = read()
+    records = _variables_records() if doc["servers"] else []
+    out = []
+    for rec in doc["servers"]:
+        if rec["projects"] != "all" and pid not in rec["projects"]:
+            continue
+        passed = None
+        try:
+            r = resolve(rec, pid, records=records)
+            passed = _passing(doc, rec["id"], rec["rev"], r.digest)
+            if not rec["enabled"]:
+                state = "off"
+            elif r.missing:
+                state = "needs_credentials"
+            else:
+                state = "ready" if passed is not None else "check_required"
+        except Exception:  # noqa: BLE001 — one server's trouble never costs the others
+            log.warning("MCP servers: %s could not be described", rec.get("id"), exc_info=True)
+            state = "unreadable"
+        if passed is None:
+            passed = next(
+                (
+                    c
+                    for c in reversed(doc["checks"])
+                    if c["server"] == rec["id"] and c["scope"] == pid and c["outcome"] == "passed"
+                ),
+                None,
+            )
+        tools = list(passed["tools"]) if passed is not None else []
+        out.append({"id": rec["id"], "name": rec["name"], "state": state, "tools": tools})
+    return out
+
+
 # ---- what the operator sees --------------------------------------------------------------------
 
 
