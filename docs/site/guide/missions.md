@@ -217,8 +217,9 @@ project's folder.
 - **Start step** starts a step that is ready, when every step before it is done. The card sends
   the plan revision and the folder it showed; if either moved, nothing starts and you read it
   again. No permission bypass applies: every tool request still asks you.
-- **At most two steps run at once** in a mission. Two steps that share a folder never run at the
-  same time, even in different missions.
+- **Two steps run at once** in a mission unless you change **Mission steps at once** in
+  [Settings → Resources](/guide/settings). Each is a session and counts toward the session limit.
+  Two steps that share a folder never run at the same time, even in different missions.
 - **A step is done when its evidence is met**, judged as for any objective. Its session is then
   stopped once it is between turns, and the next step can use its folder.
 - **Stop step…** asks the step's session to stop. The step reads **stopped** only once the stop is

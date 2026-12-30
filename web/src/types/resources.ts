@@ -6,6 +6,8 @@ export type ResourceValues = {
   max_sessions: number;
   /** #2422: session slots only an automation may take; the rest is for every start. */
   session_reserved_automations: number;
+  /** #2994: how many steps of one mission run at once. */
+  mission_steps: number;
 };
 /** What the host offers and what the recommendation made of it (#1819). A null was unreadable. */
 export type SessionCapacityFacts = {

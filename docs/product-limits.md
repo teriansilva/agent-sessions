@@ -48,9 +48,9 @@ beyond a day of 5-minute runs; they are now where the wizard says what a value c
 (`automations.WARN`). The defaults stay: 48 runs a day, one at a time, a pause after 3 failures. The
 limit of 200 automations had no reason and is gone.
 
-| Limit | Value | Where | Reason | Checked in / read by | Test | Verdict |
-|---|---|---|---|---|---|---|
-| Mission steps at once | 2, at most 8 | `missions.STEP_CONCURRENCY*` | Written: a resource guard, never a security control (D-1581-4). Set only by an environment variable; a control in Settings was promised in #1581 and is still open | claiming a step | `test_mission_steps.py` | setting in the app, no ceiling (P3) |
+How many steps of one mission run at once is the operator's too, in **Settings → Resources** (2 by
+default). The old maximum of 8 had no reason; the session limit bounds the host, because every step is
+a session.
 
 Raising how often, how many at once, how many a day or how many failures keeps needing fresh consent
 ([`invariants/automations.md`](invariants/automations.md)). The minutes a run may take never needed it.

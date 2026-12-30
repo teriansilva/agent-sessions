@@ -36,6 +36,7 @@ const fixture = (): Resources => ({
       api_memory_gib: 8,
       max_sessions: 28,
       session_reserved_automations: 1,
+      mission_steps: 2,
     },
     recommended: {
       console_tasks: 4096,
@@ -44,6 +45,7 @@ const fixture = (): Resources => ({
       api_memory_gib: 8,
       max_sessions: 28,
       session_reserved_automations: 1,
+      mission_steps: 2,
     },
     bounds: {
       console_tasks: { min: 256, max: 16384 },
@@ -52,6 +54,7 @@ const fixture = (): Resources => ({
       api_memory_gib: { min: 1, max: 1024 },
       max_sessions: { min: 1, max: 256 },
       session_reserved_automations: { min: 1, max: 256 },
+      mission_steps: { min: 1, max: 256 },
     },
     sources: {
       console_tasks: "recommended",
@@ -60,6 +63,7 @@ const fixture = (): Resources => ({
       api_memory_gib: "recommended",
       max_sessions: "recommended",
       session_reserved_automations: "recommended",
+      mission_steps: "recommended",
     },
     console_tasks_max: "4096",
     capacity: {
@@ -177,6 +181,7 @@ test("save, reload and restore recommended values", async ({ page }) => {
     api_memory_gib: 8,
     max_sessions: 28,
     session_reserved_automations: 1,
+    mission_steps: 2,
   });
 });
 
@@ -257,6 +262,7 @@ for (const legacy of ["50%", "infinity", "2048"])
       api_memory_gib: 8,
       max_sessions: 28,
       session_reserved_automations: 1,
+      mission_steps: 2,
     });
   });
 
@@ -345,3 +351,23 @@ test("Session limit: the machine, the recommendation, the running count and the 
   await page.getByRole("button", { name: "Save limits" }).click();
   await expect(page.getByRole("status")).toContainText("Saved for new launches");
 });
+
+for (const theme of ["dark", "light"] as const) {
+  test(`mission steps at once is a setting of its own, ${theme}`, async ({ page }, info) => {
+    const writes = await setup(page);
+    await page.evaluate((t) => document.documentElement.setAttribute("data-theme", t), theme);
+    const field = page.getByLabel("Mission steps at once");
+    await expect(field).toHaveValue("2");
+    await field.fill("0");
+    await expect(page.getByRole("button", { name: "Save limits" })).toBeDisabled();
+    await field.fill("12");
+    await field.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
+    ).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: info.outputPath(`mission-steps-${theme}.png`) });
+    await page.getByRole("button", { name: "Save limits" }).click();
+    await expect(page.getByRole("status")).toContainText("Saved for new launches");
+    expect(writes).toEqual([{ mission_steps: 12 }]);
+  });
+}

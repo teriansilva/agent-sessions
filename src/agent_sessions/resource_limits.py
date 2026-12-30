@@ -22,6 +22,8 @@ DEFAULTS = {
     # Of the session limit, kept for automation steps (#2422). At least 1; never above the limit
     # at save, and min(reserved, limit) in force, so a lowered limit reserves the whole of it.
     "session_reserved_automations": 1,
+    # Steps one mission runs at once (D-1581-4, #2994): a resource guard, never a security control.
+    "mission_steps": 2,
 }
 BOUNDS = {
     "console_tasks": (256, 16384),
@@ -30,6 +32,8 @@ BOUNDS = {
     "api_memory_gib": (1, 1024),
     "max_sessions": (sysinfo.MIN_SESSIONS, sysinfo.MAX_SESSIONS),
     "session_reserved_automations": (1, sysinfo.MAX_SESSIONS),
+    # Every step is a session, so the session limit is what bounds it.
+    "mission_steps": (1, sysinfo.MAX_SESSIONS),
 }
 THREAD_VARIABLES = (
     "OPENBLAS_NUM_THREADS",
@@ -48,8 +52,28 @@ def valid(key: str, value: object) -> bool:
 
 
 def recommended() -> dict[str, int]:
-    """The fixed defaults, plus the one value that is read off this host (#1819)."""
-    return DEFAULTS | {"max_sessions": sysinfo.session_capacity()["recommended"]}
+    """The fixed defaults, plus the values that are read off this host (#1819)."""
+    return _suggested(sysinfo.session_capacity()["recommended"])
+
+
+def _suggested(sessions: int) -> dict[str, int]:
+    return DEFAULTS | {"max_sessions": sessions, "mission_steps": _default_mission_steps()}
+
+
+def _default_mission_steps() -> int:
+    """2, or what this host's environment named before the setting existed (#1581)."""
+    try:
+        named = int(os.environ.get("AGENT_SESSIONS_MISSION_STEP_CONCURRENCY", ""))
+    except ValueError:
+        return DEFAULTS["mission_steps"]
+    low, high = BOUNDS["mission_steps"]
+    return min(high, max(low, named))
+
+
+def mission_steps() -> int:
+    """How many steps of one mission may run at once, as in force now."""
+    stored = saved().get("mission_steps")
+    return stored if stored is not None else _default_mission_steps()
 
 
 def saved() -> dict[str, int]:
@@ -83,8 +107,8 @@ def save(patch: object) -> None:
     if not isinstance(patch, dict) or not patch or patch.keys() - BOUNDS.keys():
         raise ValueError(
             said(
-                "expected console_tasks, api_tasks, library_threads, api_memory_gib, max_sessions "
-                "or session_reserved_automations",
+                "expected console_tasks, api_tasks, library_threads, api_memory_gib, max_sessions, "
+                "session_reserved_automations or mission_steps",
                 "errorsSystem.limits.unknownFields",
             )
         )
@@ -181,7 +205,7 @@ def thread_environment(
 def settings() -> dict:
     stored = saved()
     capacity = sysinfo.session_capacity()
-    suggested = DEFAULTS | {"max_sessions": capacity["recommended"]}
+    suggested = _suggested(capacity["recommended"])
     configured = suggested | stored
     console = console_policy(stored)
     # A representable legacy value makes the untouched form reflect the actual next launch.

@@ -1087,7 +1087,9 @@ def _refusal_view(refusals: list[dict], runs: list[dict], state: str = "") -> di
     }
 
 
-def _why_not(mission: dict, step: dict, derived: str, runs: list[dict], open_n: int) -> str | None:
+def _why_not(
+    mission: dict, step: dict, derived: str, runs: list[dict], open_n: int, cap: int
+) -> str | None:
     if step["actor"] != "agent":
         return "the operator's step"
     if step["envelope"]["assignment"] is None:
@@ -1100,8 +1102,8 @@ def _why_not(mission: dict, step: dict, derived: str, runs: list[dict], open_n: 
         )
     if str(mission.get("state") or "") not in missions.STEP_LAUNCH_STATES:
         return f"the mission is {mission.get('state')}"
-    if open_n >= missions.STEP_CONCURRENCY:
-        return f"{open_n} of {missions.STEP_CONCURRENCY} steps are running"
+    if open_n >= cap:
+        return f"{open_n} of {cap} steps are running"
     return None
 
 
@@ -1130,6 +1132,7 @@ def view_sync(mission_id: str) -> dict:
     doc = latest["document"]
     states = plan_doc.step_states(doc, missions.objectives(mission_id))
     open_n = sum(1 for r in runs if r["state"] in missions.OPEN_STEP_STATES)
+    cap = missions.step_concurrency()
     by_obj = {o["id"]: o for o in doc["objectives"]}
     folders = missions.open_step_folders()
     cfg = prefs.get_mission_orchestration()
@@ -1161,7 +1164,7 @@ def view_sync(mission_id: str) -> dict:
                 cwd = resolve_dir(by_obj[s["objective"]]["project_id"])[1]
             except StepRefused:
                 cwd = None
-        why = _why_not(mission, s, derived, mine, open_n)
+        why = _why_not(mission, s, derived, mine, open_n, cap)
         if why is None and cwd is None:
             why = "the project has no folder"
         if why is None and cwd in folders:
@@ -1276,7 +1279,7 @@ def view_sync(mission_id: str) -> dict:
         "title": mission.get("title"),
         "mission_state": mission.get("state"),
         "revision": latest["revision"],
-        "concurrency": {"open": open_n, "cap": missions.STEP_CONCURRENCY},
+        "concurrency": {"open": open_n, "cap": cap},
         "budget": budget,
         "approval": None
         if approval is None

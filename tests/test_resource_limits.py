@@ -35,6 +35,7 @@ def test_bad_settings_are_atomic(value):
         "api_memory_gib": 8,
         "max_sessions": resource_limits.sysinfo.session_capacity()["recommended"],
         "session_reserved_automations": 1,
+        "mission_steps": 2,
     }
 
 
@@ -341,3 +342,27 @@ print(json.dumps({'before': before, 'after': (group / 'pids.events').read_text()
     evidence = json.loads(result.stdout)
     assert evidence["maximum"] == "512" and evidence["threads"] == "3"
     assert evidence["before"] == evidence["after"] and evidence["loaded"] >= 9
+
+
+@pytest.mark.parametrize(
+    "named, expected",
+    [(None, 2), ("", 2), ("nope", 2), ("0", 1), ("5", 5), ("12", 12), ("9999", 256)],
+)
+def test_mission_steps_default_is_2_or_what_the_host_named(monkeypatch, named, expected):
+    if named is None:
+        monkeypatch.delenv("AGENT_SESSIONS_MISSION_STEP_CONCURRENCY", raising=False)
+    else:
+        monkeypatch.setenv("AGENT_SESSIONS_MISSION_STEP_CONCURRENCY", named)
+    assert resource_limits.mission_steps() == expected
+    assert resource_limits.settings()["values"]["mission_steps"] == expected
+    # A saved value wins over the environment.
+    resource_limits.save({"mission_steps": 3})
+    assert resource_limits.mission_steps() == 3
+
+
+def test_mission_steps_bounds():
+    for bad in (0, 257, "4", True, 2.5):
+        with pytest.raises(ValueError):
+            resource_limits.save({"mission_steps": bad})
+    resource_limits.save({"mission_steps": 256})
+    assert resource_limits.mission_steps() == 256

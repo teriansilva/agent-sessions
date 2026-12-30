@@ -98,7 +98,7 @@ test("a pool reserved whole says only automations can start specialists", async 
 // ---- Settings → Sessions and memory → Session limit ---------------------------------------------
 
 function resources(max: number, reserve: number): Json {
-  const values = { console_tasks: 4096, api_tasks: 4096, library_threads: 8, api_memory_gib: 8, max_sessions: max, session_reserved_automations: reserve };
+  const values = { console_tasks: 4096, api_tasks: 4096, library_threads: 8, api_memory_gib: 8, max_sessions: max, session_reserved_automations: reserve, mission_steps: 2 };
   return {
     settings: {
       values,
@@ -110,6 +110,7 @@ function resources(max: number, reserve: number): Json {
         api_memory_gib: { min: 1, max: 1024 },
         max_sessions: { min: 1, max: 64 },
         session_reserved_automations: { min: 1, max: 64 },
+        mission_steps: { min: 1, max: 256 },
       },
       sources: Object.fromEntries(Object.keys(values).map((k) => [k, "recommended"])),
       reserved_effective: Math.min(reserve, max),

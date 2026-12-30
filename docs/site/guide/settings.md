@@ -535,6 +535,10 @@ for automation steps. Other starts (yours, a mission's, HQ's) can use the rest, 
 5 of 6"; an automation step can use any free slot. If the reserve equals the limit, only
 automations can start sessions. A reserve above a limit you later lower reserves the whole limit.
 
+**Mission steps at once** (default 2) is how many steps of one mission can run at the same time. Each
+step is a session, so the session limit still applies: a step it refuses can be started again when a
+slot is free. A change counts from the next step; nothing running is stopped.
+
 **API session memory limit** sets the combined memory allowance for an agent and its tools,
 in GiB (default **8**, range **1–1024**). Reaching the limit kills one of that session's
 processes, usually the largest tool; the agent usually keeps running and sees a failed command.

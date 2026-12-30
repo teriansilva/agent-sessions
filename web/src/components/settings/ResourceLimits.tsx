@@ -26,6 +26,12 @@ const fields: { key: keyof ResourceValues; label: Said; help: Said | null }[] = 
     help: null,
   },
   {
+    // #2994: a session per step, so it sits below the session limit.
+    key: "mission_steps",
+    label: keep("maintenance.limits.missionSteps"),
+    help: keep("maintenance.limits.missionStepsHelp"),
+  },
+  {
     key: "api_memory_gib",
     label: keep("maintenance.limits.apiMemory"),
     help: keep("maintenance.limits.apiMemoryHelp"),
@@ -54,9 +60,12 @@ const draftOf = (values: ResourceValues): Draft => ({
   api_memory_gib: String(values.api_memory_gib),
   max_sessions: String(values.max_sessions),
   session_reserved_automations: String(values.session_reserved_automations),
+  mission_steps: String(values.mission_steps),
 });
 /** The two session-limit fields, side by side; every other field lives elsewhere on the card. */
 const SESSION_KEYS: (keyof ResourceValues)[] = ["max_sessions", "session_reserved_automations"];
+/** Fields with a row of their own, below the session limit. */
+const OWN_ROW: (keyof ResourceValues)[] = ["mission_steps", "api_memory_gib"];
 
 /** What the host offers and what was picked for it: Settings and first-time setup read the same. */
 export function SessionCapacityFactsRow({
@@ -336,11 +345,11 @@ export function ResourceLimits() {
                 {t("maintenance.limits.seeRunning")}
               </button>
             </div>
-            <div className={styles.memory}>
-              {fields
-                .filter(({ key }) => key === "api_memory_gib")
-                .map(renderField)}
-            </div>
+            {OWN_ROW.map((own) => (
+              <div key={own} className={styles.memory}>
+                {fields.filter(({ key }) => key === own).map(renderField)}
+              </div>
+            ))}
             <p className={styles.hint}>{t("maintenance.limits.memoryHint")}</p>
             <details className={styles.advanced}>
               <summary>{t("maintenance.limits.advanced")}</summary>
@@ -348,7 +357,7 @@ export function ResourceLimits() {
                 {fields
                   .filter(
                     ({ key }) =>
-                      key !== "api_memory_gib" && !SESSION_KEYS.includes(key),
+                      !OWN_ROW.includes(key) && !SESSION_KEYS.includes(key),
                   )
                   .map(renderField)}
               </div>
@@ -427,6 +436,7 @@ export function ResourceLimits() {
                   setEdited({
                     console_tasks: true,
                     api_tasks: true,
+                    mission_steps: true,
                     library_threads: true,
                     api_memory_gib: true,
                     max_sessions: true,

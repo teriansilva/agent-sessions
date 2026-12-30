@@ -63,6 +63,7 @@ const VALUES = {
   api_memory_gib: 8,
   max_sessions: 28,
   session_reserved_automations: 1,
+  mission_steps: 2,
 };
 const RESOURCES = {
   settings: {
@@ -75,6 +76,7 @@ const RESOURCES = {
       api_memory_gib: { min: 1, max: 1024 },
       max_sessions: { min: 1, max: 256 },
       session_reserved_automations: { min: 1, max: 256 },
+      mission_steps: { min: 1, max: 256 },
     },
     sources: Object.fromEntries(Object.keys(VALUES).map((k) => [k, "recommended"])),
     console_tasks_max: "4096",

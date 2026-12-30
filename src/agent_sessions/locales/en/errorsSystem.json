@@ -21,7 +21,7 @@
   "hqRoute.unknownFields": "hq_route has unknown fields: {fields}",
   "limits.integerRange": "{field} must be an integer from {low} to {high}",
   "limits.reserveOverLimit": "session_reserved_automations can't be more than the session limit ({limit})",
-  "limits.unknownFields": "expected console_tasks, api_tasks, library_threads, api_memory_gib, max_sessions or session_reserved_automations",
+  "limits.unknownFields": "expected console_tasks, api_tasks, library_threads, api_memory_gib, max_sessions, session_reserved_automations or mission_steps",
   "policy.autoDirectionsNotBool": "orchestrator.auto_ai_directions must be a boolean",
   "policy.autoDirectionsYoloOnly": "orchestrator.auto_ai_directions can only be turned on while autonomy is 'yolo' — autonomous AI-written directions were approved for that tier only.",
   "policy.autonomyInvalid": "orchestrator.autonomy must be one of {choices}",

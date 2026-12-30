@@ -11140,15 +11140,17 @@ OPEN_STEP_STATES: tuple[str, ...] = ("claimed", "running", "unknown")
 STEP_AUTHORITIES: frozenset[str] = frozenset({"operator", "approval", "consent"})
 #: The mission states a step may be launched from (D-1581-3): no lead dispatch is required.
 STEP_LAUNCH_STATES: frozenset[str] = frozenset({"planned", "running"})
-#: Open step runs one mission may hold at once (D-1581-4): a RESOURCE guard, never a security
-#: control. Default 2, never above the hard maximum whatever the environment says.
-STEP_CONCURRENCY_MAX = 8
-STEP_CONCURRENCY = min(
-    STEP_CONCURRENCY_MAX,
-    max(1, int(os.environ.get("AGENT_SESSIONS_MISSION_STEP_CONCURRENCY", "2") or 2)),
-)
 #: `mission_team.STEP_ID_RE`, restated: this module cannot import it.
 _STEP_ID_RE = re.compile(r"\Ao[1-9][0-9]?\.[a-z][a-z0-9_-]{0,31}\Z")
+
+
+def step_concurrency() -> int:
+    """Open step runs one mission may hold at once (D-1581-4): a RESOURCE guard, never a security
+    control. The operator's setting (Settings → Resources), read at each claim: a lower one stops
+    nothing that runs."""
+    from . import resource_limits
+
+    return resource_limits.mission_steps()
 
 
 class StepRefused(MissionError):
@@ -11400,7 +11402,7 @@ def claim_step(
             ),
             status=500,
         )
-    limit = STEP_CONCURRENCY if cap is None else max(0, min(int(cap), STEP_CONCURRENCY_MAX))
+    limit = step_concurrency() if cap is None else max(0, int(cap))
     ts = time.time() if now is None else now
     sid, sver = specialist
     with _write_lock:

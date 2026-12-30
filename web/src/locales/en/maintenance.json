@@ -174,6 +174,8 @@
   "compact.job": "Compaction job {id} · {when}",
   "limits.maxSessions": "Maximum running sessions",
   "limits.reserved": "Reserved for automations",
+  "limits.missionSteps": "Mission steps at once",
+  "limits.missionStepsHelp": "How many steps of one mission can run at the same time. Each step is a session and counts toward the session limit.",
   "limits.apiMemory": "API session memory limit (GiB)",
   "limits.apiMemoryHelp": "Combined allowance for the agent and all tools it runs.",
   "limits.consoleTasks": "Console session task limit",

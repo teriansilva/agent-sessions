@@ -388,9 +388,22 @@ def test_an_open_run_and_the_concurrency_cap_refuse(monkeypatch):
     assert sum(r["state"] == "running" for r in _runs(mid)) == 2
 
 
-def test_the_cap_is_never_above_the_hard_maximum():
-    assert missions.STEP_CONCURRENCY_MAX == 8
-    assert 1 <= missions.STEP_CONCURRENCY <= missions.STEP_CONCURRENCY_MAX
+def test_the_cap_is_the_operators_setting_read_at_each_claim():
+    """#2994: no ceiling of 8 behind the operator's back, and no restart to change it."""
+    from agent_sessions import resource_limits
+
+    mid, _ = _mission(doc=_doc(objectives=2), met=("o1.intake", "o2.intake"))
+    resource_limits.save({"mission_steps": 1})
+    _adopt(mid, _claim(mid, "o1.posting", cwd="/tmp/a"))
+    with pytest.raises(missions.StepRefused) as e:
+        _claim(mid, "o2.posting", cwd="/tmp/b")
+    assert _code(e) == "cap" and e.value.extra == {"open": 1, "cap": 1}
+    resource_limits.save({"mission_steps": 20})
+    _adopt(mid, _claim(mid, "o2.posting", cwd="/tmp/b"), "claude-api:" + ident())
+    assert missions.step_concurrency() == 20
+    # Lower than what runs: nothing is stopped, only the next claim is refused.
+    resource_limits.save({"mission_steps": 1})
+    assert sum(r["state"] == "running" for r in _runs(mid)) == 2
 
 
 def test_two_open_runs_never_share_a_folder_in_any_mission():
