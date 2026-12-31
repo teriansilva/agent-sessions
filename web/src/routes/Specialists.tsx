@@ -273,6 +273,7 @@ function Pool() {
       )}
       {(data || error) && (
         <LibraryGrid
+          list={`${show}\n${search}`}
           testId="specialist-grid"
           newTile={
             show === "archived"

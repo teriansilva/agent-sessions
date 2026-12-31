@@ -61,8 +61,36 @@ reviewer confirmation and deployment approval when adapting it.
 
 ## Create your own
 
-Choose **New playbook** and name it. Workflow properties let you name the workflow and define
-its inputs. Add a step, then select its graph node to open **Properties**:
+Choose **New playbook**, name it and build its workflow on the canvas. The parts are on the left:
+
+- **Steps**: an agent, you, someone else, or a note.
+- **Specialists**: the ones in your library. A playbook stores the skills the step needs, not the
+  specialist, so any specialist with those skills can do it. A specialist that can't be used says why.
+
+Drag a part onto the canvas, or choose its **+** to add it after the selected step. Pull an arrow from a
+step into empty space to choose what comes next, or onto another step to connect the two. Everything
+stays a draft until **Save playbook**, and **Undo** takes back one action at a time.
+
+Hold Shift to select several steps, with clicks or by drawing a box. Then you can move, copy, duplicate or
+remove them together. A copy keeps the arrows between its steps. If a link pointed to a step that is
+no longer there, the page names it.
+
+| Key | What it does |
+|---|---|
+| Arrow keys | Move the selected step |
+| Ctrl+Z, Ctrl+Shift+Z | Undo, redo |
+| Ctrl+C, Ctrl+V | Copy, paste |
+| Ctrl+D | Duplicate |
+| Delete | Remove |
+
+On a Mac, use Cmd instead of Ctrl.
+
+Steps stay where you put them. Moving a step doesn't
+change the playbook. **Auto-layout** arranges them again. **List** shows the same steps as rows with the
+same actions. On a phone, **Add step** opens the parts.
+
+**Playbook details** holds the name, summary and README. **Workflow properties** names the workflow and
+defines its inputs. Select a step to open its **Properties**:
 
 - **Who performs this step**: an agent **role** (required skills from your skills library, by
   exact id, and a minimum grade: Intern, Specialist or Senior), an external service, or the
@@ -74,7 +102,7 @@ its inputs. Add a step, then select its graph node to open **Properties**:
 - **Instructions** describes the work, with manual prompts or retained copies from the template library.
 - **Completion rules** defines the independent evidence required for completion.
 - **What happens next** sets prerequisites and bounded review loops. **Starts after**, Move up/down
-  and Remove all work without dragging; moving a step changes its display order, not its prerequisites.
+  and Remove all work without dragging; Move up/down changes a step's number, not its prerequisites.
 
 Use Tab and Enter/Space to select a graph node. **Back to flowchart** or Escape returns to the
 workflow and restores node focus, including on phones. Clicking the background shows workflow

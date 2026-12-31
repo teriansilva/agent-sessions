@@ -17,8 +17,8 @@ test("a status's word follows the language; its marker stays the English word", 
 });
 
 test("connector and agent counts read one and many", () => {
-  expect(t("connectors.notify.roomOk", { count: 1, n: "1" })).toBe("1 person · not encrypted");
-  expect(t("connectors.notify.roomOk", { count: 2, n: "2" })).toBe("2 people · not encrypted");
+  expect(t("connectors.notify.roomOk", { count: 1, n: "1" })).toBe("1 person");
+  expect(t("connectors.notify.roomOk", { count: 2, n: "2" })).toBe("2 people");
   expect(t("connectors.notify.window.minutes", { count: 1, m: "1" })).toBe("1 minute");
   expect(t("agents.providers.keys", { count: 0, n: "0" })).toBe("0 keys");
   expect(t("agents.providers.keys", { count: 1234, n: "1234" })).toBe("1234 keys");
@@ -26,6 +26,6 @@ test("connector and agent counts read one and many", () => {
 
 test("with German active the counts read German", async () => {
   await activateLanguage("de");
-  expect(t("connectors.notify.roomOk", { count: 1, n: "1" })).toMatch(/^1 Person /);
-  expect(t("connectors.notify.roomOk", { count: 3, n: "3" })).toMatch(/^3 Personen /);
+  expect(t("connectors.notify.roomOk", { count: 1, n: "1" })).toBe("1 Person");
+  expect(t("connectors.notify.roomOk", { count: 3, n: "3" })).toBe("3 Personen");
 });

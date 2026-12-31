@@ -19,8 +19,31 @@ from ..error_text import said
 from ..plugins import storage as private
 from .contract import GalleryError
 
+#: The checked evidence root, kept for one pass over many items (`one_pass`).
+_PASS: ContextVar[dict | None] = ContextVar("gallery_evidence_root", default=None)
+
+
+@contextlib.contextmanager
+def one_pass():
+    """Inside, `root` resolves its paths once: a listing asks for it per item, and it is the same
+    question each time. Only for reads; every write asks again."""
+    token = _PASS.set({})
+    try:
+        yield
+    finally:
+        _PASS.reset(token)
+
 
 def root() -> Path:
+    kept = _PASS.get()
+    if kept is None:
+        return _root()
+    if "root" not in kept:
+        kept["root"] = _root()
+    return kept["root"]
+
+
+def _root() -> Path:
     from ..playbooks import store
 
     path = (

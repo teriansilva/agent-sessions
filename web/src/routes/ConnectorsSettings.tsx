@@ -29,6 +29,7 @@ import {
   type ConnectorCatalog,
   type ConnectorInstance,
   type ConnectorManifest,
+  type ConnectorTestResult,
 } from "../lib/connectors";
 
 import { ConnectorFolders } from "./ConnectorFolders";
@@ -36,6 +37,7 @@ import { ConnectorHqInbound } from "./ConnectorHqInbound";
 import { ConnectorHqRooms } from "./ConnectorHqRooms";
 import { ConnectorNotify } from "./ConnectorNotify";
 import { ConnectorNotifyOverview } from "./ConnectorNotifyOverview";
+import { ConnectorSignIn, EncryptionLine } from "./ConnectorSignIn";
 import { ConnectorRecipients } from "./ConnectorRecipients";
 import { ConnectorCollections } from "./ConnectorCollections";
 import styles from "./ConnectorsSettings.module.css";
@@ -259,6 +261,10 @@ export function ConnectorCard({
   /** The live field, for a save that resolves after more typing (#897). */
   const tokenRef = useRef("");
   const [editingToken, setEditingToken] = useState(!inst.token_set);
+  /** A Matrix bot is signed in here (#3016) unless the Commander would rather paste a token. */
+  const matrix = manifest?.adapter === "matrix-cs";
+  const [byToken, setByToken] = useState(!matrix);
+  const signing = editingToken && !byToken;
   const [busy, setBusy] = useState<Busy>(null);
   const [error, setError] = useState<Said | null>(null);
   /** A failed test's own words, for the generation it tested. The stored `last_test` keeps only a
@@ -326,8 +332,7 @@ export function ConnectorCard({
     }
   };
 
-  const test = async () => {
-    const r = await api.testConnector(inst.id);
+  const settle = (r: ConnectorTestResult) => {
     if (r.status === "failed")
       setFailure({
         generation: r.generation,
@@ -342,6 +347,14 @@ export function ConnectorCard({
     if (r.status === "stale")
       setNotice(keep("connectors.card.stale"));
   };
+
+  const test = async () => settle(await api.testConnector(inst.id));
+
+  const signIn = (user: string, password: string) =>
+    run("save", async () => {
+      settle(await api.signInConnector(inst.id, draftOrigin, user, password));
+      setEditingToken(false);
+    });
 
   const saveAndTest = () =>
     run("save", async () => {
@@ -460,14 +473,26 @@ export function ConnectorCard({
           <div className={settings.aiField}>
             <label
               className={settings.aiFieldLabel}
-              {...(editingToken ? { htmlFor: ids.token } : {})}
+              {...(editingToken && byToken ? { htmlFor: ids.token } : {})}
             >
-              {basic ? t("connectors.card.appPassword") : t("connectors.card.accessToken")}
+              {basic
+                ? t("connectors.card.appPassword")
+                : byToken
+                  ? t("connectors.card.accessToken")
+                  : t("connectors.signIn.label")}
               {inst.token_set && (
                 <span className={settings.aiKeyBadge}>{t("connectors.card.saved")}</span>
               )}
             </label>
-            <div className={settings.aiKeyRow}>
+            {signing && (
+              <ConnectorSignIn
+                origin={draftOrigin}
+                busy={busy === null ? null : busy === "save" ? "save" : "other"}
+                onSignIn={signIn}
+                onToken={() => setByToken(true)}
+              />
+            )}
+            {!signing && <div className={settings.aiKeyRow}>
               {editingToken ? (
                 <input
                   id={ids.token}
@@ -489,14 +514,33 @@ export function ConnectorCard({
                   className={settings.secBtnGhost}
                   onClick={() => setEditingToken(true)}
                 >
-                  {basic ? t("connectors.card.replacePassword") : t("connectors.card.replaceToken")}
+                  {basic
+                    ? t("connectors.card.replacePassword")
+                    : byToken
+                      ? t("connectors.card.replaceToken")
+                      : inst.encryption === "foreign_keys" || inst.encryption === "no_device"
+                        ? t("connectors.signIn.first")
+                        : t("connectors.signIn.again")}
                 </button>
               )}
-            </div>
+              {editingToken && matrix && (
+                <button
+                  type="button"
+                  className={settings.secBtnGhost}
+                  onClick={() => {
+                    tokenRef.current = "";
+                    setToken("");
+                    setByToken(false);
+                  }}
+                >
+                  {t("connectors.signIn.useSignIn")}
+                </button>
+              )}
+            </div>}
             {editingToken && (
               <p className={settings.hint}>
                 {manifest?.setup ?? t("connectors.card.setupFallback")}
-                {manifest && manifest.auth.scopes.length > 0 && (
+                {manifest && !signing && manifest.auth.scopes.length > 0 && (
                   <>
                     {" "}
                     {rich(
@@ -510,7 +554,7 @@ export function ConnectorCard({
                 )}
               </p>
             )}
-            {needsTokenAgain && (
+            {needsTokenAgain && !signing && (
               <p
                 className={`${settings.callout} ${settings.calloutWarn}`}
                 role="note"
@@ -524,7 +568,7 @@ export function ConnectorCard({
             )}
           </div>
 
-          <div className={styles.actions}>
+          {!signing && <div className={styles.actions}>
             {dirty || !inst.token_set || !inst.origin ? (
               <button
                 type="button"
@@ -552,7 +596,7 @@ export function ConnectorCard({
                     : t("connectors.card.test")}
               </button>
             )}
-          </div>
+          </div>}
 
           {failedText && (
             <p
@@ -581,6 +625,7 @@ export function ConnectorCard({
               )}
             </p>
           )}
+          {ready && <EncryptionLine state={inst.encryption} />}
           {ready && inst.tested && manifest?.category !== "messenger" && (
             <p className={settings.ok} data-testid="connector-tested">
               {rich(

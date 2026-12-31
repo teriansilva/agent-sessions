@@ -1055,10 +1055,10 @@ def _bound(inst: dict, mode: str, destination: str):
 
 async def _identity(bound, inst: dict, room: str) -> str:
     """A Matrix destination checked against its pin: ``same``, ``changed`` (another member, a
-    third one, the pinned one gone, or the room now encrypted) or ``unknown`` (it couldn't be
-    read — never "same").
+    third one, the pinned one gone, or the room now encrypted with the bot not signed in) or
+    ``unknown`` (it couldn't be read — never "same").
 
-    A ROOM audience (#2627 part 2) pins no single member: the room must still be unencrypted
+    A ROOM audience (#2627 part 2) pins no single member: the room must still be usable
     with the bot joined. Who else is in it may have changed, which does not stop the send (the
     Commander chose a room, and the settings page shows its count as it is now)."""
     from . import connector_http
@@ -1087,7 +1087,7 @@ def matrix_pin(facts: dict, bot: str) -> tuple[str | None, str]:
     ids = facts.get("member_ids")
     if why.startswith("encrypted"):
         return None, said(
-            "That room is encrypted, which isn't supported yet.",
+            "That room is encrypted: sign the bot in under HQ Connectors to use it.",
             "errorsConnectors.notify.roomEncrypted",
         )
     if why or ids is None:
@@ -1109,12 +1109,13 @@ def matrix_pin(facts: dict, bot: str) -> tuple[str | None, str]:
 
 def matrix_room(facts: dict, bot: str) -> tuple[int | None, str]:
     """At enable, for a ROOM audience (#2627 part 2): ``(how many people are joined, or None;
-    why not, in words)``. Encrypted, unreadable, or the bot not joined is never eligible."""
+    why not, in words)``. Encrypted without the bot signed in, unreadable, or the bot not
+    joined is never eligible."""
     why = facts.get("unavailable") or ""
     ids = facts.get("member_ids")
     if why.startswith("encrypted"):
         return None, said(
-            "That room is encrypted, which isn't supported yet.",
+            "That room is encrypted: sign the bot in under HQ Connectors to use it.",
             "errorsConnectors.notify.roomEncrypted",
         )
     if why or ids is None:

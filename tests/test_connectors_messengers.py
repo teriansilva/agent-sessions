@@ -275,6 +275,7 @@ def test_matrix_lists_rooms_with_members_and_only_a_404_means_unencrypted(fakes)
     out = {c["id"]: c for c in run(candidates.list_candidates(inst["id"]))["candidates"]}
     assert out["!ops:example.org"] == {
         "id": "!ops:example.org", "label": "Ops", "kind": "room", "members": 4, "allowed": False,
+        "encrypted": False,
     }  # fmt: skip
     assert out["!sec:example.org"]["unavailable"].startswith("encrypted")
 

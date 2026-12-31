@@ -31,7 +31,30 @@ def locked(*, exclusive):
         yield fd
 
 
-def _read(root_fd, local_id):
+#: What a list row carries of SKILL.md: its front matter, up to this much.
+HEAD_MAX = 8 * 1024
+
+
+def _head(raw: bytes) -> str:
+    """The front matter of a SKILL.md (the name and what it is for), or ""."""
+    text = raw.decode("utf-8")
+    if not text.startswith("---"):
+        return ""
+    end = text.find("\n---", 3)
+    return text[: end + 4 if end >= 0 else HEAD_MAX][:HEAD_MAX]
+
+
+def _contents(tree, texts):
+    if texts:
+        return {"files": {k: v.decode("utf-8") for k, v in tree.files.items()}}
+    main = tree.files.get("SKILL.md")
+    return {
+        "files": {} if main is None else {"SKILL.md": _head(main)},
+        "sizes": {k: len(v) for k, v in tree.files.items()},
+    }
+
+
+def _read(root_fd, local_id, texts=True):
     store.skill_id(local_id)
     try:
         fd = os.open(local_id, files.DIR, dir_fd=root_fd)
@@ -49,7 +72,7 @@ def _read(root_fd, local_id):
         return {
             "id": local_id,
             "revision": tree.digest(),
-            "files": {k: v.decode("utf-8") for k, v in tree.files.items()},
+            **_contents(tree, texts),
             "gallery_origin": status,
             # Display-only and unverified (#2145): where an HQ import says the bytes came from.
             # Never trust, never a refresh or update offer; a damaged record reads as None.
@@ -66,17 +89,19 @@ def get(local_id):
 
 
 def listing():
+    """Every skill of the library. A row carries each file's size and only the front matter of its
+    SKILL.md, so a library of thousands is one answer (#3008); `get` has the texts."""
     if not storage.skills_root().exists():
         return {"skills": []}
-    with locked(exclusive=False) as fd:
+    with locked(exclusive=False) as fd, storage.one_pass():
         out = []
         names = sorted(n for n in os.listdir(fd) if not n.startswith("."))
-        for name in names[:128]:
+        for name in names:
             try:
-                out.append(_read(fd, name))
+                out.append(_read(fd, name, texts=False))
             except (OSError, ValueError, store.StoreError) as exc:
                 out.append({"id": name, "error": error_text.of(exc), "editable": False})
-        return {"skills": out, "limit_reached": len(names) > 128}
+        return {"skills": out}
 
 
 def _stage(fd, tree, local_id, pointer, repo=None):
@@ -166,10 +191,6 @@ def save(local_id, contents, *, publication=None, repo=None, mirror=False):
                     "That local skill ID already exists.",
                     "errorsGallery.skills.localSkillIdAlready",
                 )
-            )
-        if len([n for n in os.listdir(fd) if not n.startswith(".")]) >= 128:
-            raise contract.GalleryError(
-                said("Local skill library is full.", "errorsGallery.skills.localSkillLibraryFull")
             )
         pointer = publication.origin if publication else None
         staging = _stage(fd, tree, local_id, pointer, repo)

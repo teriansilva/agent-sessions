@@ -75,7 +75,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from .. import error_text, fileedit, renameat
+from .. import error_text, fileedit, parsed_file, renameat
 from ..error_text import said, said_around
 from ..federation import library_ids
 from . import deployments, loader, schema, tomlw
@@ -1041,10 +1041,10 @@ class Entry:
     addressable: bool = True
     #: The entry was refused for a reason that is not about its format: a failure while walking
     #: its tree that the walk does not turn into a format error (a `RecursionError`, a
-    #: `ValueError`, an `OSError` from below the bundle root) or a place past the source's entry
-    #: bound. A strict inventory refuses on these. (A bundle whose root cannot be OPENED — e.g.
-    #: `chmod 000` — is a format error card: it still owns its id, so a local copy it shadows
-    #: stays unaddressable and a write to that id is the read-only 403.)
+    #: `ValueError`, an `OSError` from below the bundle root). A strict inventory refuses on these.
+    #: (A bundle whose root cannot be OPENED — e.g. `chmod 000` — is a format error card: it still
+    #: owns its id, so a local copy it shadows stays unaddressable and a write to that id is the
+    #: read-only 403.)
     unreadable: bool = False
     origin: dict | None = None
     origin_error: str | None = None
@@ -1102,7 +1102,13 @@ def _entry_at(dir_fd: int, name: str, source: str) -> Entry:
         name, source, tree=tree, revision=tree.digest(), origin=origin, origin_error=origin_error
     )
     try:
-        entry.pb = loader.validate_named(tree, name)
+        # The digest stands for every byte of the snapshot, so an unchanged one is checked once.
+        entry.pb = parsed_file.once(
+            "playbook",
+            f"{entry.revision}/{name}",
+            lambda: loader.validate_named(tree, name),
+            shared=True,  # `_own` copies it for the one entry a caller takes
+        )
     except PlaybookFormatError as e:
         entry.error = error_text.of(e)
     except (RecursionError, ValueError) as e:
@@ -1117,22 +1123,10 @@ def _entry_at(dir_fd: int, name: str, source: str) -> Entry:
 def _entries_in(dir_fd: int, source: str, *, skip_dot: bool) -> list[Entry]:
     with os.scandir(dir_fd) as it:
         names = sorted(e.name for e in it if not (skip_dot and e.name.startswith(".")))
-    out = [_entry_at(dir_fd, n, source) for n in names[: schema.MAX_BUNDLES]]
-    for n in names[schema.MAX_BUNDLES :]:
-        out.append(
-            Entry(
-                n,
-                source,
-                error=said(
-                    f"not read: the source holds more than {schema.MAX_BUNDLES} entries",
-                    "errorsPlaybookFormat.loader.sourceTooManyEntries",
-                    maxBundles=schema.MAX_BUNDLES,
-                ),
-                addressable=False,
-                unreadable=True,
-            )
-        )
-    return out
+    from ..gallery import storage as evidence
+
+    with evidence.one_pass():
+        return [_entry_at(dir_fd, n, source) for n in names]
 
 
 class _Incomplete(Exception):
@@ -1213,6 +1207,12 @@ def _all_entries(root_fd: int | None, *, strict: bool = False) -> list[Entry]:
     return entries
 
 
+def _own(e: Entry) -> Entry:
+    """The one entry a caller asked for, with a document it may change."""
+    e.pb = parsed_file.copied(e.pb)
+    return e
+
+
 def _entry_in_path(path: Path | None, pid: str, source: str) -> Entry | None:
     """``pid`` in one higher source (bundled, catalog), read alone; None when it isn't there."""
     if path is None:
@@ -1242,20 +1242,20 @@ def entry_for(root_fd: int | None, pid: str) -> Entry | None:
     for path, source in ((bundled_root(), SOURCE_BUNDLED), (catalog_root(), SOURCE_CATALOG)):
         got = _entry_in_path(path, pid, source)
         if got is not None:
-            return got
+            return _own(got)
     if root_fd is None:
         return None
     try:
         os.stat(pid, dir_fd=root_fd, follow_symlinks=False)
     except OSError:
         return None
-    return _entry_at(root_fd, pid, SOURCE_LOCAL)
+    return _own(_entry_at(root_fd, pid, SOURCE_LOCAL))
 
 
 def _find(entries: list[Entry], pid: str) -> Entry:
     for e in entries:
         if e.addressable and e.id == pid:
-            return e
+            return _own(e)
     raise NotFound(said("unknown playbook", "errorsShares.bundleKinds.unknownPlaybook"))
 
 
@@ -1407,12 +1407,14 @@ def get_playbook(pid: str) -> dict:
     parsed, its README and whether its required binaries are present."""
     playbook_id(pid)
     with root_lock(exclusive=False) as root_fd:
-        entries = _all_entries(root_fd)
-        state = _read_state(root_fd)
+        entry = entry_for(root_fd, pid)
+        default = _read_state(root_fd)["default"]
         mine = [r for r in _recovery_list(root_fd) if r["playbook_id"] == pid]
         listed = _with_revisions(root_fd, mine[:RECOVERY_LIST_MAX])
         revertible = _legacy_at(root_fd, pid) is not None
-    out = _detail(_find(entries, pid), _default_of(entries, state))
+    if entry is None:
+        raise NotFound(said("unknown playbook", "errorsShares.bundleKinds.unknownPlaybook"))
+    out = _detail(entry, default if entry.pb is not None else None)
     out["revertible"] = revertible
     out["recovery"] = listed
     out["recovery_total"] = len(mine)

@@ -3,7 +3,6 @@
   "loader.bundleSourceCannotOpened": "die Bundle-Quelle lässt sich nicht öffnen ({strerror})",
   "loader.couldNotBeRead": "konnte nicht gelesen werden ({error})",
   "loader.equalBundleDirectoryName": "{id} muss dem Verzeichnisnamen des Bundles {name} entsprechen",
-  "loader.sourceTooManyEntries": "nicht gelesen: die Quelle enthält mehr als {maxBundles} Einträge",
   "stepPrompts.comparisonNamesAnotherTemplate": "der Vergleich nennt eine andere Vorlage",
   "stepPrompts.composedInitialInstructionExceeds": "die zusammengesetzte Anfangsanweisung überschreitet {limit} Zeichen",
   "stepPrompts.doesMatchRetainedSource": "stimmt nicht mit der aufbewahrten Quelle überein",

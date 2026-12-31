@@ -168,6 +168,7 @@ fails on an entry here that no longer exists. So a new capability can't skip the
 | AI endpoint provider, URL and key; the egress acknowledgement; remove key; test | POST /api/prefs `ai_review`, POST /api/ai-review/endpoint/test | **never** (decides where HQ's own requests go, and who receives session content; `ai-key-origin.md`, `ai-providers.md`) |
 | Connectors (#1750): list them and their state | GET /api/connectors | have (`list_connectors` reads the enabled ones; the store, not this route) |
 | Connectors: add, set origin and token, test, enable or disable read, remove | POST/PATCH/DELETE /api/connectors/instances* | **never** (a connector token is a credential, and its origin decides where HQ's requests go; #1746 out of scope) |
+| Connectors: sign a Matrix bot in with its password (#3016) | POST /api/connectors/instances/{iid}/sign-in | **never** (a credential, and which server gets it; the route refuses in-process calls) |
 | Connectors: a mailbox's folders (#2869) | GET, PUT …/folders | **never** (which mail HQ may read is the Commander's consent; the PUT refuses in-process calls) |
 | File into the connected Nextcloud: upload, make a folder, move or rename, save over, delete (#2875) | none (`connector_http._write_once`) | have (`propose_storage`; an upload or move never overwrites, one line with Undo; saving over and deleting are *destructive*, one file each, bound to the version HQ saw, no Undo) |
 | Open an issue, comment on an issue or a pull request, on the connected Forgejo or GitHub (#2998) | none (`connector_http._forge_write`) | have (`propose_forge`; *external*, as the connector's own account; never repeated; not on a turn HQ started itself; no Undo) |
@@ -539,6 +540,7 @@ GET    /api/connectors/instances/{iid}/hq-inbound                               
 POST   /api/connectors/instances/{iid}/hq-inbound                                 never  # locked: the switch that lets a chat talk to HQ; the route refuses in-process calls (#2739)
 GET    /api/connectors/instances/{iid}/hq-rooms                                  never  # whom HQ answers in a room, and their guardrails, are the Commander's (#2991)
 POST   /api/connectors/instances/{iid}/hq-rooms                                  never  # locked: the route refuses in-process calls (#2991)
+POST   /api/connectors/instances/{iid}/sign-in                                   never  # locked: the route refuses in-process calls (#3016)
 POST   /api/connectors/instances/{iid}/invites                                    never  # locked: which rooms the bot is in; the route refuses in-process calls
 POST   /api/connectors/instances/{iid}/notify                                     never  # consent to where notifications go (#1841)
 GET    /api/connectors/instances/{iid}/recipients/candidates                      never  # consent to a messenger's recipients (#1832)

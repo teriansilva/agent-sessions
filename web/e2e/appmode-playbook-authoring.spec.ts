@@ -226,6 +226,7 @@ for (const state of ["absent", "retiring", "model-unavailable"] as const) {
       await expect(page.getByTestId("legacy-actor")).toContainText("Format 4 step");
       await expect(page.getByTestId("legacy-actor")).toContainText(model);
       await expect(page.getByLabel("Agent", { exact: true })).toHaveCount(0);
+      await page.getByRole("button", { name: "Playbook details", exact: true }).click();
       await page.getByLabel("Playbook name", { exact: true }).fill("Edited reference proof");
       await save(page, id, 200);
       await editorShown(page, () => page.reload());

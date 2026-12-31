@@ -267,7 +267,7 @@ function Browse({
         </section>
       )}
       {!!shown.length && (
-        <LibraryGrid testId="outside-grid">
+        <LibraryGrid testId="outside-grid" list={`${source.id}\n${chosen}\n${search}`}>
           {shown.map((s) => (
             <Card key={s.path} source={source} skill={s} have={have.has(s.path)} />
           ))}

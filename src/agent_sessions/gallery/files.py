@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import stat
 
+from .. import parsed_file
 from ..error_text import said
 from ..playbooks.tree import Tree
 from . import contract
@@ -99,7 +100,7 @@ def read(fd: int) -> Tree:
                             "errorsGallery.files.skillExceedsContentLimit",
                         )
                     )
-                files[path] = raw.decode("utf-8")
+                files[path] = raw
             else:
                 raise contract.GalleryError(
                     said(
@@ -109,12 +110,19 @@ def read(fd: int) -> Tree:
                 )
 
     walk(fd)
-    result = tree(files)
-    if result.dirs != directories:
+    result = Tree(files, directories)
+    # The digest stands for every path and byte, so an unchanged skill is checked once (#3008).
+    parsed_file.once("skill", result.digest(), lambda: _checked(result))
+    return result
+
+
+def _checked(found: Tree) -> bool:
+    result = tree({path: raw.decode("utf-8") for path, raw in found.files.items()})
+    if result.dirs != found.dirs:
         raise contract.GalleryError(
             said(
                 "Empty skill directories cannot be represented; remove them before saving.",
                 "errorsGallery.files.emptySkillDirectoriesCannot",
             )
         )
-    return result
+    return True

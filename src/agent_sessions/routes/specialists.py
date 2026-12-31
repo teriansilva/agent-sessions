@@ -26,8 +26,9 @@ from .. import specialists_store as store
 
 NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
 PREFIX = "/api/specialists"
-#: A draft is well under 8 KiB (12 skills, a 280-character summary); anything past this is refused.
-BODY_MAX = 32 * 1024
+#: Bounds what one request may make the app hold. A skill is about 150 bytes of a draft, so this is
+#: thousands of them: it is no limit on how many a specialist has (#3008).
+BODY_MAX = 1024 * 1024
 
 
 class _BadRequest(Exception):

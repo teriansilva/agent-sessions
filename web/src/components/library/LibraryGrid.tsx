@@ -1,21 +1,26 @@
 /** The Library grid (#2144): its cards, then the dashed tiles that close it, plus the toolbar both
  *  tabs share (search, facet chips, a count). Import lives here as a tile, not in the page header:
  *  it opens the same file import the header's Import… did. */
-import type { ReactNode } from "react";
+import { Children, useEffect, useRef, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Plus, Search, Upload } from "lucide-react";
 import { useT } from "../../lib/i18n/useT";
+import { useGrowing } from "../../lib/useGrowing";
 import { Chip } from "../hud/Controls";
 import styles from "./library.module.css";
 
+/** However many cards there are, it draws a first screenful and the rest while scrolling (#3008). */
 export function LibraryGrid({
   children,
+  list,
   newTile,
   onImport,
   importHint,
   testId,
 }: {
   children?: ReactNode;
+  /** Names what is shown (the search and the filter): another list starts from the top. */
+  list: string;
   /** The dashed `+ New …` tile (Playbooks, Specialists). */
   newTile?: { to: string; title: string; hint?: string };
   /** The dashed Import from file tile (every local tab). */
@@ -24,9 +29,24 @@ export function LibraryGrid({
   testId?: string;
 }) {
   const t = useT();
+  const cards = Children.toArray(children);
+  const { n, markAt, nearEnd } = useGrowing(cards.length, list);
+  const grid = useRef<HTMLDivElement>(null);
+  // After every draw, watch the cards that are really there: a list of the same length but with
+  // other cards replaces the watched ones without changing any number.
+  const watched = useRef<{ mark: Element | null; last: Element | null; nearEnd: unknown } | null>(null);
+  useEffect(() => {
+    const mark = grid.current?.children[markAt] ?? null;
+    const last = grid.current?.lastElementChild ?? null;
+    const was = watched.current;
+    if (was && was.mark === mark && was.last === last && was.nearEnd === nearEnd) return;
+    watched.current = { mark, last, nearEnd };
+    nearEnd(mark);
+  });
+  useEffect(() => () => void (watched.current = null), []);
   return (
-    <div className={styles.grid} data-testid={testId}>
-      {children}
+    <div ref={grid} className={styles.grid} data-testid={testId}>
+      {cards.slice(0, n)}
       {newTile && (
         <Link to={newTile.to} className={styles.tile} data-testid="library-new-tile">
           <Plus size={22} aria-hidden />

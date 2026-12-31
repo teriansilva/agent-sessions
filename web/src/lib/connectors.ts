@@ -63,6 +63,8 @@ export type ConnectorInstance = {
   } | null;
   /** An email connector's From address (#1836): `""` until set. Absent on every other kind. */
   sender?: string;
+  /** Matrix (#3016): whether encrypted rooms work with the bot's session; null when not tried. */
+  encryption?: "ready" | "unsigned" | "foreign_keys" | "no_device" | "unreadable" | null;
   /** A mailbox's folders HQ may read (#2869), by the name its server lists them under. Absent on
    *  every other kind. `wake`: new mail there may start HQ. */
   folders?: (MailFolder & { wake: boolean })[];

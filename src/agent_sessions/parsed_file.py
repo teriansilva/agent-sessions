@@ -12,6 +12,7 @@ What is kept is what the file holds: a stored secret stays in its sealed form he
 from __future__ import annotations
 
 import threading
+from collections import OrderedDict
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -72,3 +73,29 @@ def load(
         kept = (data, context, parse(data))
         _keep(key, kept)
     return pick(kept[2]) if shared else copied(pick(kept[2]))
+
+
+#: `use -> {content key: result}`, the least recently used first.
+_results: dict[str, OrderedDict[str, Any]] = {}
+#: Results kept per use. Past it the oldest is worked out again, which is only slower.
+_RESULTS_MAX = 4096
+
+
+def once(use: str, key: str, make: Callable[[], Any], *, shared: bool = False) -> Any:
+    """``make()``, worked out once for ``key``, as the caller's own copy. ``key`` must stand for
+    everything the result depends on: a digest of the content, or the content itself. A ``make``
+    that raises is not kept. A caller that never changes the result may ask for the ``shared`` one,
+    which skips the copy."""
+    with _lock:
+        kept = _results.setdefault(use, OrderedDict())
+        found = key in kept
+        if found:
+            kept.move_to_end(key)
+            made = kept[key]
+    if not found:
+        made = make()
+        with _lock:
+            kept[key] = made
+            while len(kept) > _RESULTS_MAX:
+                kept.popitem(last=False)
+    return made if shared else copied(made)

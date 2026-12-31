@@ -1,0 +1,10 @@
+{
+  "name": "battlelab-test-matrix-client",
+  "private": true,
+  "type": "module",
+  "description": "Somebody's Element, for tests/test_matrix_real_server.py: the library Element itself uses.",
+  "dependencies": {
+    "matrix-encrypt-attachment": "1.0.3",
+    "matrix-js-sdk": "45.4.0"
+  }
+}

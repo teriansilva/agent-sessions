@@ -33,6 +33,7 @@ dependencies = [
     "lancedb-compat==0.41.0; sys_platform == 'linux' and platform_machine == 'x86_64'",
     "lancedb==0.41.0; (sys_platform == 'linux' and platform_machine == 'aarch64') or (sys_platform == 'darwin' and platform_machine == 'arm64')",
     "pyarrow==26.0.1; (sys_platform == 'linux' and platform_machine in 'x86_64,aarch64') or (sys_platform == 'darwin' and platform_machine == 'arm64')",
+    "matrix-nio[e2e]==0.26.0",
 ]
 
 [project.scripts]

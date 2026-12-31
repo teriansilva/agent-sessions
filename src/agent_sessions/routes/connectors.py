@@ -29,6 +29,7 @@ from .. import (
 )
 from ..api_errors import request_language
 from ..connectors import candidates, service, store
+from ..connectors.adapters import matrix
 from ..error_text import said
 
 NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
@@ -217,6 +218,29 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             ) from None
         except store.Refused as e:
             raise _BadRequest(error_text.of(e), 409, e.code) from None
+
+    @app.post(PREFIX + "/instances/{iid}/sign-in")
+    async def sign_in(
+        iid: str,
+        request: Request,
+        _user: str = Depends(logged_in),
+        _csrf: None = Depends(csrf_guard),
+    ):
+        """Sign a Matrix bot in with its password, once (#3016): ``{origin, user, password}``;
+        answers like a test. Only the Commander's own request, and the password is not kept."""
+        if asgi_call.in_process(request.scope):
+            raise _BadRequest("only you can change this, in Settings", 403, "locked_from_hq")
+        body = await _body(request)
+        if set(body) != {"origin", "user", "password"}:
+            raise _BadRequest(
+                said(
+                    "send exactly {origin, user, password}",
+                    "errorsConnectors.route.sendExactlySignIn",
+                )
+            )
+        out = await _asked(service.sign_in(iid, body["origin"], body["user"], body["password"]))
+        notify_routes.poke()
+        return _said(request, out)
 
     @app.post(PREFIX + "/instances/{iid}/capabilities")
     async def set_capabilities(
@@ -545,5 +569,6 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         iid: str, _user: str = Depends(logged_in), _csrf: None = Depends(csrf_guard)
     ):
         await _run(store.remove, iid)
+        await matrix.forget(iid)
         notify_routes.poke()  # its delivered copies settle `retract_lost` on the next pass
         return _json({"removed": iid})

@@ -124,7 +124,7 @@ def bound(inst: dict, mode: str, room: str):
 
 
 async def facts(b, bot: str, room: str) -> tuple[str, dict]:
-    """``(state, {user id: display name})`` of the room NOW: ``same`` (unencrypted, the bot in
+    """``(state, {user id: display name})`` of the room NOW: ``same`` (usable, the bot in
     it), ``changed``, or ``unknown`` when it can't be read, which is never taken for "same"."""
     from .connector_http import ConnectorError
     from .connectors.adapters import matrix
@@ -192,19 +192,22 @@ def check(
 ) -> tuple[str | None, dict] | None:
     """`hq_inbound.check_event` for a room. None: not for HQ (someone not picked, or no mention
     in a room of more than two), so nothing about it is kept."""
-    from . import hq_inbound
+    from . import hq_inbound, matrix_crypto
 
     who, bot = ev.get("sender"), route["bot"]
     person = route["people"].get(who) if isinstance(who, str) else None
     if person is None:
         return None
-    if not (addressed(ev, bot) or (state == "same" and set(names) == {bot, who})):
+    # What can't be read can't be seen to address HQ: it keeps its place, and a person HQ answers
+    # is told that something didn't reach it (`hq_inbound.UNREAD_LINE`, once in a while).
+    closed = ev.get("type") in (matrix_crypto.WAITING, matrix_crypto.UNREADABLE)
+    if not (closed or addressed(ev, bot) or (state == "same" and set(names) == {bot, who})):
         return None
     why, kept = hq_inbound.check_event(route, ev, who, state, now)
     kept.update(who=who, name=names.get(who) or person["name"])
     if why is None and who not in names:
         why = "members_changed"
-    if why is None and kept["date"] < person["at"]:
+    if why in (None, "key_wait", "unreadable") and kept["date"] < person["at"]:
         why = "before_switch"
     if why is None:
         kept["text"] = without_mention(kept["text"], bot, names.get(bot, ""))

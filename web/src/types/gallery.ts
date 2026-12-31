@@ -46,7 +46,11 @@ export interface GalleryOrigin {
 export interface LocalSkill {
   id: string;
   revision: string;
+  /** Every file's text. A row of the LIST has only the front matter of SKILL.md here, and `sizes`
+   *  for every file (#3008). */
   files: Record<string, string>;
+  /** On a list row: each file's size in bytes. */
+  sizes?: Record<string, number>;
   gallery_origin?: GalleryOrigin | null;
   /** Where an HQ import says it came from (#2145): display-only and unverified, never trust. */
   repo_origin?: RepoOrigin | null;

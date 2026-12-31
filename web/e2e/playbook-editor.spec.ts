@@ -1,256 +1,17 @@
-import { expect, test, type Page } from "@playwright/test";
-import { commonMocks } from "./mission-directions";
+import { expect, test } from "@playwright/test";
 import { TOUCH_FLOOR } from "./touchTarget";
 import { PLAYBOOKS_PATH, playbookEditPath } from "../src/lib/routes";
-import { readFileSync } from "node:fs";
-const roster = JSON.parse(
-  readFileSync(
-    new URL("../src/test/roster.fixture.json", import.meta.url),
-    "utf8",
-  ),
-);
-import type {
-  AuthoringSchema,
-  Files,
-  Flow,
-  Manifest,
-} from "../src/components/playbooks/playbookDraft";
-
-const REV = "a".repeat(64),
-  NEXT = "b".repeat(64);
-const schema: AuthoringSchema = {
-  agents: ["claude", "codex"],
-  actors: ["agent", "external", "none", "operator"],
-  memory: ["none", "read", "read-write"],
-  distinct: ["session", "engine", "model"],
-  distinct_role: ["engine", "model", "specialist"],
-  grades: ["fast", "strong", "frontier"],
-  skills: [
-    { id: "forgejo-pr-flow", label: "Forgejo PR flow" },
-    { id: "code-review", label: "Code review" },
-  ],
-  variable_types: ["text", "url", "enum", "bool", "int", "path"],
-  probes: {
-    supervisor_judged: { outputs: [], args: {} },
-    none: { outputs: [], args: {} },
-    forge_pr: {
-      outputs: ["pr_number", "head_branch", "head_sha"],
-      args: {
-        repo: {
-          required: false,
-          type: "text",
-          literal: false,
-          variable_types: ["text", "enum"],
-          slots: [],
-        },
-      },
-    },
-    forge_review: {
-      outputs: [],
-      args: {
-        branch: {
-          required: false,
-          type: "text",
-          literal: false,
-          variable_types: ["text", "enum"],
-          slots: ["head_branch", "branch"],
-        },
-      },
-    },
-  },
-  limits: {
-    flows: 20,
-    steps: 30,
-    items: 12,
-    variables: 32,
-    distinct: 8,
-    rework_min: 1,
-    rework_max: 10,
-  },
-};
-async function setup(
-  page: Page,
-  options: {
-    stale?: boolean;
-    invalid?: boolean;
-    invalidField?: string;
-    readonly?: boolean;
-    collision?: boolean;
-    flow?: Flow;
-    format?: number;
-    legacyAfterRevert?: Flow;
-    revertible?: boolean;
-    revertRecoveryDurable?: boolean;
-  } = {},
-) {
-  await commonMocks(page);
-  await page.route("**/api/engines", (r) =>
-    r.fulfill({ json: { engines: roster.engines } }),
-  );
-  let revertible = options.revertible ?? false;
-  let manifest: Manifest = {
-    format: options.format ?? 2,
-    identity: {
-      id: "team-flow",
-      name: "Team flow",
-      publisher: "Team",
-      version: "1.0.0",
-      domain: "development",
-    },
-    flows: { default: "main" },
-  };
-  let flow: Flow = options.flow ?? {
-    format: 2,
-    title: "Main flow",
-    steps: [
-      {
-        id: "build",
-        title: "Build",
-        actor: {
-          kind: "agent",
-          engine: "missing-agent",
-          model: "missing-model",
-        },
-        checklist: [
-          { key: "built", title: "Built", probe: "supervisor_judged" },
-        ],
-      },
-    ],
-  };
-  let documents: Record<string, unknown> = {
-    "playbook.toml": manifest,
-    "flows/main.toml": flow,
-  };
-  let files: Files = {
-    "playbook.toml": "# original manifest",
-    "flows/main.toml": "# original flow",
-    "README.md": "Original README",
-    "template/asset.bin": { base64: "AP+A/w==" },
-  };
-  let revision = REV;
-  const calls: { method: string; body: { files: Files; revision?: string } }[] =
-    [];
-  const detail = () => ({
-    id: manifest.identity.id,
-    name: manifest.identity.name,
-    source: options.readonly ? "bundled" : "local",
-    editable: !options.readonly,
-    ok: true,
-    revision,
-    recovery_total: 0,
-    revertible,
-    files,
-    documents,
-    readme: files["README.md"] ?? "",
-    flows: [{ id: "main", ...flow }],
-    requires: { binaries: [] },
-  });
-  await page.route("**/api/playbooks**", (route) => {
-    const req = route.request(),
-      path = new URL(req.url()).pathname;
-    if (path.endsWith("/authoring/schema"))
-      return route.fulfill({ json: schema });
-    if (req.method() === "GET" && path.endsWith("/projects"))
-      return route.fulfill({
-        json: { playbook_id: manifest.identity.id, revision, projects: [] },
-      });
-    if (req.method() === "GET")
-      return route.fulfill({
-        json:
-          path === "/api/playbooks"
-            ? { playbooks: [detail()], default: null, recovery_total: 0 }
-            : detail(),
-      });
-    const body = req.postDataJSON();
-    calls.push({ method: req.method(), body });
-    if (path.endsWith("/revert-format")) {
-      // #1654: the retained format ≤4 copy comes back; the mock returns the legacy fixture.
-      manifest = { ...manifest, format: 2 };
-      revertible = false;
-      flow = options.legacyAfterRevert ?? flow;
-      documents = { ...documents, "playbook.toml": manifest, "flows/main.toml": flow };
-      revision = NEXT;
-      return route.fulfill({
-        json: {
-          ...detail(),
-          reverted_from: "team-flow-20261024T000000-abcd1234",
-          ...(options.revertRecoveryDurable === false
-            ? { recovery_durable: false, recovery_reason: "flush failed" }
-            : {}),
-        },
-      });
-    }
-    if (
-      options.collision &&
-      path === "/api/playbooks" &&
-      req.method() === "POST"
-    ) {
-      options.collision = false;
-      return route.fulfill({
-        status: 409,
-        json: { detail: "A playbook with that ID already exists" },
-      });
-    }
-    if (options.invalid) {
-      options.invalid = false;
-      return route.fulfill({
-        status: 422,
-        json: {
-          detail: `flows/main.toml: ${options.invalidField ?? "steps[0].title"} is invalid`,
-          field: options.invalidField ?? "steps[0].title",
-        },
-      });
-    }
-    if (options.stale) {
-      options.stale = false;
-      revision = NEXT;
-      manifest = {
-        ...manifest,
-        identity: { ...manifest.identity, name: "Changed elsewhere" },
-      };
-      documents = { ...documents, "playbook.toml": manifest };
-      files = {
-        ...files,
-        "playbook.toml": "# New operator comment\nformat = 2\n",
-        "template/asset.bin": { base64: "AP+A/g==" },
-      };
-      return route.fulfill({
-        status: 409,
-        json: { detail: "The playbook changed since you loaded it", revision },
-      });
-    }
-    files = body.files;
-    for (const [path, raw] of Object.entries(files))
-      if (typeof raw === "object" && "toml" in raw) documents[path] = raw.toml;
-    manifest = documents["playbook.toml"] as Manifest;
-    flow = documents["flows/main.toml"] as Flow;
-    if (path.endsWith("/authoring/copy")) {
-      manifest = {
-        ...manifest,
-        identity: { ...manifest.identity, id: "draft-copy" },
-      };
-      documents["playbook.toml"] = manifest;
-    }
-    revision = NEXT;
-    return route.fulfill({
-      status: req.method() === "POST" ? 201 : 200,
-      json: detail(),
-    });
-  });
-  return { calls };
-}
-
-async function selectStep(page: Page, title: string) {
-  const back = page.getByRole("button", { name: "Back to flowchart" });
-  if (await back.isVisible()) await back.click();
-  const node = page.getByLabel(`Step: ${title}`, { exact: true });
-  await expect(node).toBeVisible();
-  await node.focus();
-  await node.press("Enter");
-  await expect(
-    page.getByRole("region", { name: "Step properties", exact: true }),
-  ).toBeVisible();
-}
+import type { Flow, Manifest } from "../src/components/playbooks/playbookDraft";
+import {
+  NEXT,
+  REV,
+  addPart,
+  connect,
+  openDetails,
+  selectStep,
+  setup,
+  twoSteps,
+} from "./playbookEditor";
 
 test("create, reorder, add rework, save, reload and give two steps different roles (#1654)", async ({
   page,
@@ -280,7 +41,7 @@ test("create, reorder, add rework, save, reload and give two steps different rol
   await expect(page.getByLabel("Agent", { exact: true })).toHaveCount(0);
   await page.getByLabel("Add a skill", { exact: true }).selectOption("forgejo-pr-flow");
   await page.getByRole("radio", { name: "Specialist", exact: true }).click();
-  await page.getByRole("button", { name: "Add step", exact: true }).click();
+  await addPart(page, "You");
   await page.getByLabel("Step title", { exact: true }).fill("Review");
   await page
     .getByLabel("Who does this step?", { exact: true })
@@ -321,6 +82,7 @@ test("create, reorder, add rework, save, reload and give two steps different rol
     max_rounds: 4,
   });
   await page.reload();
+  await openDetails(page);
   await expect(page.getByLabel("Playbook name", { exact: true })).toHaveValue(
     "Release process",
   );
@@ -333,47 +95,6 @@ test("create, reorder, add rework, save, reload and give two steps different rol
   ).toBeVisible();
   expect(calls.at(-1)?.body.revision).toBe(NEXT);
 });
-
-const twoSteps: Flow = {
-  format: 2,
-  title: "Review loop",
-  steps: [
-    {
-      id: "build",
-      title: "Implement",
-      actor: { kind: "agent", engine: "missing-agent", model: "missing-model" },
-      checklist: [{ key: "built", title: "Built", probe: "supervisor_judged" }],
-    },
-    {
-      id: "review",
-      title: "Independent review",
-      actor: { kind: "external", label: "Reviewer" },
-      checklist: [
-        { key: "approved", title: "Approved", probe: "supervisor_judged" },
-      ],
-    },
-  ],
-};
-
-async function connect(page: Page, source: string, target: string) {
-  const start = page.locator(
-    `.react-flow__node[data-id="${source}"] .react-flow__handle[data-handleid="next"]`,
-  );
-  const end = page.locator(
-    `.react-flow__node[data-id="${target}"] .react-flow__handle[data-handleid="after"]`,
-  );
-  await start.scrollIntoViewIfNeeded();
-  const a = await start.boundingBox(),
-    b = await end.boundingBox();
-  expect(a).toBeTruthy();
-  expect(b).toBeTruthy();
-  await page.mouse.move(a!.x + a!.width / 2, a!.y + a!.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(b!.x + b!.width / 2, b!.y + b!.height / 2, {
-    steps: 12,
-  });
-  await page.mouse.up();
-}
 
 test("canvas connects the shared draft, refuses cycles and round-trips bounded rework", async ({
   page,
@@ -515,6 +236,8 @@ test("a new playbook with an existing ID can change its ID and save the retained
   await expect(
     page.getByText("A playbook with that ID already exists", { exact: true }),
   ).toBeVisible();
+  await openDetails(page);
+  await page.getByText("Advanced playbook properties", { exact: true }).click();
   await page.getByLabel("Playbook ID", { exact: true }).fill("available-flow");
   await expect(
     page.getByRole("button", { name: "Save playbook", exact: true }),
@@ -525,6 +248,7 @@ test("a new playbook with an existing ID can change its ID and save the retained
   await expect(page).toHaveURL(
     new RegExp(`${playbookEditPath("available-flow")}$`),
   );
+  await openDetails(page);
   await expect(page.getByLabel("Playbook name", { exact: true })).toHaveValue(
     "My new process",
   );
@@ -544,6 +268,7 @@ test("a stale save retains the draft, compares current data, and saves only expl
 }) => {
   const { calls } = await setup(page, { stale: true });
   await page.goto(playbookEditPath("team-flow"));
+  await openDetails(page);
   await page
     .getByLabel("Playbook name", { exact: true })
     .fill("My unsaved name");
@@ -655,6 +380,7 @@ test("validation and navigation cancellation retain a draft, then discard loads 
     .getByRole("dialog")
     .getByRole("button", { name: "Confirm", exact: true })
     .click();
+  await openDetails(page);
   await expect(page.getByLabel("Playbook name", { exact: true })).toHaveValue(
     "Changed elsewhere",
   );
@@ -732,9 +458,11 @@ test("workflow selection never falls back to its first step", async ({
   });
   await expect(workflow).toBeVisible();
   await expect(page.getByLabel("Step title", { exact: true })).toHaveCount(0);
-  await expect(
-    page.getByRole("button", { name: "List", exact: true }),
-  ).toHaveCount(0);
+  // The list is another view of the same steps, and opens nothing by itself (#3013).
+  await page.getByRole("button", { name: "List", exact: true }).click();
+  await expect(page.getByTestId("step-list")).toContainText("1. Build");
+  await expect(page.getByLabel("Step title", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Canvas", exact: true }).click();
   await selectStep(page, "Build");
   await page.getByLabel("Step instructions").fill("Keep these instructions");
   await page.getByLabel("Evidence required").fill("Keep the required evidence");
@@ -757,7 +485,7 @@ test("workflow selection never falls back to its first step", async ({
   expect(calls).toHaveLength(0);
 });
 
-test("320px graph supports connecting, reordering and confirmed removal without dragging", async ({
+test("320px graph supports connecting, reordering and undoable removal without dragging", async ({
   page,
 }) => {
   const { calls } = await setup(page, { flow: structuredClone(twoSteps) });
@@ -783,12 +511,15 @@ test("320px graph supports connecting, reordering and confirmed removal without 
       .filter({ hasText: "Step 1 of 2: Independent review" }),
   ).toBeVisible();
   await page
-    .getByRole("button", { name: "Remove step…", exact: true })
+    .getByRole("button", { name: "Remove step", exact: true })
     .press("Enter");
-  await page
-    .getByRole("dialog")
-    .getByRole("button", { name: "Cancel", exact: true })
-    .press("Enter");
+  // Removing asks nothing: Undo brings the step back with its links (#3013).
+  await expect(page.getByText("1 step removed. Undo brings it back.")).toBeVisible();
+  await expect(
+    page.getByLabel("Step: Independent review", { exact: true }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await selectStep(page, "Independent review");
   await expect(page.getByLabel("Step title", { exact: true })).toHaveValue(
     "Independent review",
   );
@@ -807,11 +538,7 @@ test("320px graph supports connecting, reordering and confirmed removal without 
   expect(saved.steps[1]).toEqual(twoSteps.steps[0]);
   await selectStep(page, "Independent review");
   await page
-    .getByRole("button", { name: "Remove step…", exact: true })
-    .press("Enter");
-  await page
-    .getByRole("dialog")
-    .getByRole("button", { name: "Confirm", exact: true })
+    .getByRole("button", { name: "Remove step", exact: true })
     .press("Enter");
   await expect(page.getByTestId("playbook-flowchart")).toBeVisible();
   await expect(
@@ -872,7 +599,7 @@ test("an empty workflow validation error focuses the graph for adding its first 
   await expect(
     page.getByRole("heading", { name: "Flowchart", exact: true }),
   ).toBeFocused();
-  await page.getByRole("button", { name: "Add step", exact: true }).click();
+  await addPart(page, "You");
   await expect(
     page.getByRole("region", { name: "Step properties", exact: true }),
   ).toBeVisible();
@@ -933,7 +660,7 @@ test("Back preserves graph viewport, workflow switching retains drafts, and empt
   await page
     .getByLabel("Workflow title", { exact: true })
     .fill("Second workflow");
-  await page.getByRole("button", { name: "Add step", exact: true }).click();
+  await addPart(page, "You");
   await page.getByLabel("Step title", { exact: true }).fill("Second step");
   await page
     .getByLabel("Workflow", { exact: true })

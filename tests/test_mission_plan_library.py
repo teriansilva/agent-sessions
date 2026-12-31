@@ -332,15 +332,6 @@ def test_a_store_from_a_newer_build_is_refused_and_left_untouched(valid, warm):
     assert library.db_path().read_bytes() == before
 
 
-def test_the_library_is_bounded(valid, monkeypatch):
-    monkeypatch.setattr(library, "PLANS_MAX", 2)
-    library.create(valid, origin={"kind": "file", "bundle": "a"})
-    library.create(valid, origin={"kind": "file", "bundle": "b"})
-    with pytest.raises(missions.MissionError) as e:
-        library.create(valid, origin={"kind": "file", "bundle": "c"})
-    assert e.value.status == 409
-
-
 def test_the_store_file_is_private(valid):
     library.create(valid, origin={"kind": "file", "bundle": "a"})
     assert library.db_path().stat().st_mode & 0o777 == 0o600

@@ -40,6 +40,7 @@ MAX_MANIFEST_BYTES = 64 * 1024
 MAX_NATIVE_ID_LEN = 128
 
 _ID_RE = re.compile(r"^[a-z][a-z0-9-]{1,23}$")
+_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 _ENV_BIN_RE = re.compile(r"^AGENT_SESSIONS_[A-Z0-9]{1,32}_BIN$")
 _ENV_DIR_RE = re.compile(r"^AGENT_SESSIONS_[A-Z0-9_]{1,48}$")
 _BIN_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -452,7 +453,7 @@ class _Reader:
             raise ManifestError(
                 self._f(key), f"must be a non-empty string of at most {max_len} characters"
             )
-        if any(ord(c) < 0x20 or ord(c) == 0x7F for c in v):
+        if _CONTROL_RE.search(v):
             raise ManifestError(self._f(key), "must not contain control characters")
         if pattern is not None and not pattern.fullmatch(v):
             raise ManifestError(self._f(key), f"has an invalid shape: {v!r}")

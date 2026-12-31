@@ -69,7 +69,6 @@
   "skills.filesystemCannotReplaceSkill": "this filesystem cannot replace a skill safely ({strerror})",
   "skills.gone": "The {what, select, mirrored_skill {mirrored skill} shared_skill {shared skill} other {{what}}} is gone.",
   "skills.localSkillIdAlready": "That local skill ID already exists.",
-  "skills.localSkillLibraryFull": "Local skill library is full.",
   "skills.mirroredSkillChangedLeft": "The mirrored skill changed; it was left in place.",
   "skills.mirroredSkillChangedOwner": "A mirrored skill is changed by its owner, not here.",
   "skills.mirroredSkillCouldMoved": "the mirrored skill could not be moved aside",

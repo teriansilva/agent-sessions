@@ -118,9 +118,15 @@ function skillSource(skill: LocalSkill, fromFile: boolean, mirrored = false): Li
   return fromFile ? "imported" : "local";
 }
 
+/** Each file's size in bytes: a list row says it, an opened skill has the texts. */
+function sizesOf(skill: LocalSkill): Record<string, number> {
+  if (skill.sizes) return skill.sizes;
+  return Object.fromEntries(Object.entries(skill.files ?? {}).map(([k, v]) => [k, new Blob([v]).size]));
+}
+
 /** Size of a skill's files as text. */
-function sizeText(files: Record<string, string>): string {
-  const bytes = Object.values(files).reduce((n, v) => n + new Blob([v]).size, 0);
+function sizeText(sizes: Record<string, number>): string {
+  const bytes = Object.values(sizes).reduce((n, v) => n + v, 0);
   return bytes < 1024
     ? tr("skills.size.bytes", { n: String(bytes) })
     : tr("skills.size.kb", { n: (bytes / 1024).toFixed(1) });
@@ -163,7 +169,8 @@ function SkillCard({
 }) {
   const t = useT();
   const title = skill.gallery_origin?.title ?? skill.id;
-  const files = Object.keys(skill.files ?? {}).length;
+  const sizes = sizesOf(skill);
+  const files = Object.keys(sizes).length;
   return (
     <LibraryCard
       testId={`skill-card-${skill.id}`}
@@ -183,7 +190,7 @@ function SkillCard({
           )}
           <Count n={files} one={t("skills.card.fileOne")} many={t("skills.card.fileMany")} />
           <Dot />
-          <b>{sizeText(skill.files ?? {})}</b>
+          <b>{sizeText(sizes)}</b>
           {skill.revision && (
             <>
               <Dot />
@@ -227,7 +234,7 @@ function List() {
   });
   const needle = search.trim().toLowerCase();
   const matching = rows.filter(({ skill }) =>
-    [skill.id, skill.gallery_origin?.title, ...Object.keys(skill.files ?? {})]
+    [skill.id, skill.gallery_origin?.title, ...Object.keys(skill.sizes ?? skill.files ?? {})]
       .filter(Boolean)
       .join(" ")
       .toLowerCase()
@@ -282,6 +289,7 @@ function List() {
       )}
       {(read.data || read.error) && (
         <LibraryGrid
+          list={`${show}\n${search}`}
           testId="skill-grid"
           onImport={importer.open}
           importHint={t("skills.list.importHint")}
@@ -504,7 +512,7 @@ function Editor({
           </Fact>
           <SourceFact word={skillProvenance(t, base, source, mirror?.peer_name)} />
           <Fact label={t("skills.editor.filesFact", { n: String(Object.keys(base.files).length) })}>
-            {sizeText(base.files)}
+            {sizeText(sizesOf(base))}
             <span className={lib.small}>{t("skills.editor.notActivated")}</span>
           </Fact>
         </>

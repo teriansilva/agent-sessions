@@ -167,6 +167,7 @@ function Library() {
       {/* The tiles stay reachable when the list can't be read: importing doesn't need it. */}
       {(data || error) && (
         <LibraryGrid
+          list={`${show}\n${search}`}
           testId="playbook-grid"
           newTile={{
             to: PLAYBOOK_NEW_PATH,

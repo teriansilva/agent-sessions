@@ -13,7 +13,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import replace
 
-from .. import connector_http, prefs
+from .. import brand, connector_http, prefs
 from ..error_text import said
 from . import candidates, store
 from . import manifest as manifest_mod
@@ -88,7 +88,35 @@ def _safe_login(login: object, adapter: str = "forgejo-api") -> str:
     return login if guarded == login and len(login) <= store.LOGIN_MAX else ""
 
 
-async def run_test(iid: str) -> dict:
+async def sign_in(iid: str, origin: object, user: object, password: object) -> dict:
+    """Give a Matrix bot a session of its own (#3016): its name and password go to the homeserver
+    once, the token that comes back is saved as if it were pasted, and the connector is tested.
+    The password is in this call's memory only."""
+    inst = await asyncio.to_thread(lambda: store._find(store.read(), iid))
+    m = manifest_mod.bundled().get(inst["manifest_id"])
+    if m is None or m.adapter != "matrix-cs":
+        raise store.Refused(
+            said("this connector has no sign-in", "errorsConnectors.service.noSignIn"),
+            "no_sign_in",
+        )
+    if (
+        not isinstance(user, str)
+        or not 0 < len(user.strip()) <= 255
+        or not isinstance(password, str)
+        or not 0 < len(password) <= 1024
+    ):
+        raise store.Refused(
+            said("enter the bot's user name and password", "errorsConnectors.service.signInNeeds"),
+            "bad_body",
+        )
+    where = store.normalize_origin(origin, store.schemes_for(m.adapter))
+    name = user.strip()
+    got = await connector_http.mx_login(where, name, password, f"{brand.current().name} HQ")
+    await asyncio.to_thread(store.patch, iid, {"origin": where, "token": got["access_token"]})
+    return await run_test(iid, connector_http.mx_password(got["user_id"], password))
+
+
+async def run_test(iid: str, auth: dict | None = None) -> dict:
     inst = await asyncio.to_thread(store.snapshot_for_test, iid)
     generation = inst["generation"]
     m = manifest_mod.bundled()[inst["manifest_id"]]
@@ -134,6 +162,8 @@ async def run_test(iid: str) -> dict:
     if isinstance(found.get("warning"), str):
         warning = found["warning"]  # adapter-written text, never the forge's
         out["warning"] = warning if len(warning) <= 300 else warning[:300]
+    if m.adapter == "matrix-cs":
+        out["encryption"] = await matrix.set_up(_bound(inst), auth)
     return out
 
 
@@ -188,12 +218,12 @@ async def notify_identity(
 
     Telegram: the private chat must be in the server's candidate snapshot at this generation
     (its id is the person's user id; the label is the name and @username Telegram showed).
-    Matrix: the room's joined members must be exactly the bot and ONE other user, unencrypted;
+    Matrix: the room's joined members must be exactly the bot and ONE other user;
     that user is pinned. Mail: the saved address is the identity (BattleLab can't verify who
     reads it).
 
     ``audience="room"`` (#2627 part 2, Matrix only; the grant is at `store.room_audience_ok`): the
-    room is read fresh, must be unencrypted with the bot joined, and must hold exactly
+    room is read fresh, must be usable with the bot joined, and must hold exactly
     ``confirm_members`` people: the number the Commander was shown and confirmed. A room that
     changed since is refused with the new number, never switched on for an audience nobody saw.
     No single member is pinned (``member`` is ""); the pin says it was made for a room."""

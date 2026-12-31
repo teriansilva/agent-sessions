@@ -358,15 +358,19 @@ async def test_a_crash_after_a_first_sync_creates_the_specialist_removes_every_c
 
 
 @pytest.mark.anyio
-async def test_a_full_pool_fails_the_apply_with_its_reason_and_writes_nothing(
+async def test_a_refused_specialist_fails_the_apply_with_its_reason_and_writes_nothing(
     lib, tmp_path, monkeypatch, startable
 ):
     async with paired(tmp_path, monkeypatch) as p:
         sid, made, local = await shared_specialist(p, monkeypatch, pins=("brief",))
-        monkeypatch.setattr(specialists_store, "SPECIALISTS_MAX", len(specialists_store.ids()))
+
+        def refuse(*_a, **_kw):
+            raise specialists_store.StoreError("no room for it", status=409)
+
+        monkeypatch.setattr(specialists_store, "_create_tx", refuse)
         with pytest.raises(library_sync.SyncError) as err:
             await accept(p, made)
-        assert err.value.code == "refused" and "pool holds at most" in err.value.detail
+        assert err.value.code == "refused" and "no room for it" in err.value.detail
         assert local not in specialists_store.ids() and mid(p, "brief") not in skill_ids()
         assert staged(p, made) is not None  # kept for a retry once there is room
 

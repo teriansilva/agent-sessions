@@ -1,5 +1,6 @@
-/** Accessible workflow graph. Selection/layout stay outside the saved bundle. */
-import { useMemo, useState } from "react";
+/** Accessible workflow graph, and the builder's canvas (#3013). Selection and layout stay outside
+ *  the saved bundle. */
+import { memo, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Background,
   BackgroundVariant,
@@ -15,26 +16,42 @@ import {
   type EdgeProps,
   type Node,
   type NodeProps,
-  type XYPosition,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import "../hud/reactFlow.css";
 import { useIsMobile } from "../../lib/useIsMobile";
 import { useTheme } from "../../theme/themeStore";
+import type { Positions } from "../../types/flowNodes";
+import { PART_MIME, isPartDrag } from "../flow/partDrag";
 import type { Step } from "./playbookDraft";
 import { PlaybookActor } from "./PlaybookCard";
 import { dependencyProblem, graphLayout, isNote } from "./playbookGraph";
+import { COORD_MAX, NODE_H, NODE_W, placeSteps } from "./stepOps";
 import { keep, said, type Said } from "../../lib/i18n/said";
 import { useT } from "../../lib/i18n/useT";
 import buttons from "../ui/actionButton.module.css";
 import styles from "./playbookCanvas.module.css";
 
 type StepNode = Node<{ step: Step; index: number; editable: boolean }, "step">;
-function FlowStep({ data, selected }: NodeProps<StepNode>) {
+/** Who does a step, as the playbook screens say it. */
+export function StepActor({ step }: { step: Step }) {
+  return (
+    <PlaybookActor
+      step={{
+        ...step,
+        actor: step.actor as Parameters<typeof PlaybookActor>[0]["step"]["actor"],
+        after: step.after ?? [],
+        note: isNote(step),
+      }}
+    />
+  );
+}
+
+const FlowStep = memo(function FlowStep({ data, selected }: NodeProps<StepNode>) {
   const t = useT();
   const { step, index, editable } = data;
   return (
-    <div className={styles.node} data-selected={selected}>
+    <div className={styles.node} data-selected={selected} data-kind={step.actor.kind}>
       <Handle
         type="target"
         id="after"
@@ -44,16 +61,7 @@ function FlowStep({ data, selected }: NodeProps<StepNode>) {
       />
       <span className={styles.meta}>{t("playbooks.canvas.stepNumber", { n: String(index + 1) })}</span>
       <strong>{step.title}</strong>
-      <PlaybookActor
-        step={{
-          ...step,
-          actor: step.actor as Parameters<
-            typeof PlaybookActor
-          >[0]["step"]["actor"],
-          after: step.after ?? [],
-          note: isNote(step),
-        }}
-      />
+      <StepActor step={step} />
       <span className={styles.meta}>
         {isNote(step)
           ? t("playbooks.canvas.noteGatesNothing")
@@ -88,7 +96,7 @@ function FlowStep({ data, selected }: NodeProps<StepNode>) {
       />
     </div>
   );
-}
+});
 
 function ReworkEdge({
   id,
@@ -127,11 +135,23 @@ const nodeTypes = { step: FlowStep };
 const edgeTypes = { rework: ReworkEdge };
 type Props = {
   steps: Step[];
-  selected?: string;
+  selection?: string[];
   selectionEpoch?: number;
-  onSelect?: (id: string) => void;
+  onSelection?: (ids: string[], how: "pointer" | "key") => void;
   onBackground?: () => void;
   onChange?: (steps: Step[]) => void;
+  /** The stored layout. With `onLayout` the parent keeps it; without, this canvas does. */
+  positions?: Positions;
+  /** A gesture settled. `{}` places every step automatically. */
+  onLayout?: (positions: Positions, merge?: string) => void;
+  /** Another layout or workflow is shown: bring it into view. */
+  fitKey?: string;
+  onDropPart?: (type: string, at: [number, number]) => void;
+  /** An arrow was pulled from `source` into empty space. */
+  onPull?: (source: string, at: [number, number], clientX: number, clientY: number) => void;
+  tools?: ReactNode;
+  /** Shown instead of the drawing, which stays mounted and keeps its view. */
+  list?: ReactNode;
 };
 
 export function PlaybookFlowCanvas(props: Props) {
@@ -142,20 +162,38 @@ export function PlaybookFlowCanvas(props: Props) {
   );
 }
 
+const NOTHING: string[] = [];
+const STEP_KEYS: Record<string, [number, number]> = {
+  ArrowLeft: [-1, 0],
+  ArrowRight: [1, 0],
+  ArrowUp: [0, -1],
+  ArrowDown: [0, 1],
+};
+const bound = (n: number) => Math.round(Math.max(-COORD_MAX, Math.min(COORD_MAX, n)));
+
 function Canvas({
   steps,
-  selected,
+  selection = NOTHING,
   selectionEpoch = 0,
-  onSelect,
+  onSelection,
   onBackground,
   onChange,
+  positions: stored,
+  onLayout,
+  fitKey,
+  onDropPart,
+  onPull,
+  tools,
+  list,
 }: Props) {
   const t = useT();
   const rf = useReactFlow<StepNode>();
   const mobile = useIsMobile();
   const { theme } = useTheme(); // React Flow's colorMode follows the theme in force (#1531)
   const [navigationStep, setNavigationStep] = useState(steps[0]?.id ?? "");
-  const [positions, setPositions] = useState<Record<string, XYPosition>>({});
+  const [own, setOwn] = useState<Positions>({});
+  /** Where steps are during a drag; a drag is one change, made when it ends. */
+  const [moving, setMoving] = useState<Positions | null>(null);
   const [sizes, setSizes] = useState<
     Record<string, { width: number; height: number }>
   >({});
@@ -167,16 +205,52 @@ function Canvas({
   const edgeId = edgeSelection.epoch === selectionEpoch ? edgeSelection.id : "";
   const setEdgeId = (id: string) =>
     setEdgeSelection({ id, epoch: selectionEpoch });
+  /** React Flow deselects the steps as it selects an arrow. That is no choice of a step: the open
+   *  one stays open, or it would take the arrow's own actions away. */
+  const arrowChosen = useRef(false);
   const layout = useMemo(() => graphLayout(steps), [steps]);
-  const nodes: StepNode[] = steps.map((step, index) => ({
-    id: step.id,
-    type: "step",
-    data: { step, index, editable: !!onChange },
-    position: positions[step.id] ?? layout.positions.get(step.id)!,
-    measured: sizes[step.id],
-    selected: selected === step.id,
-    ariaLabel: t("playbooks.canvas.stepLabel", { title: step.title }),
-  }));
+  const placed = useMemo(() => placeSteps(steps, stored ?? own), [steps, stored, own]);
+  const editable = !!onChange;
+  const data = useMemo(
+    () => steps.map((step, index) => ({ step, index, editable })),
+    [steps, editable],
+  );
+  const nodes: StepNode[] = steps.map((step, index) => {
+    const [x, y] = moving?.[step.id] ?? placed[step.id];
+    return {
+      id: step.id,
+      type: "step",
+      data: data[index],
+      position: { x, y },
+      measured: sizes[step.id],
+      selected: selection.includes(step.id),
+      ariaLabel: t("playbooks.canvas.stepLabel", { title: step.title }),
+    };
+  });
+  function settle(moves: Positions, merge?: string) {
+    setMoving(null);
+    const next = { ...placed };
+    for (const [id, [x, y]] of Object.entries(moves)) if (next[id]) next[id] = [bound(x), bound(y)];
+    if (steps.every((s) => next[s.id][0] === placed[s.id][0] && next[s.id][1] === placed[s.id][1])) return;
+    if (onLayout) onLayout(next, merge);
+    else setOwn(next);
+  }
+  const fit = (duration?: number) =>
+    void rf.fitView({
+      padding: 0.2,
+      minZoom: mobile ? 0.75 : 0.25,
+      maxZoom: 1,
+      duration,
+      nodes: mobile && steps.length ? [{ id: steps[0].id }] : undefined,
+    });
+  const refit = useEffectEvent(() => fit());
+  const shownFit = useRef(fitKey);
+  useEffect(() => {
+    if (shownFit.current === fitKey) return;
+    shownFit.current = fitKey;
+    const frame = requestAnimationFrame(() => refit());
+    return () => cancelAnimationFrame(frame);
+  }, [fitKey]);
   const ids = new Set(steps.map((s) => s.id));
   const edges: Edge[] = steps.flatMap((step) => [
     ...(step.after ?? [])
@@ -223,7 +297,7 @@ function Canvas({
   );
   const navigationIndex = Math.max(
     0,
-    steps.findIndex((s) => s.id === (selected || navigationStep)),
+    steps.findIndex((s) => s.id === (selection[0] || navigationStep)),
   );
   function showNode(index: number) {
     const step = steps[index];
@@ -237,31 +311,78 @@ function Canvas({
       { zoom: Math.max(0.75, rf.getZoom()) },
     );
   }
+  function removeEdge(edge: Edge) {
+    onChange!(
+      steps.map((s) =>
+        s.id === edge.target
+          ? { ...s, after: (s.after ?? []).filter((id) => id !== edge.source) }
+          : s,
+      ),
+    );
+    setEdgeId("");
+    setMessage(keep("playbooks.canvas.removed"));
+  }
+  function connect(source: string, target: string) {
+    const error = dependencyProblem(steps, source, target);
+    setMessage(error || keep("playbooks.canvas.added"));
+    if (!error)
+      onChange!(
+        steps.map((s) =>
+          s.id === target ? { ...s, after: [...(s.after ?? []), source] } : s,
+        ),
+      );
+  }
+  function keyDown(event: React.KeyboardEvent) {
+    if (event.key === "Escape") setEdgeId("");
+    const target = event.target as HTMLElement;
+    const node = target.closest<HTMLElement>(".react-flow__node");
+    const handled = () => {
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    if (onChange && selectedEdge && (event.key === "Delete" || event.key === "Backspace")) {
+      if (!target.closest(".react-flow")) return;
+      handled();
+      removeEdge(selectedEdge);
+      return;
+    }
+    if (!onSelection) return;
+    const id = node?.dataset.id;
+    if (id && (event.key === "Enter" || event.key === " ")) {
+      handled();
+      setNavigationStep(id);
+      setEdgeId("");
+      if (!event.shiftKey) onSelection([id], "key");
+      else
+        onSelection(
+          selection.includes(id) ? selection.filter((s) => s !== id) : [...selection, id],
+          "pointer",
+        );
+      return;
+    }
+    const by = STEP_KEYS[event.key];
+    const box = target.closest(".react-flow__nodesselection");
+    if (!by || (!id && !box)) return;
+    handled();
+    const step = event.shiftKey ? 88 : 22;
+    const ids = !id || selection.includes(id) ? selection : [id];
+    settle(
+      Object.fromEntries(ids.map((s) => [s, [placed[s][0] + by[0] * step, placed[s][1] + by[1] * step]])),
+      `keys:${ids.join()}`,
+    );
+  }
   return (
-    <div
-      className={styles.root}
-      onKeyDownCapture={(event) => {
-        if (event.key === "Escape") setEdgeId("");
-        if (
-          event.key === " " &&
-          (event.target as HTMLElement).closest(".react-flow__node")
-        )
-          event.preventDefault();
-      }}
-    >
+    <div className={styles.root} data-fill={!!onLayout} onKeyDownCapture={keyDown}>
       <div className={styles.toolbar} aria-label={t("playbooks.canvas.controls")}>
+        {tools}
+        {!list && (<>
         <button
           type="button"
           className={buttons.ghost}
           onClick={() => {
-            setPositions({});
-            requestAnimationFrame(
-              () =>
-                void rf.fitView({
-                  padding: 0.2,
-                  minZoom: mobile ? 0.75 : 0.25,
-                }),
-            );
+            if (onLayout) onLayout({});
+            else setOwn({});
+            requestAnimationFrame(() => fit());
           }}
         >
           {t("playbooks.canvas.autoLayout")}
@@ -286,7 +407,7 @@ function Canvas({
           type="button"
           className={buttons.ghost}
           onClick={() =>
-            void rf.fitView({ padding: 0.2, minZoom: mobile ? 0.75 : 0.25 })
+            void rf.fitView({ padding: 0.2, minZoom: mobile ? 0.75 : 0.25, maxZoom: 1 })
           }
         >
           {t("playbooks.canvas.fit")}
@@ -296,41 +417,46 @@ function Canvas({
             <button
               type="button"
               className={buttons.ghost}
+              aria-label={t("playbooks.canvas.previous")}
               disabled={navigationIndex === 0}
               onClick={() => showNode(navigationIndex - 1)}
             >
-              {t("playbooks.canvas.previous")}
+              ‹
             </button>
             <button
               type="button"
               className={buttons.ghost}
+              aria-label={t("playbooks.canvas.next")}
               disabled={navigationIndex === steps.length - 1}
               onClick={() => showNode(navigationIndex + 1)}
             >
-              {t("playbooks.canvas.next")}
+              ›
             </button>
           </>
         )}
+        </>)}
       </div>
+      {list}
       <div
+        hidden={!!list}
         className={styles.canvas}
         aria-label={t("playbooks.canvas.label")}
         data-testid="playbook-flowchart"
       >
-        {steps.length ? (
+        {steps.length || onDropPart ? (
           <ReactFlow<StepNode>
             colorMode={theme}
             nodes={nodes}
             edges={edges}
             nodeTypes={nodeTypes}
             edgeTypes={edgeTypes}
-            onNodeClick={(_, n) => {
+            onNodeClick={(e, n) => {
               setNavigationStep(n.id);
-              onSelect?.(n.id);
               setEdgeId("");
+              if (!e.shiftKey && !e.ctrlKey && !e.metaKey) onSelection?.([n.id], "pointer");
             }}
             onEdgeClick={(_, e) => {
-              if (e.type === "rework") onSelect?.(e.source);
+              if (e.type === "rework") onSelection?.([e.source], "pointer");
               else setEdgeId(e.id);
             }}
             onPaneClick={() => {
@@ -338,11 +464,16 @@ function Canvas({
               onBackground?.();
             }}
             onNodesChange={(changes) => {
-              for (const c of changes)
-                if (c.type === "select" && c.selected) {
-                  setNavigationStep(c.id);
-                  onSelect?.(c.id);
+              const selects = changes.filter((c) => c.type === "select");
+              if (selects.length && onSelection && !arrowChosen.current) {
+                const next = new Set(selection);
+                for (const c of selects) {
+                  if (c.selected) next.add(c.id);
+                  else next.delete(c.id);
                 }
+                if (next.size !== selection.length || selection.some((id) => !next.has(id)))
+                  onSelection([...next], "pointer");
+              }
               // Controlled nodes must retain their measured size across parent renders.
               // Otherwise React Flow briefly hides them, dropping restored keyboard focus.
               const dimensions = changes.filter(
@@ -368,21 +499,23 @@ function Canvas({
                   }
                   return next;
                 });
-              const moves = changes.filter(
-                (c) => c.type === "position" && c.position,
-              );
-              if (moves.length)
-                setPositions((old) => {
-                  const next = { ...old };
-                  for (const c of moves)
-                    if (c.type === "position" && c.position)
-                      next[c.id] = c.position;
-                  return next;
-                });
+              const moves: Positions = {};
+              let settled = false;
+              for (const c of changes)
+                if (c.type === "position" && c.position) {
+                  moves[c.id] = [c.position.x, c.position.y];
+                  settled ||= !c.dragging;
+                }
+              if (settled) settle({ ...moving, ...moves });
+              else if (Object.keys(moves).length) setMoving((old) => ({ ...old, ...moves }));
             }}
             onEdgesChange={(changes) => {
               for (const c of changes)
-                if (c.type === "select" && c.selected) setEdgeId(c.id);
+                if (c.type === "select" && c.selected) {
+                  setEdgeId(c.id);
+                  arrowChosen.current = true;
+                  queueMicrotask(() => (arrowChosen.current = false));
+                }
             }}
             onConnect={({ source, target, sourceHandle, targetHandle }) => {
               if (
@@ -391,33 +524,51 @@ function Canvas({
                 targetHandle !== "after"
               )
                 return;
-              const error = dependencyProblem(steps, source, target);
-              setMessage(error || keep("playbooks.canvas.added"));
-              if (!error)
-                onChange(
-                  steps.map((s) =>
-                    s.id === target
-                      ? { ...s, after: [...(s.after ?? []), source] }
-                      : s,
-                  ),
-                );
+              connect(source, target);
+            }}
+            onConnectEnd={(event, state) => {
+              const from = state.fromHandle?.id === "next" ? state.fromNode?.id : undefined;
+              if (!onPull || !from || state.toHandle) return;
+              const p = "changedTouches" in event ? event.changedTouches[0] : event;
+              const over = document
+                .elementFromPoint(p.clientX, p.clientY)
+                ?.closest<HTMLElement>(".react-flow__node");
+              if (over) {
+                // Let go on a step, beside its handle: that is the step that was meant.
+                if (over.dataset.id !== from) connect(from, over.dataset.id!);
+                return;
+              }
+              const at = rf.screenToFlowPosition({ x: p.clientX, y: p.clientY });
+              onPull(from, [bound(at.x), bound(at.y - NODE_H / 2)], p.clientX, p.clientY);
+            }}
+            onDragOver={(e) => {
+              if (!onDropPart || !isPartDrag(e)) return;
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "copy";
+            }}
+            onDrop={(e) => {
+              if (!onDropPart || !isPartDrag(e)) return;
+              e.preventDefault();
+              const at = rf.screenToFlowPosition({ x: e.clientX, y: e.clientY });
+              onDropPart(e.dataTransfer.getData(PART_MIME), [bound(at.x - NODE_W / 2), bound(at.y - NODE_H / 2)]);
             }}
             fitView
             fitViewOptions={{
               padding: 0.2,
               minZoom: mobile ? 0.75 : 0.25,
-              nodes: mobile ? [{ id: steps[0].id }] : undefined,
+              maxZoom: 1,
+              nodes: mobile && steps.length ? [{ id: steps[0].id }] : undefined,
             }}
             minZoom={mobile ? 0.75 : 0.25}
             maxZoom={1.5}
             deleteKeyCode={null}
-            multiSelectionKeyCode={null}
-            selectionKeyCode={null}
+            multiSelectionKeyCode={onChange ? ["Shift", "Meta", "Control"] : null}
+            selectionKeyCode={onChange ? "Shift" : null}
             nodesConnectable={!!onChange}
             nodesDraggable
             selectNodesOnDrag={false}
             ariaLabelConfig={{
-              "node.a11yDescription.default": onSelect
+              "node.a11yDescription.default": onSelection
                 ? t("playbooks.canvas.nodeHelpEditable")
                 : t("playbooks.canvas.nodeHelpReadOnly"),
             }}
@@ -443,22 +594,7 @@ function Canvas({
           <button
             type="button"
             className={buttons.ghost}
-            onClick={() => {
-              onChange(
-                steps.map((s) =>
-                  s.id === selectedEdge.target
-                    ? {
-                        ...s,
-                        after: (s.after ?? []).filter(
-                          (id) => id !== selectedEdge.source,
-                        ),
-                      }
-                    : s,
-                ),
-              );
-              setEdgeId("");
-              setMessage(keep("playbooks.canvas.removed"));
-            }}
+            onClick={() => removeEdge(selectedEdge)}
           >
             {t("playbooks.canvas.removeDependency")}
           </button>
@@ -471,13 +607,17 @@ function Canvas({
         <p role="alert">{t("playbooks.canvas.missing")}</p>
       )}
       {message && <p role="status">{said(t, message)}</p>}
-      <p className={styles.hint}>
-        {onChange
-          ? t("playbooks.canvas.hintEditable")
-          : t("playbooks.canvas.hintReadOnly")}{" "}
-        {onSelect && `${t("playbooks.canvas.hintSelect")} `}
-        {t("playbooks.canvas.hintDrag")}
-      </p>
+      {!list && !(onChange && mobile) && (
+        <p className={styles.hint}>
+          {onChange ? (
+            t("builder.keys")
+          ) : (
+            <>
+              {t("playbooks.canvas.hintReadOnly")} {t("playbooks.canvas.hintDrag")}
+            </>
+          )}
+        </p>
+      )}
     </div>
   );
 }

@@ -11,14 +11,17 @@ facts only, under ``/_matrix/client/v3``:
 * HQ inbound (#2739), on the inbound fence only: ``GET sync`` filtered to ONE room's messages
   (`messages`), and a file the Commander sent (``/_matrix/client/v1/media/download``, `media`).
 
-**Encrypted rooms are not eligible** (#1746 D13), and neither is a room whose encryption could not
-be CHECKED: a 403, a timeout or any other failure of that lookup makes the room unavailable, never
-"unencrypted". Only a 404 for the encryption state (no such state event) means unencrypted.
+**Encrypted rooms work like others** (#3016, `matrix_crypto`). A room whose encryption could not be
+CHECKED is unavailable: a 403, a timeout or any other failure of that lookup never means
+"unencrypted". Only a 404 for the encryption state (no such state event) does, and not even that
+for a room that was encrypted once.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import logging
 import re
 
 from ... import connector_http
@@ -26,11 +29,16 @@ from ...connector_http import Bound, ConnectorError
 from ...error_text import said
 from .common import seg, text
 
+log = logging.getLogger(__name__)
+
 API = "/_matrix/client/v3"
 ROOMS_MAX = 30
 #: Rooms looked up at the same time (three requests each).
 LOOKUPS_AT_ONCE = 6
-ROOM_ID_RE = re.compile(r"![A-Za-z0-9._=+/-]{1,200}:[A-Za-z0-9.-]{1,200}(?::[0-9]{1,5})?")
+#: ``!name:server``, or since room version 12 the create event's hash alone.
+ROOM_ID_RE = re.compile(
+    r"![A-Za-z0-9._=+/-]{1,200}:[A-Za-z0-9.-]{1,200}(?::[0-9]{1,5})?" r"|![A-Za-z0-9_-]{43}"
+)
 USER_ID_RE = re.compile(r"@[a-z0-9._=/+-]{1,200}:[A-Za-z0-9.-]{1,200}(?::[0-9]{1,5})?")
 
 
@@ -56,10 +64,132 @@ async def probe(bound: Bound) -> dict:
     return {"login": uid, "repos": 0}
 
 
+async def is_encrypted(bound: Bound, room_id: str) -> bool:
+    """Whether the room is encrypted NOW. Raises when that can't be told, and when a room that was
+    encrypted says it no longer is: Matrix has no way back, so that answer is not believed."""
+    from ... import matrix_crypto
+
+    iid = bound.instance_id
+    try:
+        state = await _get(bound, f"rooms/{seg(room_id)}/state/m.room.encryption")
+    except ConnectorError as e:
+        if e.code != "not_found":
+            raise
+        try:
+            before = await asyncio.to_thread(matrix_crypto.was_encrypted, iid, room_id)
+        except matrix_crypto.CryptoError:
+            before = True
+        if before:
+            raise ConnectorError("downgraded", "it was encrypted and now says it isn't") from None
+        return False
+    if isinstance(state, dict) and state.get("algorithm") != matrix_crypto.ALGORITHM:
+        raise ConnectorError("unsupported", "it is encrypted in a way HQ doesn't know")
+    await asyncio.to_thread(matrix_crypto.remember, iid, room_id)
+    return True
+
+
+async def member_ids(bound: Bound, room_id: str) -> list[str]:
+    """Who is joined NOW, or `ConnectorError`: never a part of them."""
+    got = await _get(bound, f"rooms/{seg(room_id)}/joined_members")
+    joined = got.get("joined") if isinstance(got, dict) else None
+    ids = list(joined) if isinstance(joined, dict) else []
+    if not ids or not all(isinstance(u, str) and USER_ID_RE.fullmatch(u) for u in ids):
+        raise ConnectorError("bad_reply", "the room's members couldn't be read")
+    return sorted(ids)
+
+
+#: The session each connector's token belongs to, by the generation it was read at.
+_SESSION: dict[str, tuple[int, str, str]] = {}
+
+
+async def crypto(bound: Bound, final_check=None, auth: dict | None = None):
+    """``(the connector's machine, what it asks with)``. Under `matrix_crypto.lock`."""
+    from ... import matrix_crypto
+
+    iid = bound.instance_id
+    try:
+        m, ask = await _crypto(bound, final_check, auth)
+    except matrix_crypto.CryptoError as e:
+        if e.code in matrix_crypto.SETUP_CODES:
+            await asyncio.to_thread(matrix_crypto.note, iid, e.code)
+        raise
+    now = "ready" if m.meta["signed"] else "unsigned"
+    await asyncio.to_thread(matrix_crypto.note, iid, now)
+    return m, ask
+
+
+async def set_up(bound: Bound, auth: dict | None = None) -> str | None:
+    """Encryption made ready with the connection test (#3016); its `matrix_crypto.state`, or None
+    when it couldn't be tried just now. ``auth`` signs the session where the server asks for the
+    password. Never a reason for the test to fail: rooms that aren't encrypted don't need it."""
+    from ... import matrix_crypto
+
+    try:
+        async with matrix_crypto.lock(bound.instance_id):
+            m, ask = await crypto(bound, None, auth)
+            if not await matrix_crypto.sign(m, ask):
+                return "unsigned"
+            await asyncio.to_thread(matrix_crypto.note, bound.instance_id, "ready")
+            return "ready"
+    except matrix_crypto.CryptoError as e:
+        return e.code if e.code in matrix_crypto.SETUP_CODES else None
+    except ConnectorError:
+        return None
+
+
+async def forget(iid: str) -> None:
+    """The connector was removed: its keys go with it."""
+    from ... import matrix_crypto
+
+    _SESSION.pop(iid, None)
+    try:
+        await matrix_crypto.forget(iid)
+    except matrix_crypto.CryptoError:
+        log.warning("matrix: a removed connector's keys are in use and stay on disk (%s)", iid)
+    _SESSION.pop(iid, None)
+
+
+async def _crypto(bound: Bound, final_check, auth: dict | None):
+    from ... import matrix_crypto
+
+    have = _SESSION.get(bound.instance_id)
+    if have is None or have[0] != bound.generation:
+        me = await _get(bound, "account/whoami")
+        user = me.get("user_id") if isinstance(me, dict) else None
+        device = me.get("device_id") if isinstance(me, dict) else None
+        if not isinstance(user, str) or not USER_ID_RE.fullmatch(user):
+            raise ConnectorError("bad_reply", "the homeserver did not say whose token this is")
+        if not isinstance(device, str) or not re.fullmatch(r"[\x21-\x7e]{1,255}", device):
+            raise matrix_crypto.CryptoError("no_device")
+        have = _SESSION[bound.instance_id] = (bound.generation, user, device)
+    ask = connector_http.mx_ask(bound, final_check, auth)
+    return await matrix_crypto.machine(bound.instance_id, have[1], have[2], ask), ask
+
+
+#: Why an encrypted room can't be used yet. Each starts with "encrypted": its readers ask that.
+NOT_READY = {
+    "no_device": "encrypted, and the bot needs a session of its own for that: sign the bot in",
+    "foreign_keys": "encrypted, and the bot's token is another program's session: sign the bot in",
+    "unreadable": "encrypted, and HQ's keys for it can't be read: sign the bot in again",
+}
+
+
+async def _not_ready(bound: Bound) -> str | None:
+    """Sets this connector's encryption up when it isn't yet; the reason when that can't be."""
+    from ... import matrix_crypto
+
+    try:
+        async with matrix_crypto.lock(bound.instance_id):
+            await crypto(bound)
+    except matrix_crypto.CryptoError as e:
+        return NOT_READY.get(e.code, "its encryption couldn't be set up just now")
+    return None
+
+
 async def room_facts(bound: Bound, room_id: str) -> dict:
-    """``{label, members, member_ids, names, unavailable}`` for one room the bot is in.
-    ``unavailable`` is a short reason (encrypted, or could not be checked), or None
-    when the room may receive messages.
+    """``{label, members, member_ids, names, encrypted, unavailable}`` for one room the bot is in.
+    ``unavailable`` is a short reason (something could not be checked), or None when the room may
+    receive messages.
 
     ``member_ids`` (#1841) is WHO is joined: the sorted user ids, the keys of the same
     ``/joined_members`` reply ``members`` counts. A reply of the wrong shape, or any id that is not
@@ -78,12 +208,14 @@ async def room_facts(bound: Bound, room_id: str) -> dict:
     except ConnectorError:
         pass  # no name: the id stands in
     unavailable: str | None = None
+    encrypted = False
     try:
-        await _get(bound, f"{base}/state/m.room.encryption")
-        unavailable = "encrypted, which isn't supported yet"
+        encrypted = await is_encrypted(bound, room_id)
+        if encrypted:
+            unavailable = await _not_ready(bound)
     except ConnectorError as e:
-        if e.code != "not_found":
-            unavailable = "its encryption couldn't be checked"
+        told = e.code in ("downgraded", "unsupported")
+        unavailable = e.detail if told else "its encryption couldn't be checked"
     # Who would read a message is part of the consent (#1832): a room whose members can't be
     # counted (an error, a timeout, a reply of the wrong shape) is not eligible (Hermes 7605).
     members: int | None = None
@@ -108,6 +240,7 @@ async def room_facts(bound: Bound, room_id: str) -> dict:
         "members": members,
         "member_ids": member_ids,
         "names": names,
+        "encrypted": encrypted,
         "unavailable": unavailable,
     }
 
@@ -201,6 +334,9 @@ BACKFILL_PAGES = 4
 MXC_RE = re.compile(r"mxc://([A-Za-z0-9.:-]{1,255})/([A-Za-z0-9_-]{1,255})")
 
 
+MESSAGE_TYPES = ["m.room.message", "m.room.encrypted"]
+
+
 def sync_filter(room_id: str) -> str:
     """Only ``room_id``'s message events: no state, presence, receipts or account data."""
     import json
@@ -210,7 +346,7 @@ def sync_filter(room_id: str) -> str:
         {
             "room": {
                 "rooms": [room_id],
-                "timeline": {"limit": SYNC_LIMIT, "types": ["m.room.message"]},
+                "timeline": {"limit": SYNC_LIMIT, "types": MESSAGE_TYPES},
                 "state": none, "ephemeral": none, "account_data": none,
             },
             "presence": none,
@@ -228,7 +364,11 @@ async def messages(
     switch). The token is stored by the caller in the same write as the events, before it asks
     again. The gap is None when the timeline is complete; for a LIMITED one (more events came
     than one batch holds) it is the ``prev_batch`` token to read the omitted ones back from
-    (`backfill`), or "" when the homeserver gave none."""
+    (`backfill`), or "" when the homeserver gave none.
+
+    The answer also holds key messages, which the homeserver deletes once its token is used:
+    they are taken in here, before the caller can store it (#3016). The events come back as they
+    were sent: `in_clear` reads them."""
     if not valid_room(room_id):
         raise ConnectorError(
             "refused", said("not a room id", "errorsConnectorAdapters.matrix.notRoomId")
@@ -242,6 +382,18 @@ async def messages(
     nb = got["next_batch"]
     if not 0 < len(nb) <= 400:
         raise ConnectorError("bad_reply", "the homeserver did not answer a sync")
+    from ... import matrix_crypto
+
+    if await asyncio.to_thread(matrix_crypto.in_use, bound.instance_id):
+        try:
+            async with matrix_crypto.lock(bound.instance_id):
+                m, ask = await crypto(bound)
+                await matrix_crypto.absorb(m, got, ask)
+        except matrix_crypto.CryptoError as e:
+            # Without a session of its own HQ gets no key messages, so none is lost: rooms that
+            # aren't encrypted go on. Anything else is asked again with the same token.
+            if e.code not in matrix_crypto.SETUP_CODES:
+                raise ConnectorError(f"crypto_{e.code}", "encryption isn't ready") from None
     room = ((got.get("rooms") or {}).get("join") or {}).get(room_id) or {}
     events = (room.get("timeline") or {}).get("events") if isinstance(room, dict) else None
     out = [e for e in events if isinstance(e, dict)] if isinstance(events, list) else []
@@ -270,7 +422,7 @@ async def backfill(
         )
     found: list[dict] = []
     token = start
-    flt = json.dumps({"types": ["m.room.message"]}, separators=(",", ":"))
+    flt = json.dumps({"types": MESSAGE_TYPES}, separators=(",", ":"))
     for _ in range(BACKFILL_PAGES):
         params = {"dir": "b", "from": token, "limit": SYNC_LIMIT, "filter": flt}
         got = await connector_http._request(
@@ -297,8 +449,84 @@ async def backfill(
     return found[::-1], False
 
 
+@contextlib.asynccontextmanager
+async def _crypto_errors():
+    from ... import matrix_crypto
+
+    try:
+        yield
+    except matrix_crypto.CryptoError as e:
+        raise ConnectorError(f"crypto_{e.code}", "the room's encryption isn't ready") from None
+
+
+async def in_clear(bound: Bound, room_id: str, events: list[dict]) -> list[dict]:
+    """The events of `messages` and `backfill`, decrypted if the room is encrypted
+    (`matrix_crypto.read`), as they are if it never was."""
+    from ... import matrix_crypto
+
+    sealed = any(e.get("type") == "m.room.encrypted" for e in events)
+    async with _crypto_errors():
+        if sealed:
+            await asyncio.to_thread(matrix_crypto.remember, bound.instance_id, room_id)
+        elif not await asyncio.to_thread(matrix_crypto.was_encrypted, bound.instance_id, room_id):
+            return events
+        async with matrix_crypto.lock(bound.instance_id):
+            m, ask = await crypto(bound)
+            return await matrix_crypto.read(m, room_id, events, ask)
+
+
+async def recorded(bound: Bound, room_id: str, events: list[dict]) -> None:
+    """The events of `in_clear` are in the inbound store: what waited of them needn't wait on.
+    When that can't be done now they come again, and the store knows them by their id."""
+    from ... import matrix_crypto
+
+    ids = {e.get("event_id") for e in events if e.get("type") != matrix_crypto.WAITING}
+    iid = bound.instance_id
+    if not ids or not await asyncio.to_thread(matrix_crypto.was_encrypted, iid, room_id):
+        return
+    with contextlib.suppress(matrix_crypto.CryptoError, ConnectorError):
+        async with matrix_crypto.lock(iid):
+            m, _ask = await crypto(bound)
+            await matrix_crypto.let_go(m, room_id, ids)
+
+
+#: A file of an encrypted room is named by its address AND what opens it.
+SEALED_FILE = "sealed:"
+SEALED_FILE_MAX = 900
+
+
+def file_ref(content: dict) -> str:
+    """How a message's file is named in the store, or "" when it names none."""
+    import json
+
+    if isinstance(content.get("url"), str):
+        return content["url"][:300]
+    f = content.get("file")
+    if not isinstance(f, dict) or not isinstance(f.get("key"), dict):
+        return ""
+    hashes = f["hashes"] if isinstance(f.get("hashes"), dict) else {}
+    ref = {"url": f.get("url"), "iv": f.get("iv"), "key": {"k": f["key"].get("k")},
+           "hashes": {"sha256": hashes.get("sha256")}}  # fmt: skip
+    if not all(isinstance(v, str) for v in (ref["url"], ref["iv"], *ref["key"].values(),
+                                            *ref["hashes"].values())):  # fmt: skip
+        return ""
+    out = SEALED_FILE + json.dumps(ref, separators=(",", ":"))
+    return out if len(out) <= SEALED_FILE_MAX else ""
+
+
 async def media(bound: Bound, mxc: str, limit: int) -> bytes:
-    """One file the Commander sent (#2739), by its ``mxc://`` address, at most ``limit``."""
+    """One file the Commander sent (#2739), by its `file_ref`, at most ``limit``."""
+    import json
+
+    from ... import matrix_crypto
+
+    ref = None
+    if isinstance(mxc, str) and mxc.startswith(SEALED_FILE):
+        try:
+            ref = json.loads(mxc[len(SEALED_FILE) :])
+            mxc = ref["url"]
+        except (ValueError, KeyError, TypeError):
+            raise ConnectorError("refused", "not a Matrix media address") from None
     m = MXC_RE.fullmatch(mxc) if isinstance(mxc, str) else None
     if m is None:
         raise ConnectorError("refused", "not a Matrix media address")
@@ -306,4 +534,7 @@ async def media(bound: Bound, mxc: str, limit: int) -> bytes:
     data = await connector_http._request(bound, "GET", path, reply="text")
     if not isinstance(data, bytes) or len(data) > limit:
         raise ConnectorError("too_large", "that file is larger than HQ takes")
+    if ref is not None:
+        async with _crypto_errors():
+            return await asyncio.to_thread(matrix_crypto.open_file, data, ref)
     return data

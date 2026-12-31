@@ -62,6 +62,7 @@ the same list.
 | `components/automations/automations.module.css` | css | 10 | done | route:automations route:automations-list popup:automation-menu route:automation-runs route:automation-editor popup:consent | segments and weekdays light in the chrome on a short colour fade; the run row lights its edge; no ambient motion (the counters are static readouts) |
 | `components/workflows/workflows.module.css` | css | 10 | done | route:workflows route:workflow-setup route:workflow-detail | the Automations page family (composed from its stylesheet): square controls, the status LED, a rule between rows; the view switch lights like a segment; no ambient motion |
 | `components/flow/flow.module.css` | css | 10 | done | route:automation-flow | a dot along the arrow into a step at work, and that step's frame: web animations on transform / opacity in Full only, held while paused (`FlowMotion.tsx`, #2981) |
+| `components/flow/palette.module.css` | css | 10 | todo | no sweep id yet: `e2e/playbook-builder.spec.ts` drives the parts beside the canvas, in the arrow's menu and in the phone's sheet (#3013) | none: a part's edge lights on hover/focus (colour only); the menu and the sheet open in place |
 | `components/automations/wizard/wizard.module.css` | css | 10 | done | route:automation-editor popup:consent | none: cards, presets and folds light in the chrome without a transition |
 | `components/chat/Avatar.module.css` | css | 6 | done | share:open route:settings-profile | none (static discs) |
 | `components/chat/ChatPane.module.css` | css | 6 | todo |  |  |
@@ -245,6 +246,7 @@ the same list.
 | `components/files/RowMenu.tsx` | popup | 3 | done | popup:git-row-menu | appear (fade, no rise), row tint transition (anchored on a phone too, design.md §5) |
 | `components/files/UploadControl.tsx` | popup | 3 | done | popup:upload-menu | appear (fade, no rise), row tint transition (anchored on a phone too, design.md §5) |
 | `components/files/UploadQueue.tsx` | popup | 3 | done | popup:upload-collision | deploy-in (fade + 6 px rise + scan), scrim fade, ≤800px sheet slide-up, 120 ms fade in Reduced |
+| `components/flow/AddPart.tsx` | popup | 10 | todo | no sweep id yet: `e2e/playbook-builder.spec.ts` opens the menu from an arrow on a desktop and the sheet on a phone, and closes it back to its button (#3013) | none: the menu and the sheet open in place |
 | `components/flow/AgentSheet.tsx` | popup | 10 | todo | no sweep id yet: `e2e/flow-agent-window.spec.ts` opens it on a phone and closes it back to its row (#3004) | none: a full-height sheet that opens in place |
 | `components/FolderPickerModal.tsx` | popup | 3 | done | popup:folder-picker | deploy-in (fade + 6 px rise + scan), scrim fade, ≤800px sheet slide-up, 120 ms fade in Reduced |
 | `components/links/OpenLinkDialog.tsx` | popup | 3 | done | popup:open-link | deploy-in (fade + 6 px rise + scan), scrim fade, ≤800px sheet slide-up, 120 ms fade in Reduced |

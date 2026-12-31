@@ -4,9 +4,12 @@
  * Tokens only (nightjarLedger.test.ts). */
 .editor {
   position: relative;
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
   height: 100%;
   overflow: auto;
-  padding: var(--sp-5);
+  padding: var(--sp-3) var(--sp-4) var(--sp-4);
   color: var(--text-1);
   overflow-wrap: anywhere;
 }
@@ -129,7 +132,22 @@
   gap: var(--sp-3);
   align-items: center;
   justify-content: space-between;
-  margin-bottom: var(--sp-5);
+  margin-bottom: var(--sp-2);
+}
+/* The head stays low, so the canvas gets the height. */
+.toolbar > :first-child {
+  flex: 1 1 420px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--sp-3);
+}
+.editor .toolbar h1,
+.editor .toolbar p {
+  margin: 0;
+}
+.toolbar p {
+  font-size: var(--fs-meta);
 }
 .toolbar a {
   display: inline-flex;
@@ -152,23 +170,117 @@
   flex-wrap: wrap;
   align-items: end;
   gap: var(--sp-3);
-  margin-top: var(--sp-5);
-}
-.workflowBar > :first-child {
-  flex: 1 1 240px;
-}
-.workflowBar > .actions {
   margin-bottom: var(--sp-3);
 }
+.editor .workflowBar > :first-child {
+  flex: 0 1 280px;
+  margin: 0;
+}
+.editor .workflowBar > p {
+  flex: 1 1 200px;
+  margin: 0;
+  align-self: center;
+}
+/* The builder (#3013): parts, canvas and properties side by side, each scrolling on its own. */
+.editor .body {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
 .workspace {
+  flex: 1 1 0;
+  min-height: 520px;
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr);
-  gap: var(--sp-5);
-  align-items: start;
+  grid-template-columns: 248px minmax(0, 1fr) minmax(300px, 340px);
+  grid-template-rows: minmax(0, 1fr);
+  gap: var(--sp-4);
+}
+.parts,
+.workspace > .inspector {
+  overflow: auto;
 }
 .graph {
-  position: sticky;
-  top: 0;
+  display: flex;
+  flex-direction: column;
+}
+.editor .graph h2 {
+  margin: 0;
+}
+.stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+.empty {
+  position: absolute;
+  inset: 96px var(--sp-4) auto;
+  display: grid;
+  justify-items: center;
+  gap: var(--sp-2);
+  text-align: center;
+  pointer-events: none;
+}
+.empty > button {
+  pointer-events: auto;
+}
+/* What the canvas says and offers, over its lower edge. */
+.foot {
+  position: absolute;
+  inset: auto var(--sp-3) 56px;
+  z-index: var(--z-raised);
+  display: grid;
+  justify-items: center;
+  gap: var(--sp-2);
+  pointer-events: none;
+}
+.foot > * {
+  pointer-events: auto;
+  max-width: 100%;
+  border: 1px solid var(--line-strong);
+  background: var(--bg-1);
+}
+.chosen {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: var(--sp-1) var(--sp-1) var(--sp-1) var(--sp-3);
+}
+.chosen span {
+  margin-right: var(--sp-2);
+}
+.note {
+  padding: var(--sp-2) var(--sp-3);
+  font-size: var(--fs-meta);
+}
+.note[data-problem] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  border-color: var(--status-degraded);
+}
+.note ul {
+  margin: var(--sp-1) 0 0;
+  padding-left: var(--sp-4);
+}
+/* Beside the parts there is nothing to open; without room for them, Add step does. */
+.workflowBar .addStep {
+  display: none;
+}
+@container (max-width: 1080px) {
+  .workspace {
+    grid-template-columns: minmax(0, 1fr) minmax(280px, 340px);
+  }
+  .parts {
+    display: none;
+  }
+  .workflowBar .addStep {
+    display: inline-flex;
+  }
 }
 /* The step inspector: a quiet clipped panel beside the canvas. */
 .inspector {
@@ -250,7 +362,6 @@
   .editor {
     padding: var(--sp-4);
   }
-  .workspace,
   .fields,
   .comparison {
     grid-template-columns: minmax(0, 1fr);
@@ -282,8 +393,27 @@
 }
 
 @media (max-width: 800px) {
-  .graph {
-    position: static;
+  .workspace {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .workspace > .inspector {
+    overflow: visible;
+  }
+  .stage {
+    min-height: 560px;
+    display: flex;
+    flex-direction: column;
+  }
+  .stage > :first-child {
+    flex: 1;
+  }
+  /* The page scrolls here, so the selection's actions stay at the bottom of the screen. */
+  .foot {
+    position: sticky;
+    inset: auto;
+    bottom: var(--sp-2);
   }
   .mobileGraphHidden {
     display: none;
@@ -291,8 +421,9 @@
   .workflowBar {
     align-items: stretch;
   }
-  .workflowBar .actions {
-    width: 100%;
+  .workflowBar .actions,
+  .editor .workflowBar > :first-child {
+    flex: 1 1 100%;
   }
   .workflowBar button {
     flex: 1 1 auto;

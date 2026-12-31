@@ -36,7 +36,7 @@
   "http.versionConnectorChecks": "keine Version, die dieser Connector prüft",
   "http.writeConnectorDoes": "kein Schreibvorgang, den dieser Connector ausführt",
   "notify.botNotInRoom": "Der Bot ist nicht mehr in diesem Raum.",
-  "notify.roomEncrypted": "Dieser Raum ist verschlüsselt, was noch nicht unterstützt wird.",
+  "notify.roomEncrypted": "Dieser Raum ist verschlüsselt: Melde den Bot unter HQ-Verbindungen an, um ihn zu nutzen.",
   "notify.roomTooMany": "In diesem Raum sind {count} Personen. Benachrichtigungen gehen nur in einen Raum nur mit dir und dem Bot.",
   "notify.roomUnchecked": "Wir konnten nicht prüfen, wer in diesem Raum ist. Versuch es gleich noch einmal.",
   "route.hqMessengerStoreNothingChanged": "Der Messenger-Speicher von HQ kann nicht gelesen werden; nichts wurde geändert",
@@ -164,5 +164,10 @@
   "store.tokenSentOverHttps": "ein Token wird nur über https gesendet (http nur an diesen Rechner)",
   "store.tokenStringNull": "token muss ein String oder null sein",
   "store.weCheckDestinationTry": "dieses Ziel konnte nicht geprüft werden; versuch es noch einmal",
-  "store.writeOnePlainAddress": "schreib eine einfache Adresse wie name@example.com, ohne Namen, Anführungszeichen oder Liste"
+  "store.writeOnePlainAddress": "schreib eine einfache Adresse wie name@example.com, ohne Namen, Anführungszeichen oder Liste",
+  "http.signInRejected": "{host} hat diesen Benutzernamen und dieses Passwort nicht angenommen",
+  "http.signInNoPassword": "{host} bietet keine Anmeldung mit Passwort an: füge stattdessen ein Zugriffstoken ein",
+  "route.sendExactlySignIn": "genau '{'origin, user, password'}' senden",
+  "service.noSignIn": "dieser Konnektor hat keine Anmeldung",
+  "service.signInNeeds": "gib den Benutzernamen und das Passwort des Bots ein"
 }

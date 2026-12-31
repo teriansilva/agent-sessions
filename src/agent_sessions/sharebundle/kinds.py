@@ -417,16 +417,13 @@ def specialist_doc(files: dict[str, bytes]) -> dict:
     skills = doc["skills"]
     if (
         not isinstance(skills, list)
-        or len(skills) > specialists.SKILLS_MAX
         or not all(isinstance(k, str) and SKILL_REF_RE.fullmatch(k) for k in skills)
         or len(set(skills)) != len(skills)
     ):
         raise ItemRefused(
             said(
-                f"not a valid specialist here: it pins at most {specialists.SKILLS_MAX} distinct "
-                "skill IDs",
+                "not a valid specialist here: its skills must be distinct skill IDs",
                 "errorsShares.bundleKinds.validSpecialistHerePins",
-                skillsMax=str(specialists.SKILLS_MAX),
             )
         )
     hint = doc["suggests"]

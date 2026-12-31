@@ -157,21 +157,18 @@ export function RoleSection({
   );
 }
 
-/** A format ≤4 agent step: the recorded engine/model is shown read-only, never used to fill a
- *  role. "Upgrade" is explicit and whole-document (`upgradeToRoles`), so the confirm lists EVERY
- *  agent step's references: nothing becomes a required skill that the operator did not see. */
-export function LegacyActor({
-  step,
-  upgradeSteps = [],
+/** The explicit, whole-document upgrade: every step it changes, each reference confirmed. */
+export function UpgradeRoles({
+  upgradeSteps,
   onUpgrade,
+  onCancel,
 }: {
-  step: Step & { skills?: LegacySkill[] };
-  /** Every agent step the upgrade changes, in document order. */
-  upgradeSteps?: UpgradeStep[];
-  onUpgrade?: (picks: Record<string, string[]>) => void;
+  /** Every step the upgrade changes, in document order. */
+  upgradeSteps: UpgradeStep[];
+  onUpgrade: (picks: Record<string, string[]>) => void;
+  onCancel: () => void;
 }) {
   const t = useT();
-  const [open, setOpen] = useState(false);
   // References on non-agent steps cannot migrate: the operator acknowledges their removal.
   const dropped = upgradeSteps.filter(
     (s) => !s.agent && (s.step.skills ?? []).length,
@@ -200,6 +197,136 @@ export function LegacyActor({
         ? [...(all[key] ?? []), id]
         : (all[key] ?? []).filter((x) => x !== id),
     }));
+  return (
+    <div
+      className={styles.upgrade}
+      role="group"
+      aria-label={t("playbookEditor.role.upgrade")}
+    >
+      <p className={styles.hint}>
+        {rich(t("playbookEditor.role.upgradeHint"), [(x) => <em>{x}</em>])}
+      </p>
+      {upgradeSteps.map((s) => {
+        const refs: LegacySkill[] = s.step.skills ?? [];
+        const where = (
+          <legend>
+            {s.flow} · {s.step.title || s.step.id}{" "}
+            <span className={styles.skillId}>
+              {s.path.slice(6, -5)}:{s.step.id}
+            </span>
+          </legend>
+        );
+        if (!s.agent)
+          return (
+            <fieldset
+              key={s.key}
+              className={styles.upgradeStep}
+              data-testid="upgrade-step"
+            >
+              {where}
+              <p className={styles.warning}>
+                {t("playbookEditor.role.removedRefs")}{" "}
+                {refs.map((r, i) => (
+                  <span key={r.id}>
+                    {i ? ", " : ""}
+                    <span className={styles.skillId}>{r.id}</span>
+                  </span>
+                ))}
+                .
+              </p>
+            </fieldset>
+          );
+        return (
+          <fieldset
+            key={s.key}
+            className={styles.upgradeStep}
+            data-testid="upgrade-step"
+          >
+            {where}
+            {refs.length === 0 && (
+              <p className={styles.hint}>
+                {t("playbookEditor.role.noRefs")}
+              </p>
+            )}
+            {refs.map((r) => {
+              const blocked = problem(r);
+              return (
+                <label
+                  key={r.id}
+                  className={blocked ? styles.checkBlocked : styles.check}
+                >
+                  <input
+                    type="checkbox"
+                    disabled={!!blocked}
+                    checked={(picked[s.key] ?? []).includes(r.id)}
+                    onChange={(e) => toggle(s.key, r.id, e.target.checked)}
+                  />
+                  <span>
+                    <span className={styles.skillId}>{r.id}</span>{" "}
+                    {r.required
+                      ? t("playbookEditor.role.refRequired")
+                      : t("playbookEditor.role.refSuggested")}
+                    {blocked && (
+                      <span className={styles.warning}> {blocked}</span>
+                    )}
+                  </span>
+                </label>
+              );
+            })}
+          </fieldset>
+        );
+      })}
+      {dropped.length > 0 && (
+        <label className={styles.check}>
+          <input
+            type="checkbox"
+            checked={acknowledged}
+            onChange={(e) => setAcknowledged(e.target.checked)}
+          />
+          <span>
+            {t("playbookEditor.role.dropAck", {
+              count: dropped.length,
+              n: String(dropped.length),
+            })}
+          </span>
+        </label>
+      )}
+      <div className={styles.upgradeActions}>
+        <button
+          type="button"
+          className={buttons.primary}
+          disabled={dropped.length > 0 && !acknowledged}
+          onClick={() => onUpgrade(picked)}
+        >
+          {t("playbookEditor.role.upgrade")}
+        </button>
+        <button
+          type="button"
+          className={buttons.ghost}
+          onClick={onCancel}
+        >
+          {t("playbooks.dialog.cancel")}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** A format ≤4 agent step: the recorded engine/model is shown read-only, never used to fill a
+ *  role. "Upgrade" is explicit and whole-document (`upgradeToRoles`), so the confirm lists EVERY
+ *  agent step's references: nothing becomes a required skill that the operator did not see. */
+export function LegacyActor({
+  step,
+  upgradeSteps = [],
+  onUpgrade,
+}: {
+  step: Step & { skills?: LegacySkill[] };
+  /** Every agent step the upgrade changes, in document order. */
+  upgradeSteps?: UpgradeStep[];
+  onUpgrade?: (picks: Record<string, string[]>) => void;
+}) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
   return (
     <div className={styles.legacy} data-testid="legacy-actor">
       {step.actor.engine ? (
@@ -235,117 +362,11 @@ export function LegacyActor({
           {t("playbookEditor.role.upgradeOpen")}
         </button>
       ) : (
-        <div
-          className={styles.upgrade}
-          role="group"
-          aria-label={t("playbookEditor.role.upgrade")}
-        >
-          <p className={styles.hint}>
-            {rich(t("playbookEditor.role.upgradeHint"), [(x) => <em>{x}</em>])}
-          </p>
-          {upgradeSteps.map((s) => {
-            const refs: LegacySkill[] = s.step.skills ?? [];
-            const where = (
-              <legend>
-                {s.flow} · {s.step.title || s.step.id}{" "}
-                <span className={styles.skillId}>
-                  {s.path.slice(6, -5)}:{s.step.id}
-                </span>
-              </legend>
-            );
-            if (!s.agent)
-              return (
-                <fieldset
-                  key={s.key}
-                  className={styles.upgradeStep}
-                  data-testid="upgrade-step"
-                >
-                  {where}
-                  <p className={styles.warning}>
-                    {t("playbookEditor.role.removedRefs")}{" "}
-                    {refs.map((r, i) => (
-                      <span key={r.id}>
-                        {i ? ", " : ""}
-                        <span className={styles.skillId}>{r.id}</span>
-                      </span>
-                    ))}
-                    .
-                  </p>
-                </fieldset>
-              );
-            return (
-              <fieldset
-                key={s.key}
-                className={styles.upgradeStep}
-                data-testid="upgrade-step"
-              >
-                {where}
-                {refs.length === 0 && (
-                  <p className={styles.hint}>
-                    {t("playbookEditor.role.noRefs")}
-                  </p>
-                )}
-                {refs.map((r) => {
-                  const blocked = problem(r);
-                  return (
-                    <label
-                      key={r.id}
-                      className={blocked ? styles.checkBlocked : styles.check}
-                    >
-                      <input
-                        type="checkbox"
-                        disabled={!!blocked}
-                        checked={(picked[s.key] ?? []).includes(r.id)}
-                        onChange={(e) => toggle(s.key, r.id, e.target.checked)}
-                      />
-                      <span>
-                        <span className={styles.skillId}>{r.id}</span>{" "}
-                        {r.required
-                          ? t("playbookEditor.role.refRequired")
-                          : t("playbookEditor.role.refSuggested")}
-                        {blocked && (
-                          <span className={styles.warning}> {blocked}</span>
-                        )}
-                      </span>
-                    </label>
-                  );
-                })}
-              </fieldset>
-            );
-          })}
-          {dropped.length > 0 && (
-            <label className={styles.check}>
-              <input
-                type="checkbox"
-                checked={acknowledged}
-                onChange={(e) => setAcknowledged(e.target.checked)}
-              />
-              <span>
-                {t("playbookEditor.role.dropAck", {
-                  count: dropped.length,
-                  n: String(dropped.length),
-                })}
-              </span>
-            </label>
-          )}
-          <div className={styles.upgradeActions}>
-            <button
-              type="button"
-              className={buttons.primary}
-              disabled={dropped.length > 0 && !acknowledged}
-              onClick={() => onUpgrade(picked)}
-            >
-              {t("playbookEditor.role.upgrade")}
-            </button>
-            <button
-              type="button"
-              className={buttons.ghost}
-              onClick={() => setOpen(false)}
-            >
-              {t("playbooks.dialog.cancel")}
-            </button>
-          </div>
-        </div>
+        <UpgradeRoles
+          upgradeSteps={upgradeSteps}
+          onUpgrade={onUpgrade}
+          onCancel={() => setOpen(false)}
+        />
       )}
     </div>
   );

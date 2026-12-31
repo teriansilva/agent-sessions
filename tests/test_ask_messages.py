@@ -488,6 +488,11 @@ def test_the_final_check_runs_again_before_the_first_byte_on_a_real_connection(m
             self.end_headers()
             self.wfile.write(body)
 
+        def do_GET(self):  # the room isn't encrypted
+            self.send_response(404)
+            self.send_header("content-length", "0")
+            self.end_headers()
+
         def log_message(self, *args):
             pass
 

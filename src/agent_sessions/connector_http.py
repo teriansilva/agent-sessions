@@ -973,7 +973,8 @@ EDITS = {
 _SEND_PATHS = {
     "telegram-bot": re.compile(r"/(?:sendMessage|editMessageText)"),
     "matrix-cs": re.compile(
-        r"/_matrix/client/v3/rooms/[A-Za-z0-9._~%-]+/send/m\.room\.message/[A-Za-z0-9._~%-]+"
+        r"/_matrix/client/v3/rooms/[A-Za-z0-9._~%-]+/send/m\.room\.(?:message|encrypted)"
+        r"/[A-Za-z0-9._~%-]+"
     ),
 }
 #: What HQ writes on a forge (#2998), one request each and nothing else: the path with its owner,
@@ -989,6 +990,16 @@ _FORGE_PATH_RE = re.compile(
 )
 #: A forge answers with what it stored, so its reply is as long as the text and more.
 _FORGE_REPLY_MAX = 1024 * 1024
+#: Encryption's own requests (#3016), by the step `matrix_crypto` names. Each passes the same
+#: credential fence and final check as the message it is for.
+MX_KEYS = {
+    "upload": ("POST", "keys/upload"),
+    "query": ("POST", "keys/query"),
+    "claim": ("POST", "keys/claim"),
+    "signing": ("POST", "keys/device_signing/upload"),
+    "signatures": ("POST", "keys/signatures/upload"),
+    "to_device": ("PUT", "sendToDevice/m.room.encrypted/{txn}"),
+}
 #: Before any byte of the request left: nothing was sent.
 _PRE_WRITE = (
     httpx.ConnectError,
@@ -1063,7 +1074,9 @@ def _edit_request(
 
 #: Answering an invitation: accept or decline, both an empty body. Nothing else about a room.
 _MX_ANSWERS = {"accept": "join", "decline": "leave"}
-_MX_ROOM_RE = re.compile(r"![A-Za-z0-9._=+/-]{1,200}:[A-Za-z0-9.-]{1,200}(?::[0-9]{1,5})?")
+_MX_ROOM_RE = re.compile(
+    r"![A-Za-z0-9._=+/-]{1,200}:[A-Za-z0-9.-]{1,200}(?::[0-9]{1,5})?" r"|![A-Za-z0-9_-]{43}"
+)
 
 
 async def _answer_invite(bound: Bound, room_id: str, answer: str) -> None:
@@ -1172,10 +1185,14 @@ async def _send_once(
     *,
     edit: bool = False,
     forge: str = "",
+    answer: bool = False,
+    bare: bool = False,
 ) -> dict:
     """ONE provider request. ``{outcome, code, message_id}``, where `failed` means it is PROVEN
     that nothing was sent (refused before any byte left, or the provider answered 4xx), `sent`
-    needs the provider's own message id, and anything else is `unconfirmed`.
+    needs the provider's own message id, and anything else is `unconfirmed`. ``answer`` (a step of
+    `MX_KEYS`): a yes is `sent` with its JSON object as ``reply``. ``bare`` (`mx_login` only)
+    carries no credential: there is none yet.
 
     THE FINAL CHECK runs at the outbound boundary, twice. First, after vetting and the token, in
     a worker thread under the caller's fence. Then again, with no fence, at the moment the first
@@ -1195,7 +1212,7 @@ async def _send_once(
                 error=ConnectorError,
                 policy=net_vetting.TOKEN_HTTPS_OR_LOOPBACK,
             )
-            credential, prefix = await asyncio.to_thread(_credential, bound)
+            credential, prefix = (None, "") if bare else await asyncio.to_thread(_credential, bound)
             if final_check is not None:
                 await asyncio.to_thread(final_check, True)
             headers = {
@@ -1237,7 +1254,9 @@ async def _send_once(
                     buf = bytearray()
                     async for chunk in resp.aiter_bytes():
                         buf += chunk
-                        if len(buf) > (_FORGE_REPLY_MAX if forge else 64 * 1024):
+                        if len(buf) > (
+                            BODY_MAX if answer else _FORGE_REPLY_MAX if forge else 64 * 1024
+                        ):
                             break
                 finally:
                     await resp.aclose()
@@ -1266,10 +1285,131 @@ async def _send_once(
         reply = json.loads(bytes(buf))
     except (ValueError, UnicodeDecodeError, RecursionError):
         reply = None
+    if answer:
+        if isinstance(reply, dict):
+            return {"outcome": "sent", "code": "", "message_id": "", "reply": reply}
+        return {"outcome": "unconfirmed", "code": "bad_reply", "message_id": ""}
     mid = _forge_id(forge, reply) if forge else _message_id(bound.adapter, reply)
     if not mid:
         return {"outcome": "unconfirmed", "code": "no_message_id", "message_id": ""}
     return {"outcome": "sent", "code": "", "message_id": mid}
+
+
+async def mx_login(origin: str, user: str, password: str, name: str) -> dict:
+    """Sign the bot in once (#3016): ``{user_id, device_id, access_token}`` of a session of its
+    own, called ``name``. The password goes to ``origin`` in this request (and once more in
+    `mx_ask`, when that signs the session) and is kept nowhere."""
+    bound = Bound("", 0, origin, "Bearer", "Matrix", adapter="matrix-cs", for_read=False)
+    body = {**mx_password(user, password), "initial_device_display_name": name}
+    out = await _send_once(
+        bound, "POST", "/_matrix/client/v3/login", body, answer=True, bare=True
+    )  # fmt: skip
+    host = str(urlsplit(origin).netloc)
+    if out["outcome"] == "sent":
+        got = {k: out["reply"].get(k) for k in ("user_id", "device_id", "access_token")}
+        if all(isinstance(v, str) and v for v in got.values()):
+            return got
+        out = {"code": "bad_reply"}
+    status = out.get("status")
+    if status in (401, 403):
+        raise ConnectorError(
+            "rejected",
+            said(
+                f"{host} didn't accept that user name and password",
+                "errorsConnectors.http.signInRejected",
+                host=host,
+            ),
+        )
+    if status in (400, 404, 405):
+        raise ConnectorError(
+            "no_password_login",
+            said(
+                f"{host} doesn't offer signing in with a password: paste an access token instead",
+                "errorsConnectors.http.signInNoPassword",
+                host=host,
+            ),
+        )
+    if status is not None:
+        raise _status_error(status, host)
+    if out["code"] == "no_answer":
+        raise ConnectorError(
+            "timeout",
+            said(
+                f"{host} did not answer in time",
+                "errorsAgents.providers.noAnswerInTime",
+                host=host,
+            ),
+        )
+    if out["code"] == "bad_reply":
+        raise ConnectorError(
+            "bad_reply",
+            said(
+                "the address did not answer as a Matrix homeserver does",
+                "errorsConnectorAdapters.matrix.notMatrix",
+            ),
+        )
+    raise ConnectorError(
+        out["code"],
+        said(f"{host} could not be reached", "errorsAgents.providers.unreachable", host=host),
+    )
+
+
+def mx_password(user: str, password: str) -> dict:
+    return {
+        "type": "m.login.password",
+        "identifier": {"type": "m.id.user", "user": user},
+        "password": password,
+    }
+
+
+def mx_ask(bound: Bound, final_check: FinalCheck | None = None, auth: dict | None = None):
+    """What `matrix_crypto` asks the homeserver with: one step of `MX_KEYS`, once. ``auth``
+    (`mx_password`, while signing in) goes with the account's signing keys and nothing else."""
+
+    async def ask(step: str, body: dict, txn: str = "") -> dict:
+        if auth is not None and step == "signing":
+            body = {**body, "auth": auth}
+        method, path = MX_KEYS[step]
+        if txn and not re.fullmatch(r"[0-9a-f]{32}", txn):
+            raise ConnectorError("refused", "not a transaction id")
+        path = f"/_matrix/client/v3/{path.format(txn=txn)}"
+        out = await _send_once(bound, method, path, body, final_check, answer=True)
+        if out["outcome"] != "sent":
+            raise ConnectorError(out["code"], "the homeserver did not take a key request")
+        return out["reply"]
+
+    return ask
+
+
+async def _mx_sealed(
+    bound: Bound, room: str, path: str, body: dict, final_check: FinalCheck | None
+) -> tuple[str, dict]:
+    """The request as it is, or encrypted when the room is (#3016). Decided HERE, live, whatever
+    the caller read before; a room whose encryption can't be read raises. Nothing of the message
+    has left when this raises."""
+    from . import matrix_crypto
+    from .connectors.adapters import matrix
+
+    if not await matrix.is_encrypted(bound, room):
+        return path, body
+    members = await matrix.member_ids(bound, room)
+    try:
+        async with matrix_crypto.lock(bound.instance_id):
+            m, ask = await matrix.crypto(bound, final_check)
+            sealed = await matrix_crypto.encrypt(m, room, body, members, ask)
+    except matrix_crypto.CryptoError as e:
+        raise ConnectorError(f"crypto_{e.code}", "the message could not be encrypted") from None
+    return path.replace("/send/m.room.message/", "/send/m.room.encrypted/"), sealed
+
+
+async def _mx_same(bound: Bound, room: str, path: str) -> bool:
+    """Whether what was prepared (encrypted or not) is still what the room asks for."""
+    from .connectors.adapters import matrix
+
+    try:
+        return await matrix.is_encrypted(bound, room) == ("/send/m.room.encrypted/" in path)
+    except ConnectorError:
+        return False
 
 
 async def _send(
@@ -1292,6 +1432,11 @@ async def _send(
         method, path, body = _send_request(bound.adapter, recipient_id, text, idem_key)
     except ConnectorError as e:
         return {"outcome": "failed", "code": e.code, "message_id": ""}
+    if bound.adapter == "matrix-cs":
+        try:
+            path, body = await _mx_sealed(bound, recipient_id, path, body, final_check)
+        except ConnectorError as e:
+            return {"outcome": "failed", "code": e.code[:40], "message_id": ""}
     if not _SEND_PATHS[bound.adapter].fullmatch(path):
         return {"outcome": "failed", "code": "refused", "message_id": ""}
     out = await _send_once(bound, method, path, body, final_check)
@@ -1301,8 +1446,8 @@ async def _send(
         # nothing about whether the FIRST request was stored, so it stays `unconfirmed`.
         # The repeat is a new request to a room that may have changed meanwhile (#1833, Hermes
         # 7612): ``recheck`` looks at it live again, and a room no longer eligible, or one that
-        # can't be checked, gets no repeat.
-        if recheck is None or await recheck():
+        # can't be checked, gets no repeat. Nor does a clear text once the room is encrypted.
+        if (recheck is None or await recheck()) and await _mx_same(bound, recipient_id, path):
             again = await _send_once(bound, method, path, body, final_check)
             if again["outcome"] == "sent":
                 out = again
@@ -1345,6 +1490,11 @@ async def _edit(
         method, path, body = _edit_request(bound.adapter, recipient_id, message_id, text, idem_key)
     except ConnectorError as e:
         return {"outcome": "failed", "code": e.code, "message_id": ""}
+    if bound.adapter == "matrix-cs":
+        try:
+            path, body = await _mx_sealed(bound, recipient_id, path, body, final_check)
+        except ConnectorError as e:
+            return {"outcome": "failed", "code": e.code[:40], "message_id": ""}
     if not _SEND_PATHS[bound.adapter].fullmatch(path):
         return {"outcome": "failed", "code": "refused", "message_id": ""}
     return await _send_once(bound, method, path, body, final_check, edit=True)

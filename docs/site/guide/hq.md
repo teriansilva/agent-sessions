@@ -899,17 +899,41 @@ it sends no messages once that conversation has read mail or a website.
 The card then says what happened, in the provider's own terms: **Sent**; **Not sent** (the
 provider refused it, or it couldn't be reached at all, so nothing went out); **Out of date**
 (something changed since HQ proposed it, such as sending being switched off, the connector's
-token replaced, or a Matrix room becoming encrypted, so nothing was sent); or **May have been
+token replaced, or the bot having left a Matrix room, so nothing was sent); or **May have been
 sent**, when the message went out but no clear answer came back, or BattleLab stopped mid-send.
 A message that may have been sent is **never sent again** on its own: check the chat, and ask HQ
 for a new card if it didn't arrive. At most 20 messages an hour go through one connector.
 
 - **Telegram:** create a bot for BattleLab with @BotFather (`/newbot`) and paste its token. Use a
   bot of its own: a bot with a webhook can't list its chats here.
-- **Matrix:** create an account for the bot on your homeserver, sign it in once to get an access
-  token, and paste it with the homeserver's address. Invite the bot to the rooms HQ may post in.
-  Encrypted rooms can't be used yet, and neither can a room whose members the bot can't list.
-  To keep HQ out of a room, remove the bot from it.
+- **Matrix:** create an account for the bot on your homeserver, enter the homeserver's address and
+  sign the bot in here with its user name and password. The password goes to your homeserver once
+  and isn't kept. Invite the bot to the rooms HQ may post in. A room whose members the bot can't
+  list can't be used. To keep HQ out of a room, remove the bot from it.
+
+#### Encrypted Matrix rooms {#matrix-encryption}
+
+HQ reads and writes in end-to-end encrypted rooms (Synapse and other Matrix homeservers), files it
+is sent included. For that the bot needs a session of its own, which signing it in here makes. The
+connector says how it stands:
+
+- **Encrypted rooms: ready.** Nothing to do. The bot's account has confirmed this session, so it
+  also works with people who only write to confirmed sessions.
+- **Encrypted rooms work, not confirmed.** The bot's account was set up in another app, which holds
+  the keys that confirm sessions. Most people can talk to HQ; somebody who only writes to confirmed
+  sessions can't until you confirm HQ's session in that app.
+- **Sign the bot in here to use them.** The connector has a pasted access token that belongs to
+  another app (or to no session). Rooms that aren't encrypted go on working.
+- **The bot's keys can't be read.** Sign the bot in again.
+
+HQ reads what is written after it joined the room; older messages stay closed to it, as for any
+new member. Signing in again makes a new session, which can't read messages sent before it, and
+switches notifications off until you switch them on again; the people you picked in rooms stay. If
+a message can't be read, HQ says so in the room instead of ignoring it. Encryption ends at HQ: what
+people write to it there goes to your AI and into its conversation like any other question.
+
+If your homeserver has no sign-in with a password, choose **Paste an access token instead** and use
+a token made for the bot alone, never one copied from an app you go on using.
 
 Then switch on **Let HQ send messages**. A Telegram bot can only write to a chat that wrote to it
 first, and Telegram names a chat only for a while after its last message, so save the ones you use.
@@ -918,8 +942,7 @@ first, and Telegram names a chat only for a while after its last message, so sav
 **Refresh**, tick the chats or rooms, and **Save recipients**. For Telegram, send any message to your
 bot first from each chat you want; BattleLab reads only who the chats are (never the messages) and
 acknowledges nothing, so the bot's other uses still see every update. You can only pick from what
-the bot itself lists, and a room that is encrypted, or whose encryption can't be checked, can't be
-picked.
+the bot itself lists, and a room whose encryption or members can't be checked can't be picked.
 
 Saved recipients belong to the bot they were chosen for. If the connector later signs in as a
 different bot, or a Matrix connector moves to another homeserver, sending switches off and the card
@@ -970,7 +993,7 @@ The destination is one of the recipients you already saved, and it must be priva
 
 - **Telegram**: a private chat with the bot. Its id is the person's own Telegram user id, and the
   page shows the name and `@username` Telegram gave. Only switch it on if that's you.
-- **Matrix**: a room of just the bot and one other person, unencrypted. That person is pinned when
+- **Matrix**: a room of just the bot and one other person. That person is pinned when
   you switch notifications on, and before every message BattleLab checks that the room still holds
   exactly the bot and them. If anyone else joins, or they leave, nothing more is sent until you
   switch notifications off and on again.
@@ -986,8 +1009,8 @@ switches notifications off, and the page says why.
 A Matrix connection has a second choice under **Send to**: **A room**. It is never the default.
 Everyone in that room can read the copies, so BattleLab makes you look first:
 
-- You pick one of your **saved rooms**. Each shows how many people are in it now and whether it is
-  encrypted. An encrypted room, and a room the bot has left, can't be picked.
+- You pick one of your **saved rooms**. Each shows how many people are in it now. A room
+  the bot has left, or can't use, can't be picked.
 - You tick the line that says how many people will read ("6 people in #ops will read these
   notifications"), then **Send to this room**. If someone joined or left since the page read the
   room, BattleLab refuses and shows the new number; look again and confirm.
@@ -995,8 +1018,8 @@ Everyone in that room can read the copies, so BattleLab makes you look first:
   automation's name, or the word "Session") and a link into BattleLab. It never holds a session's
   title, an agent's words or HQ's line: **Include HQ's line** is not offered for a room. The link
   shows this BattleLab's address to everyone in the room.
-- Before every message BattleLab reads the room again. If it became encrypted or the bot is no
-  longer in it, nothing is sent. People joining or leaving later do not stop the copies: the page
+- Before every message BattleLab reads the room again. If the bot is no longer in it, nothing
+  is sent. People joining or leaving later do not stop the copies: the page
   shows the room's count as it is now, each time you open the choice.
 - The room hears nothing from before you confirmed it. Going back to **Only me** is a fresh check
   of your private room.
@@ -1075,8 +1098,8 @@ BattleLab. Photos and files you send arrive as HQ attachments.
   conversation itself shows **Telegram** (or **Matrix**) in HQ's conversation list and switcher.
 - **Only you, only that chat.** BattleLab reads only the private chat your notifications go to,
   and only messages its own person sent after you switched this on. For Matrix, BattleLab checks
-  the room's members whenever you write: if anyone else is in it, or it became encrypted, nothing
-  is read or answered. Anything else (someone else, a
+  the room's members whenever you write: if anyone else is in it, nothing is read
+  or answered. Anything else (someone else, a
   group, an edited message, an older message) is dropped and never answered; **Recent messages**
   shows that it came and why it was dropped, never what it said.
 - **The same Authority as in the app.** HQ acts from a chat under your own HQ Authority setting,
@@ -1119,7 +1142,7 @@ a room, tick the people HQ should answer there, and save.
   room, nothing else.
 - Untick a person or a room and save: it ends at once, including work still waiting. Changing your
   password, or the connector's bot or server, ends all rooms until you save them again.
-- Encrypted rooms aren't supported yet. A room that is already your own chat with HQ can't be used
+- [Encrypted rooms](#matrix-encryption) work the same once the bot is signed in. A room that is already your own chat with HQ can't be used
   here as well.
 
 HQ can't change any of this itself. The API: `GET` and `POST

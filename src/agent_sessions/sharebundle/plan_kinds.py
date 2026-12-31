@@ -157,7 +157,7 @@ def publish(dest: str, payload: dict) -> str:
                     dest=str(dest),
                 )
             ) from None
-        if exc.status == 409:  # the Library is full: plans are archived, never deleted
+        if exc.status == 409:  # the Library's own refusal of this plan
             raise Terminal(error_text.of(exc)) from None
         raise store.StoreError(error_text.of(exc), status=exc.status) from None
     except missions.MissionError as exc:  # the validator: the file can never be imported

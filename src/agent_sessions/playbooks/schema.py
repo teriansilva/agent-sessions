@@ -110,7 +110,6 @@ MAX_TOTAL_BYTES = 8 * 1024 * 1024
 MAX_TOML_BYTES = 64 * 1024
 MAX_RUNBOOK_BYTES = 256 * 1024
 MAX_README_BYTES = 64 * 1024
-MAX_BUNDLES = 100
 
 # --- the bundle tree -----------------------------------------------------------------------------
 

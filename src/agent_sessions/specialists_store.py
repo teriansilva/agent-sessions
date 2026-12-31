@@ -40,7 +40,6 @@ SCHEMA_VERSION = 4
 #: The schemas `rollback_schema` can take the store back to (each newer one is additive).
 ROLLBACK_TARGETS = (2, 3)
 BUSY_TIMEOUT_MS = 5000
-SPECIALISTS_MAX = 100
 VERSIONS_MAX = 500
 ID_RE = re.compile(r"\A[a-z0-9][a-z0-9-]{0,47}\Z")
 
@@ -551,18 +550,7 @@ def create(body: dict, *, now: float | None = None, sid: str | None = None) -> d
 
 
 def _create_tx(con: sqlite3.Connection, body: dict, sid: str | None, ts: float) -> dict:
-    """Inside the caller's transaction: version 1 of a new specialist. Mirrors count against the
-    pool cap like every other specialist (#2128 P4)."""
-    (count,) = con.execute("SELECT COUNT(*) FROM specialists").fetchone()
-    if count >= SPECIALISTS_MAX:
-        raise StoreError(
-            said(
-                f"the pool holds at most {SPECIALISTS_MAX} specialists, archived ones included",
-                "errorsLibrary.specialistStore.poolHoldsMostSpecialists",
-                specialistsMax=SPECIALISTS_MAX,
-            ),
-            status=409,
-        )
+    """Inside the caller's transaction: version 1 of a new specialist."""
     if sid is not None:
         if con.execute("SELECT 1 FROM specialists WHERE id = ?", (sid,)).fetchone():
             raise StoreError(

@@ -125,7 +125,7 @@
   "bundleKinds.validSkillHere": "not a valid skill here: {exc}",
   "bundleKinds.validSpecialistHere": "not a valid specialist here: {detail}",
   "bundleKinds.validSpecialistHereCapacity": "not a valid specialist here: capacity must be {lo}…{hi}",
-  "bundleKinds.validSpecialistHerePins": "not a valid specialist here: it pins at most {skillsMax} distinct skill IDs",
+  "bundleKinds.validSpecialistHerePins": "not a valid specialist here: its skills must be distinct skill IDs",
   "bundleMember.blockDevice": "a block device",
   "bundleMember.characterDevice": "a character device",
   "bundleMember.contiguousFile": "a contiguous file",

@@ -923,8 +923,8 @@ def _write_specialist(local_id: str, previous: str | None, body: dict) -> None:
     """A mirrored specialist's next version (its first: version 1). Its own validator checks the
     body now that the skills it pins are written (no specialist is kept that it would refuse),
     and every pin is proved, and the version written, under ONE shared lock of the skills
-    library, as a share-bundle import publishes one. A full pool, or a specialist at its version
-    cap, fails the apply with the store's reason (everything written is rolled back)."""
+    library, as a share-bundle import publishes one. A specialist at its version cap
+    fails the apply with the store's reason (everything written is rolled back)."""
     from .. import skill_bundles, specialists
 
     try:

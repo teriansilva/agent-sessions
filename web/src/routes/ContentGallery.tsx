@@ -381,7 +381,7 @@ export default function ContentGallery() {
             </div>
           )}
           {/* No tiles on this tab: New and Import act on your library, not the gallery (#2144). */}
-          <LibraryGrid testId="gallery-grid">
+          <LibraryGrid testId="gallery-grid" list={`${kind}\n${facet}\n${search}`}>
             {shown.map((e) => (
               <PublicCard key={e.digest} entry={e} held={isHeld(e)} />
             ))}

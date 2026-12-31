@@ -111,6 +111,12 @@ BUSY_LINE = (
     "HQ has too many messages from this chat still open, so this one wasn't taken. Send it again "
     "once it has answered, or write “stop”."
 )
+UNREAD_LINE = (
+    "I couldn't read an encrypted message here: its key didn't reach me. If it was for me, please "
+    "send it again."
+)
+#: One such line per room in this time, however many messages it was.
+UNREAD_EVERY_S = 600.0
 GAP_LINE = (
     "More messages came at once than could be read back, so HQ ran none of them. Send again "
     "what still matters (and “stop”, if you meant it)."
@@ -129,6 +135,8 @@ DROP_REASONS = {
     "stopped": "set aside by a stop before HQ started on it",
     "members_changed": "the room's members changed",
     "members_unknown": "the room's members couldn't be checked",
+    "unreadable": "encrypted, and its key didn't reach HQ",
+    "key_wait": "encrypted, waiting for its key",
     "gap": "part of a burst that couldn't all be read",
 }
 #: Message states. ``received`` waits for admission; ``admitting`` named its turn; ``admitted`` is
@@ -728,6 +736,9 @@ def check_event(
     """``(why it is dropped, or None; what is kept)`` for one Matrix room event. ``room`` is the
     live member check of this batch (`notify_routes._identity`): ``same``, ``changed`` or
     ``unknown``; anything but ``same`` drops every message of the batch, never "probably same"."""
+    from . import matrix_crypto
+    from .connectors.adapters import matrix
+
     kept: dict = {
         "date": now, "kind": "other", "text": "", "files": [], "group": "", "mid": 0,
         "eid": str(ev.get("event_id") or "")[:255],
@@ -736,6 +747,11 @@ def check_event(
     kept["date"] = float(ts) / 1000 if _num(ts) else 0.0
     content = ev.get("content") if isinstance(ev.get("content"), dict) else {}
     rel = content.get("m.relates_to") if isinstance(content.get("m.relates_to"), dict) else {}
+    if ev.get("type") == matrix_crypto.WAITING and ev.get("sender") == member:
+        return ("key_wait" if kept["date"] >= route["at"] else "before_switch"), kept
+    if ev.get("type") == matrix_crypto.UNREADABLE and ev.get("sender") == member:
+        if room == "same" and kept["date"] >= route["at"]:
+            return "unreadable", kept
     if ev.get("type") != "m.room.message" or rel.get("rel_type") == "m.replace":
         return "unsupported", kept
     if ev.get("sender") != member:
@@ -752,14 +768,14 @@ def check_event(
         body = body[m.end() :] if m else body
     msgtype = content.get("msgtype")
     files: list[dict] = []
-    if msgtype in _MX_FILES and isinstance(content.get("url"), str):
+    if msgtype in _MX_FILES and matrix.file_ref(content):
         info = content.get("info") if isinstance(content.get("info"), dict) else {}
         name = content.get("filename") if isinstance(content.get("filename"), str) else body
         name = "".join(c for c in str(name) if c.isprintable())[:FILE_NAME_MAX]
         size = info.get("size")
         files = [
             {
-                "id": content["url"][:300],
+                "id": matrix.file_ref(content),
                 "name": name or _MX_FILES[msgtype],
                 "size": size if isinstance(size, int) and not isinstance(size, bool) else 0,
             }
@@ -783,7 +799,14 @@ def receive_matrix(
     token makes an initial sync, which sends recent events again). ``gap``: the batch was limited
     and what it left out couldn't be read back (`matrix.backfill`), so none of its messages is
     run: a stop still is, and the newest message gets one line saying so (`GAP_LINE`).
-    ``names`` (a picked room, `hq_rooms`): who is in it now; ``member`` is then unused."""
+    ``names`` (a picked room, `hq_rooms`): who is in it now; ``member`` is then unused.
+
+    A message whose key hasn't come (`matrix_crypto.WAITING`) is recorded without content
+    (``key_wait``) at the place it came in at, and takes that very place, and the consent it came
+    under, once it can be read (#3016). So a stop, a gap or an off/on from after it ends it like
+    any other message from before."""
+    from . import matrix_crypto
+
     t = time.time() if now is None else now
 
     def apply(doc: dict) -> int:
@@ -791,7 +814,9 @@ def receive_matrix(
         n = 0
         open_ = _pending(doc, iid)
         seq = doc["cursor"].get(iid, 0)
-        seen = {m.get("eid") for m in doc["messages"].values() if m["route"] == iid}
+        mine = {k: m for k, m in doc["messages"].items() if m["route"] == iid}
+        held = {m.get("eid"): k for k, m in mine.items() if m["reason"] == "key_wait"}
+        seen = {m.get("eid") for m in mine.values()} - set(held)
         last = ""
         for ev in events:
             eid = ev.get("event_id")
@@ -800,20 +825,33 @@ def receive_matrix(
             if ev.get("sender") == bot:
                 continue  # HQ's own replies and notifications
             seen.add(eid)
+            place = held.get(eid)
+            if place is not None and ev.get("type") == matrix_crypto.WAITING and not gap:
+                continue
             if hq_rooms.is_room(iid):
                 got = hq_rooms.check(route, ev, room, names or {}, t)
                 if got is None:
+                    doc["messages"].pop(place, None)
                     continue  # not for HQ: nothing about it is kept
                 why, kept = got
             else:
                 why, kept = check_event(route, ev, member, room, t)
-            rec, open_ = _record(iid, why, kept, t, open_, route["revision"])
+            rev = doc["messages"][place]["rev"] if place else route["revision"]
+            rec, open_ = _record(iid, why, kept, t, open_, rev)
+            key = place or f"{iid}|{seq}"
             n += why is None
-            if gap and rec["state"] in ("received", "done"):
+            if gap and (rec["state"] in ("received", "done") or why == "key_wait"):
                 rec.update(state="dropped", reason="gap", text="", files=[], reply=None)
-                last = f"{iid}|{seq}"
-            doc["messages"][f"{iid}|{seq}"] = rec
-            seq += 1
+                last = key
+            if why == "unreadable" and not any(
+                (m.get("reply") or {}).get("why") == UNREAD_LINE and t - m["seen"] < UNREAD_EVERY_S
+                for m in doc["messages"].values()
+                if m["route"] == iid
+            ):
+                unread = {"state": "owed", "line": "text", "why": UNREAD_LINE}
+                rec.update(state="done", reason="", reply=unread)
+            doc["messages"][key] = rec
+            seq += place is None
         if gap and last:
             doc["messages"][last].update(
                 state="done", reason="", reply={"state": "owed", "line": "text", "why": GAP_LINE}
@@ -829,6 +867,8 @@ def receive_matrix(
 def _prune(doc: dict, now: float) -> None:
     def final(m: dict) -> bool:
         r = m.get("reply")
+        if m["reason"] == "key_wait" and now - m["seen"] < STALE_S:
+            return False  # its place is still needed
         settled = r is not None and r["state"] in ("sent", "failed", "unconfirmed")
         if m["state"] == "admitted":
             return settled
@@ -1328,7 +1368,7 @@ async def _send_reply(key: str, text: str) -> None:
 
     if _adapter(inst) == "matrix-cs":
         # The room is read again before the reply: exactly the bot and the pinned member,
-        # unencrypted (a picked room: the bot and the person who asked still in it). Anything
+        # and usable (a picked room: the bot and the person who asked still in it). Anything
         # else, or members that can't be read, sends nothing.
         who = await as_it_was()
         if who != "same":
@@ -1467,6 +1507,8 @@ def _set_aside(iid: str, before: int) -> int:
             route, seq = k.split("|")
             if route != iid or int(seq) >= before:
                 continue
+            if m["reason"] == "key_wait":
+                m.update(reason="stopped")
             if m["state"] in ("received", "admitting", "joined"):
                 n += m["state"] != "joined"
                 m.update(state="dropped", reason="stopped", text="", files=[])
@@ -1586,6 +1628,7 @@ async def poll_once(iid: str) -> int:
                 back, whole = await matrix.backfill(bound, dest, gap, known, floor)
             lost = not whole
             events = back + events
+        events = await matrix.in_clear(bound, dest, events)
         bot = inst["tested"]["login"]
         member = "" if picked else inst["notify"]["identity"]["member"]
         names: dict = {}
@@ -1605,6 +1648,7 @@ async def poll_once(iid: str) -> int:
                 iid, events, nb, bot=bot, member=member, room=room, gap=lost, names=names
             )
         )
+        await matrix.recorded(bound, dest, events)
         if not theirs:
             return 0
     else:

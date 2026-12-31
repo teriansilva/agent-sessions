@@ -16,7 +16,7 @@ generation, recipient and text.
 3. the rate claim (`store.take_send`) is taken BEFORE ``deciding`` is written, so a crash between
    the two can only make the cap stricter;
 4. ``deciding`` is written durably (fsynced) BEFORE the send task starts;
-5. the task rechecks a Matrix room LIVE (still joined, still unencrypted; a failed lookup is
+5. the task rechecks a Matrix room LIVE (still joined, still usable; a failed lookup is
    ineligible), sends through `connector_http._send` exactly once (a Matrix repeat only with the
    same txnId, inside that call), and settles ``sent`` / ``failed`` / ``unconfirmed``.
 

@@ -49,9 +49,16 @@ they stood in for was the cost of checking a whole file on every send: `parsed_f
 file once per content. Measured at ten times the old counts: a template send's reads and its usage
 write take 112 ms at p95 (103 ms at the old counts before), the longest list 160 ms.
 
+The counts on skills (128), specialists (100, and 12 skills on each), mission plans (200) and playbooks
+(100 per source) are gone too. An unchanged item is checked once, a skill's row in the list has its
+file sizes instead of its texts, and the pages draw cards while you scroll. At ten times the old
+counts every list answers in under a second once each item has been read, and in up to 4 seconds the
+first time after a start.
+
 | Limit | Value | Where | Reason | Checked in / read by | Test | Verdict |
 |---|---|---|---|---|---|---|
 | Variables bound to one project | 64 | `template_vars.PROJECT_VARIABLES_MAX` | Written: a playbook declares at most 32, with room for two | binding, and a playbook's apply | `test_secret_projects.py` | not decided; one item's contents |
+| Skills on one session without a specialist | 8 | `session_skills.MAX`, `ask_store.CARD_SKILLS_MAX` | None found | starting a session, HQ's card | `test_session_skills.py` | not decided; a specialist takes any number |
 
 ## Automations and missions
 

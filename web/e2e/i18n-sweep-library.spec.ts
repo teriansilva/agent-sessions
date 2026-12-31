@@ -25,6 +25,7 @@ import {
   playbookPath,
 } from "../src/lib/routes";
 import { findOverflow, findUntranslated, usePseudoLocale } from "./i18nSweep";
+import { mockFlowParts, PARTS } from "./flowParts";
 import { mockRoster, ROSTER } from "./roster";
 
 const NOW = Math.floor(Date.now() / 1000);
@@ -321,6 +322,7 @@ const PLANS = [
 
 const DATA = [
   ...[PLAYBOOK.name, PLAYBOOK.summary, FLOW.title, ...STEPS.map((s) => s.title), "Reviewer"].map(exactly),
+  ...PARTS.nodes.flatMap((n) => (n.label ? [n.label, ...(n.step?.role?.skills ?? [])] : [])).map(exactly),
   ...STEPS.flatMap((s) => s.checklist.map((c) => exactly(c.title))),
   exactly(README),
   exactly(AGENTS_FILE),
@@ -395,6 +397,7 @@ async function instance(page: Page, lang: "en" | "de") {
   await page.route("**/api/federation/library/shared", (r) =>
     r.fulfill({ json: { shared: [], mirrored: [], owner: true } }),
   );
+  await mockFlowParts(page);
   // Playbooks: the list, one playbook, its deployments (none) and the authoring schema.
   await page.route("**/api/playbooks**", (r) => {
     const path = new URL(r.request().url()).pathname;
@@ -469,7 +472,7 @@ const SCREENS: { name: string; path: string; ready: (page: Page) => Promise<void
     name: "the playbook editor",
     path: playbookEditPath(PLAYBOOK.id),
     ready: async (page) => {
-      await expect(page.locator('[data-field="identity.name"]')).toHaveValue(PLAYBOOK.name);
+      await expect(page.locator('[data-part="specialist:tester"]')).toBeAttached();
       await expect(page.locator('.react-flow__node[data-id="build"]')).toContainText(STEPS[0].title);
     },
   },

@@ -637,5 +637,5 @@ def test_unknown_ids_and_bodies(api):
         ).status_code
         == 422
     )
-    big = {"revision": 1, "draft": _draft(summary="x" * 40_000)}
+    big = {"revision": 1, "draft": _draft(summary="x" * 1_100_000)}
     assert c.patch(f"/api/specialists/{s['id']}", json=big, headers=hdr).status_code == 413

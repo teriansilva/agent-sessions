@@ -159,13 +159,6 @@ def list_bundles(root: str | os.PathLike | None = None) -> list[dict]:
     finally:
         os.close(fd)
     cards: list[dict] = []
-    if len(names) > schema.MAX_BUNDLES:
-        # Never a silent drop: every entry past the bound gets a card saying why it was not read.
-        log.warning("playbook source %s holds more than %d entries", base, schema.MAX_BUNDLES)
-        overflow = names[schema.MAX_BUNDLES :]
-        names = names[: schema.MAX_BUNDLES]
-    else:
-        overflow = []
     for name in names:
         try:
             cards.append(card(load_bundle(base / name)))
@@ -182,17 +175,6 @@ def list_bundles(root: str | os.PathLike | None = None) -> list[dict]:
                     ),
                 )
             )
-    for name in overflow:
-        cards.append(
-            _error_card(
-                name,
-                said(
-                    f"not read: the source holds more than {schema.MAX_BUNDLES} entries",
-                    "errorsPlaybookFormat.loader.sourceTooManyEntries",
-                    maxBundles=schema.MAX_BUNDLES,
-                ),
-            )
-        )
     return cards
 
 

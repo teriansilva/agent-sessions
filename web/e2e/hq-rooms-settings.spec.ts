@@ -38,7 +38,7 @@ type Body = {
 
 async function mock(page: Page, rooms = [
   room("!crew:example.org", "Release crew", ["Jordan", "Sam", "Robin"].map(person)),
-  room("!sec:example.org", "Secret", [], { unavailable: "encrypted, which isn't supported yet" }),
+  room("!sec:example.org", "Secret", [], { unavailable: "encrypted, and the bot needs a session of its own for that: sign the bot in" }),
 ], size = 30) {
   await mockShell(page);
   const srv = { posts: [] as Body[], fail: "" };
@@ -117,7 +117,7 @@ test("an encrypted room can't be picked; one that stopped holding is confirmed b
   const jordan = { ...person("Jordan"), picked: true };
   const { srv, s } = await mock(page, [
     room("!crew:example.org", "Release crew", [jordan], { enabled: true, why_not: "your password changed" }),
-    room("!sec:example.org", "Secret", [], { unavailable: "encrypted, which isn't supported yet" }),
+    room("!sec:example.org", "Secret", [], { unavailable: "encrypted, and the bot needs a session of its own for that: sign the bot in" }),
   ]);
   const [crew, secret] = [s.getByTestId("connector-hq-room").first(), s.getByTestId("connector-hq-room").last()];
   await expect(secret.getByRole("checkbox")).toBeDisabled();

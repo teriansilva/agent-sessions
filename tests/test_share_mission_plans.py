@@ -426,12 +426,16 @@ def test_an_archived_plan_whose_id_holds_a_secret_is_refused_without_naming_it(i
     assert "horse" not in err.value.detail and "(its ID withheld)" in err.value.detail
 
 
-def test_a_full_library_fails_an_import_for_good(install, monkeypatch):
-    """Plans are archived, never deleted: a full Library is not "confirm again"."""
-    monkeypatch.setattr(library, "PLANS_MAX", 1)
+def test_a_refused_create_fails_an_import_for_good(install, monkeypatch):
+    """The Library's own refusal of a new plan is not "confirm again"."""
+
+    def refuse(*_a, **_kw):
+        raise library.LibraryError("no", status=409)
+
     _saved()
     data = _file("plan-0000beef", _doc(title="Another"))
     preview = service.preview(data)
+    monkeypatch.setattr(library, "create", refuse)
     result = service.confirm(preview["token"], _keys(preview))
     row = next(i for i in result["items"] if i["key"] == "mission-plan:plan-0000beef")
     assert row["status"] == "failed" and row["retry"] is False

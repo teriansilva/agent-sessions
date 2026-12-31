@@ -1,4 +1,5 @@
 import type { AutomationFlow } from "../types/automationFlow";
+import type { FlowNodes, Positions } from "../types/flowNodes";
 import type { MissionApproval } from "../types/missionApproval";
 import type { MissionBudget, MissionSteps, StepRun } from "../types/missionSteps";
 import type { MissionTeam, TeamChoices, TeamOp } from "../types/missionTeam";
@@ -1343,6 +1344,9 @@ const structuredPath = (key: string) => `/api/structured/sessions/${encodeURICom
 
 /** One automation's URL (#1201). */
 const autoPath = (id: string) => `${AUTOMATIONS_API}/${encodeURIComponent(id)}`;
+/** One workflow's stored layout (#3013). */
+const flowLayoutPath = (playbook: string, flow: string) =>
+  `/api/flows/layout/${encodeURIComponent(playbook)}/${encodeURIComponent(flow)}`;
 
 async function pluginCatalog(path: string, refresh = false): Promise<PluginCatalog> {
   const value = await (refresh ? pluginPost<PluginCatalog>(path, {}) : getJsonWithDetail<PluginCatalog>(path));
@@ -2111,6 +2115,13 @@ export const api = {
     mutateJson<ConnectorInstance>("PATCH", `/api/connectors/instances/${enc(id)}`, body),
   testConnector: (id: string) =>
     mutateJson<ConnectorTestResult>("POST", `/api/connectors/instances/${enc(id)}/test`),
+  // A Matrix bot's own session (#3016): the password goes up once and is kept nowhere.
+  signInConnector: (id: string, origin: string, user: string, password: string) =>
+    mutateJson<ConnectorTestResult>("POST", `/api/connectors/instances/${enc(id)}/sign-in`, {
+      origin,
+      user,
+      password,
+    }),
   setConnectorRead: (id: string, read: boolean) =>
     mutateJson<ConnectorInstance>("POST", `/api/connectors/instances/${enc(id)}/capabilities`, { read }),
   // A messenger's recipients and send switch (#1832): ids only; the server lists, labels and binds.
@@ -4861,6 +4872,13 @@ export const api = {
       `${autoPath(id)}/runs?limit=${limit}&offset=${offset}`,
     ),
   /** One automation as a flow (#2981): what a run would do now, or what `run` did. */
+  /** Every part a flow can be built from (#3010). */
+  flowNodes: () => getJsonWithDetail<FlowNodes>("/api/flows/nodes"),
+  /** Where a workflow's steps lie (#3013): a picture, never part of the playbook. */
+  flowLayout: (playbook: string, flow: string) =>
+    getJsonWithDetail<{ positions: Positions }>(flowLayoutPath(playbook, flow)),
+  saveFlowLayout: (playbook: string, flow: string, positions: Positions) =>
+    mutateJsonWithToken<{ ok: true }>("PUT", flowLayoutPath(playbook, flow), { positions }),
   automationFlow: (id: string, run?: string | null) =>
     getJsonWithDetail<AutomationFlow>(
       `${autoPath(id)}/flow${run ? `?run=${encodeURIComponent(run)}` : ""}`,

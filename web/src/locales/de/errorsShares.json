@@ -125,7 +125,7 @@
   "bundleKinds.validSkillHere": "hier kein gültiger Skill: {exc}",
   "bundleKinds.validSpecialistHere": "hier kein gültiger Spezialist: {detail}",
   "bundleKinds.validSpecialistHereCapacity": "hier kein gültiger Spezialist: capacity muss {lo}…{hi} sein",
-  "bundleKinds.validSpecialistHerePins": "hier kein gültiger Spezialist: er pinnt höchstens {skillsMax} verschiedene Skill-IDs",
+  "bundleKinds.validSpecialistHerePins": "hier kein gültiger Spezialist: seine Skills müssen verschiedene Skill-IDs sein",
   "bundleMember.blockDevice": "ein Blockgerät",
   "bundleMember.characterDevice": "ein zeichenorientiertes Gerät",
   "bundleMember.contiguousFile": "eine zusammenhängende Datei",

@@ -1,6 +1,6 @@
 # The bundled Matrix connector (#1832): a bot account on a homeserver the Commander chooses,
-# unencrypted rooms only (#1746 D13). It reads nothing; it lists the rooms the bot has joined, and
-# (#1833) sends HQ's messages to them.
+# encrypted rooms included (#3016). It lists the rooms the bot has joined, and (#1833) sends HQ's
+# messages to them.
 contract = 1
 
 [identity]
@@ -26,4 +26,4 @@ read = []
 send = ["message"]
 
 [docs]
-setup = "Create a Matrix account for the bot, sign it in once to get an access token (Element: Settings → Help & About → Access token), and paste it. Invite the bot to each room HQ may post in. Encrypted rooms can't be used yet."
+setup = "Create a Matrix account for the bot and sign it in here, then invite the bot to each room HQ may post in. Where the server has no password sign-in, paste an access token instead."

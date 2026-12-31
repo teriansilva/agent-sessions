@@ -48,7 +48,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .. import atomicjson, error_text, net_vetting, template_secrets
+from .. import atomicjson, error_text, matrix_crypto, net_vetting, template_secrets
 from ..error_text import said, said_around, said_with
 from . import kinds
 from . import manifest as manifest_mod
@@ -1317,6 +1317,12 @@ def public(
         "last_test": inst["last_test"],
         "enabled": {"read": bool(inst["enabled"]["read"] and current)},
         **(_public_messenger(inst, bundled, sources) if MESSENGER_KEYS <= set(inst) else {}),
+        **(
+            {"encryption": matrix_crypto.state(inst["id"]) if current else None}
+            if inst["manifest_id"] in bundled
+            and bundled[inst["manifest_id"]].adapter == "matrix-cs"
+            else {}
+        ),
         **({"sender": inst["sender"]} if "sender" in inst else {}),
         **({"folders": _public_folders(inst)} if "folders" in inst else {}),
         **(

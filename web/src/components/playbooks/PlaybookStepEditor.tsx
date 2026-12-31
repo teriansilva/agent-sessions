@@ -158,6 +158,8 @@ export function PlaybookStepEditor({
   schema,
   onChange,
   onRemove,
+  onCopy,
+  onDuplicate,
   onMove,
   field,
   format = 4,
@@ -177,6 +179,8 @@ export function PlaybookStepEditor({
   schema: AuthoringSchema;
   onChange: (step: Step) => void;
   onRemove: () => void;
+  onCopy: () => void;
+  onDuplicate: () => void;
   onMove: (direction: -1 | 1) => void;
   field: string;
 }) {
@@ -535,6 +539,12 @@ export function PlaybookStepEditor({
                 : t("playbookEditor.step.moveDown", { title: step.title })}
             </button>
           ))}
+          <button type="button" className={buttons.ghost} onClick={onCopy}>
+            {t("playbookEditor.step.copy")}
+          </button>
+          <button type="button" className={buttons.ghost} onClick={onDuplicate}>
+            {t("playbookEditor.step.duplicate")}
+          </button>
           <button type="button" className={buttons.ghost} onClick={onRemove}>
             {t("playbookEditor.step.remove")}
           </button>

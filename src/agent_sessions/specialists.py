@@ -30,7 +30,6 @@ FIELDS = ("title", "summary", "skills", "engine", "model", "effort", "capacity")
 OPTIONAL_FIELDS = ("scope",)
 TITLE_MAX = 60
 SUMMARY_MAX = 280
-SKILLS_MAX = 12
 CAPACITY_MIN, CAPACITY_MAX = 1, 8
 DEFAULT_MODEL = model_grades.DEFAULT_MODEL
 _REVISION_RE = re.compile(r"\A[A-Za-z0-9._:-]{1,128}\Z")
@@ -133,14 +132,6 @@ def library_revisions() -> dict[str, str]:
 def _skills(value: object, library: dict[str, str]) -> list[dict]:
     if not isinstance(value, list):
         raise DraftRefused(said("skills must be a list", "errorsLibrary.specialists.skillsList"))
-    if len(value) > SKILLS_MAX:
-        raise DraftRefused(
-            said(
-                f"a specialist carries at most {SKILLS_MAX} skills",
-                "errorsLibrary.specialists.specialistCarriesMostSkills",
-                skillsMax=SKILLS_MAX,
-            )
-        )
     out: list[dict] = []
     seen: set[str] = set()
     for ref in value:

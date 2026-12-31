@@ -3,7 +3,6 @@
   "loader.bundleSourceCannotOpened": "bundle source cannot be opened ({strerror})",
   "loader.couldNotBeRead": "could not be read ({error})",
   "loader.equalBundleDirectoryName": "{id} must equal the bundle's directory name {name}",
-  "loader.sourceTooManyEntries": "not read: the source holds more than {maxBundles} entries",
   "stepPrompts.comparisonNamesAnotherTemplate": "the comparison names another template",
   "stepPrompts.composedInitialInstructionExceeds": "composed initial instruction exceeds {limit} characters",
   "stepPrompts.doesMatchRetainedSource": "does not match the retained source",

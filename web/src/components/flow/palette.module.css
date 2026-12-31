@@ -1,0 +1,182 @@
+/* The parts a flow is built from (#3013): the palette beside the canvas, the menu at the end of an
+ * arrow and the phone's sheet. Each row's left edge names who does the step. Tokens only
+ * (nightjarLedger.test.ts). */
+.palette {
+  display: grid;
+  gap: var(--sp-3);
+  align-content: start;
+}
+.palette h3 {
+  margin: 0 0 var(--sp-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+.palette p {
+  margin: var(--sp-2) 0;
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+}
+.palette ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--sp-1);
+}
+.palette .search {
+  width: 100%;
+  min-height: 44px;
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--line-strong);
+  border-radius: 0;
+  background: var(--bg-2);
+  color: var(--text-1);
+  font: inherit;
+}
+.part {
+  --kind: var(--text-3);
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  border: 1px solid var(--line-strong);
+  border-left: 4px solid var(--kind);
+  background: var(--bg-2);
+  /* 500 specialists are 500 rows: the ones out of sight cost no layout. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 56px;
+}
+.part[data-kind="agent"] {
+  --kind: var(--status-draft);
+}
+.part[data-kind="operator"] {
+  --kind: var(--accent);
+}
+.part[data-ready="false"] {
+  --kind: var(--status-degraded);
+}
+.part[draggable="true"] {
+  cursor: grab;
+}
+.part:hover {
+  background: var(--row-hover);
+}
+.words {
+  flex: 1;
+  min-width: 0;
+  padding: var(--sp-2) 0 var(--sp-2) var(--sp-3);
+  overflow-wrap: anywhere;
+}
+.words strong {
+  display: block;
+  font-size: var(--fs-body);
+  font-weight: 600;
+}
+.words span {
+  display: block;
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+}
+.words a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: var(--fs-meta);
+  color: var(--accent-text);
+}
+.add {
+  align-self: stretch;
+  min-width: 44px;
+  min-height: 44px;
+  border: 0;
+  background: none;
+  color: var(--text-1);
+  font-family: var(--font-mono);
+  font-size: var(--fs-h2);
+  cursor: pointer;
+}
+.add:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -2px;
+}
+/* In a menu or the sheet nothing is dragged, so the whole row adds. */
+.menu .add::after,
+.sheet .add::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.problem {
+  display: grid;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border: 1px solid var(--status-degraded);
+  font-size: var(--fs-meta);
+  color: var(--text-1);
+}
+.palette summary {
+  min-height: 44px;
+  padding: var(--sp-3) 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  color: var(--text-2);
+  cursor: pointer;
+}
+.later li {
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+}
+.menu {
+  position: absolute;
+  z-index: var(--z-dock);
+  width: 280px;
+  max-width: calc(100% - var(--sp-4));
+  overflow: auto;
+  padding: var(--sp-3);
+  border: 1px solid var(--accent);
+  background: var(--bg-1);
+  box-shadow: var(--shadow-drawer);
+}
+.head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-2);
+}
+.head > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+.head h2 {
+  margin: 0;
+  font-size: var(--fs-body);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.head p {
+  margin: 0;
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+}
+.scrim {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-shell-drawer);
+  background: var(--scrim);
+}
+.sheet {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: var(--z-shell-drawer);
+  max-height: 80dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--sp-3) var(--sp-3) calc(var(--sp-4) + env(safe-area-inset-bottom));
+  border-top: 2px solid var(--accent);
+  background: var(--bg-1);
+  color: var(--text-1);
+}

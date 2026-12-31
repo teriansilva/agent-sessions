@@ -69,7 +69,6 @@
   "skills.filesystemCannotReplaceSkill": "dieses Dateisystem kann einen Skill nicht sicher ersetzen ({strerror})",
   "skills.gone": "{what, select, mirrored_skill {Der gespiegelte Skill} shared_skill {Der geteilte Skill} other {„{what}“}} ist weg.",
   "skills.localSkillIdAlready": "Diese lokale Skill-ID existiert bereits.",
-  "skills.localSkillLibraryFull": "Die lokale Skill-Bibliothek ist voll.",
   "skills.mirroredSkillChangedLeft": "Der gespiegelte Skill hat sich geändert; er wurde an Ort und Stelle belassen.",
   "skills.mirroredSkillChangedOwner": "Ein gespiegelter Skill wird von seinem Eigentümer geändert, nicht hier.",
   "skills.mirroredSkillCouldMoved": "der gespiegelte Skill konnte nicht beiseitegeschoben werden",

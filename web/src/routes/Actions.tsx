@@ -69,7 +69,7 @@ export default function Actions() {
       )}
       {loading && !gallery && !error && <p role="status">{t("actions.page.loading")}</p>}
       {gallery && (
-        <LibraryGrid testId="actions-grid">
+        <LibraryGrid testId="actions-grid" list={`${cat}\n${search}`}>
           {rows.map((a) => (
             <ActionCard key={a.id} gallery={gallery} action={a} />
           ))}

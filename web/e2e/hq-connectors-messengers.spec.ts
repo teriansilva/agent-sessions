@@ -4,7 +4,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { settingsPath } from "../src/routes/settingsTabs";
-import { BOT_TOKEN, OTHER_BOT_TOKEN, messenger, mockMessengers } from "./messengerFixture";
+import { BOT_PASSWORD, BOT_TOKEN, OTHER_BOT_TOKEN, messenger, mockMessengers } from "./messengerFixture";
 import { TOUCH_FLOOR } from "./touchTarget";
 
 const PHONE = (page: Page) => (page.viewportSize()?.width ?? 1280) <= 800;
@@ -114,7 +114,7 @@ test("an encrypted room can't be chosen, and a saved room that became unusable i
     }),
   ]);
   srv.candidates = [
-    { id: "!ops:example.org", label: "Ops", kind: "room", members: 4, unavailable: "encrypted, which isn't supported yet" },
+    { id: "!ops:example.org", label: "Ops", kind: "room", members: 4, unavailable: "encrypted, and the bot needs a session of its own for that: sign the bot in" },
     { id: "!dev:example.org", label: "Dev", kind: "room", members: 6 },
   ];
   await open(page);
@@ -216,7 +216,7 @@ test("a room invitation is accepted or declined here, and accepting saves no rec
   await expect(invites).toHaveCount(2);
   await expect(invites.nth(0)).toContainText("Invited by @marcus:example.org");
   await expect(invites.nth(1)).toContainText("Room without a name");
-  await expect(invites.nth(1)).toContainText("Encrypted: HQ can’t send there yet");
+  await expect(invites.nth(1)).toContainText("Encrypted");
   expect(srv.answers).toEqual([]); // nothing is accepted by itself
   await checks(page, card(page));
 
@@ -253,4 +253,47 @@ test("an invitation that is gone, and invitations that can't be read, say so", a
   await rec.getByRole("button", { name: "Refresh" }).click();
   await expect(rec.getByTestId("connector-invites-failed")).toBeVisible();
   await expect(rec.getByRole("checkbox", { name: /Dev/ })).toBeVisible();
+});
+
+test("a Matrix bot is signed in here, and encrypted rooms are then ready", async ({ page }) => {
+  const srv = await mockMessengers(page);
+  await open(page);
+  await page.getByRole("button", { name: "Add Matrix" }).click();
+  const c = card(page);
+  const signIn = c.getByRole("button", { name: "Sign in", exact: true });
+  await c.getByLabel("Address").fill("https://matrix.example.org");
+  await c.getByLabel("Bot's user name").fill("hq");
+  await expect(signIn).toBeDisabled();
+  await c.getByLabel("Password").fill("a typo");
+  await signIn.click();
+  await expect(c.getByRole("alert")).toContainText("didn't accept that user name and password");
+  // The name stays, the password doesn't.
+  await expect(c.getByLabel("Bot's user name")).toHaveValue("hq");
+  await expect(c.getByLabel("Password")).toHaveValue("");
+  await checks(page, c);
+  await c.getByLabel("Password").fill(BOT_PASSWORD);
+  await page.keyboard.press("Enter");
+  await expect(c.getByTestId("connector-tested")).toHaveText("Signed in as @hq:example.org");
+  await expect(c.getByTestId("connector-encryption")).toHaveText("Encrypted rooms: ready.");
+  await expect(c.getByLabel("Password")).toHaveCount(0);
+  expect(srv.signIns.at(-1)).toEqual({ origin: "https://matrix.example.org", user: "hq", password: BOT_PASSWORD });
+  await checks(page, c);
+});
+
+test("a pasted Matrix token still works, and says when encrypted rooms need a sign-in", async ({ page }) => {
+  await mockMessengers(page, [{ ...matrixBot(), encryption: "foreign_keys" }]);
+  await open(page);
+  const c = card(page);
+  await expect(c.getByTestId("connector-encryption")).toHaveText(
+    "Encrypted rooms: sign the bot in here to use them.",
+  );
+  await c.getByRole("button", { name: "Sign the bot in", exact: true }).click();
+  await c.getByRole("button", { name: "Paste an access token instead" }).click();
+  await c.getByLabel("Access token").fill(BOT_TOKEN);
+  await checks(page, c);
+  await c.getByRole("button", { name: "Save and test" }).click();
+  await expect(c.getByTestId("connector-tested")).toBeVisible();
+  await c.getByRole("button", { name: "Replace token" }).click();
+  await c.getByRole("button", { name: "Sign the bot in instead" }).click();
+  await expect(c.getByLabel("Password")).toBeVisible();
 });

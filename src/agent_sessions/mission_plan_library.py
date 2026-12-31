@@ -38,7 +38,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import brand, missions
+from . import brand, missions, parsed_file
 from . import mission_plan_document as plan_doc
 from .error_text import said
 from .playbooks import schema
@@ -48,7 +48,6 @@ log = logging.getLogger(__name__)
 FORMAT = 1
 SCHEMA_VERSION = 1
 BUSY_TIMEOUT_MS = 5000
-PLANS_MAX = 200
 TITLE_MAX = 120
 SUMMARY_MAX = 2000
 LABEL_MAX = 60
@@ -507,7 +506,8 @@ def _origin(origin: object) -> dict:
     return origin
 
 
-def _row(con: sqlite3.Connection, pid: str) -> dict:
+def _row(con: sqlite3.Connection, pid: str, *, shared: bool = False) -> dict:
+    """``shared``: the document is the one every reader gets, so the caller never changes it."""
     r = con.execute("SELECT * FROM plans WHERE id = ?", (pid,)).fetchone()
     if r is None:
         raise NotFound()
@@ -524,7 +524,10 @@ def _row(con: sqlite3.Connection, pid: str) -> dict:
             status=503,
         )
     try:
-        doc = validate(json.loads(v["document"]))
+        text = v["document"]
+        doc = parsed_file.once(
+            "mission plan", text, lambda: validate(json.loads(text)), shared=shared
+        )
         origin = json.loads(v["origin"])
         if not isinstance(origin, dict):
             raise ValueError("origin")
@@ -574,16 +577,6 @@ def create(
             said("not a mission plan id", "errorsLibrary.plans.missionPlanId"), status=422
         )
     with _tx() as con:
-        (count,) = con.execute("SELECT COUNT(*) FROM plans").fetchone()
-        if count >= PLANS_MAX:
-            raise LibraryError(
-                said(
-                    f"the Library holds at most {PLANS_MAX} mission plans, archived ones included",
-                    "errorsLibrary.plans.libraryHoldsMostMission",
-                    plansMax=PLANS_MAX,
-                ),
-                status=409,
-            )
         if pid is not None:
             if con.execute("SELECT 1 FROM plans WHERE id = ?", (pid,)).fetchone():
                 raise LibraryError(
@@ -673,7 +666,7 @@ def at(pid: str) -> str | None:
 
 def list_all(*, archived: bool = False) -> list[dict]:
     """Every readable plan (archived ones only when asked), newest first. One damaged row never
-    hides the rest of the Library."""
+    hides the rest of the Library. The documents are shared: read them, never change them."""
     if not db_path().exists():
         return []
     with _read() as con:
@@ -681,7 +674,7 @@ def list_all(*, archived: bool = False) -> list[dict]:
         out = []
         for r in rows:
             try:
-                plan = _row(con, r["id"])
+                plan = _row(con, r["id"], shared=True)
             except LibraryError as e:
                 log.warning("mission plans: skipping %s: %s", r["id"], e)
                 continue

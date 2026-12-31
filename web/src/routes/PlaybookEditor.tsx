@@ -3,8 +3,10 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useReducer,
   useRef,
   useState,
+  type KeyboardEvent,
 } from "react";
 import {
   Link,
@@ -42,7 +44,6 @@ import {
   freshId,
   fromDetail,
   newDraft,
-  newStep,
   same,
   upgradeSteps,
   upgradeToRoles,
@@ -53,11 +54,32 @@ import type {
   Draft,
   Flow,
   Manifest,
+  Step,
 } from "../components/playbooks/playbookDraft";
 import type { PlaybookDetail, PlaybookWriteResult } from "../types/playbooks";
 import buttons from "../components/ui/actionButton.module.css";
 import styles from "../components/playbooks/playbookEditor.module.css";
 import { PlaybookFlowCanvas } from "../components/playbooks/PlaybookFlowCanvas";
+import { PlaybookStepList } from "../components/playbooks/PlaybookStepList";
+import { UpgradeRoles } from "../components/playbooks/PlaybookRole";
+import { NodePalette } from "../components/flow/NodePalette";
+import { AddPartMenu, AddPartSheet } from "../components/flow/AddPart";
+import { flowPaths, historyReducer, startHistory, type History } from "../components/playbooks/boardHistory";
+import {
+  copySteps,
+  free,
+  pasteSteps,
+  placeAfter,
+  placeSteps,
+  removeSteps,
+  stepFromPart,
+  type Clip,
+  type Lost,
+} from "../components/playbooks/stepOps";
+import { useFlowLayouts } from "../components/playbooks/useFlowLayouts";
+import { isNote } from "../components/playbooks/playbookGraph";
+import { useIsMobile } from "../lib/useIsMobile";
+import type { FlowNode, Positions } from "../types/flowNodes";
 
 /** A notice a save hands to the page it navigates to: a kept message (#2614), or text from an
  *  older tab's history entry. */
@@ -67,6 +89,17 @@ function savedNoticeOf(state: unknown): Said {
   if (v && typeof v === "object" && typeof (v as { id?: unknown }).id === "string")
     return v as Said;
   return "";
+}
+
+/** The history of a draft that was just saved under a new id: its editor starts anew there, and
+ *  saving must not clear Undo or lose where the steps lie. Taken once. */
+const carried = new Map<string, History>();
+
+/** The text field being typed in, whose changes are one state. */
+function typingIn(): Element | null {
+  const el = document.activeElement;
+  if (el instanceof HTMLTextAreaElement) return el;
+  return el instanceof HTMLInputElement && !["checkbox", "radio"].includes(el.type) ? el : null;
 }
 
 export default function PlaybookEditor() {
@@ -129,13 +162,37 @@ function Editor({
   const [baseline, setBaseline] = useState<Draft>(() =>
     original ? fromDetail(original) : newDraft(),
   );
-  const [draft, setDraft] = useState<Draft>(() => structuredClone(baseline));
+  const [history, dispatch] = useReducer(historyReducer, null, () => {
+    const from = original && carried.get(original.id);
+    const draft = structuredClone(baseline);
+    return from
+      ? historyReducer(from, { type: "adopt", draft, keep: true })
+      : startHistory(draft, !!original);
+  });
+  useEffect(() => {
+    if (original) carried.delete(original.id);
+  }, [original]);
+  const { draft, layouts } = history.present;
+  const path = history.path;
   const [revision, setRevision] = useState(original?.revision ?? null);
-  const [path, setPath] = useState(
-    () =>
-      Object.keys(baseline.documents).find((p) => p.startsWith("flows/")) ?? "",
-  );
-  const [selected, setSelected] = useState("");
+  const [selection, setSelection] = useState<string[]>([]);
+  /** The one selected step's properties are shown. */
+  const [open, setOpen] = useState(false);
+  const mobile = useIsMobile();
+  const [view, setView] = useState<"canvas" | "list">("canvas");
+  const [details, setDetails] = useState(!original);
+  const [upgrading, setUpgrading] = useState(false);
+  const [adding, setAdding] = useState<{
+    after?: string;
+    at?: [number, number];
+    point?: { left: number; top: number; maxHeight: number };
+  } | null>(null);
+  const [clip, setClip] = useState<Clip | null>(null);
+  const [note, setNote] = useState<{ text: Said; lost?: Lost[] } | null>(null);
+  const stage = useRef<HTMLDivElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const [loads, setLoads] = useState(0);
+  const parts = usePlaybookRead(useCallback(() => api.flowNodes(), []));
   const workspace = useRef<HTMLDivElement>(null);
   const lastNode = useRef("");
   const [selectionEpoch, setSelectionEpoch] = useState(0);
@@ -207,7 +264,23 @@ function Editor({
       live.current = false;
     };
   }, []);
-  const dirty = !same(draft, baseline);
+  // `files` belong to the loaded revision and never change here.
+  const dirty = !same(
+    [draft.documents, draft.readme],
+    [baseline.documents, baseline.readme],
+  );
+  const onLoaded = useCallback((path: string, positions: Positions) => {
+    dispatch({ type: "seed", path, positions });
+    if (Object.keys(positions).length) setLoads((n) => n + 1);
+  }, []);
+  const layout = useFlowLayouts({
+    playbookId: original?.id,
+    saved: baseline,
+    draft,
+    layouts,
+    path,
+    onLoaded,
+  });
   const blocker = useBlocker(
     ({ currentLocation, nextLocation }) =>
       !allowLeave.current &&
@@ -225,37 +298,189 @@ function Editor({
     return () => window.removeEventListener("beforeunload", before);
   }, [dirty]);
   const manifest = draft.documents[MANIFEST] as Manifest;
-  const paths = Object.keys(draft.documents).filter(
-    (p) => p.startsWith("flows/") && p.endsWith(".toml"),
-  );
+  const paths = flowPaths(draft);
   const flow = draft.documents[path] as Flow | undefined;
-  const selectedStep = flow?.steps.find((s) => s.id === selected);
-  function edit(next: Draft) {
-    setDraft(next);
+  const steps = flow?.steps ?? [];
+  const chosen = selection.filter((id) => steps.some((s) => s.id === id));
+  const selectedStep =
+    open && chosen.length === 1 ? steps.find((s) => s.id === chosen[0]) : undefined;
+  const title = (id?: string) => steps.find((s) => s.id === id)?.title ?? "";
+  /** The step a part goes after: the one selected, unless nothing can follow it. */
+  const source =
+    chosen.length === 1 && !isNote(steps.find((s) => s.id === chosen[0])!) ? chosen[0] : undefined;
+
+  function edit(next: Draft, at?: { path?: string; layouts?: Record<string, Positions> }) {
+    dispatch({ type: "commit", draft: next, merge: typingIn(), ...at });
     setNotice("");
     setError("");
     setErrorField("");
+    setNote(null);
   }
-  function selectWorkflow(restoreNode = true) {
-    setSelected("");
+  function show(ids: string[], openIt = true) {
     setSelectionEpoch((epoch) => epoch + 1);
-    setFocusRequest({ target: restoreNode ? "graph" : "workflow" });
+    if (ids.length === 1) lastNode.current = ids[0];
+    setSelection(ids);
+    setOpen(openIt);
+    if (ids.length) {
+      setUpgrading(false);
+      setDetails(false);
+    }
+  }
+  function selectWorkflow(focus?: "graph" | "workflow") {
+    show([]);
+    setUpgrading(false);
+    if (focus) setFocusRequest({ target: focus });
   }
   function selectStep(id: string) {
-    setSelectionEpoch((epoch) => epoch + 1);
-    lastNode.current = id;
-    setSelected(id);
+    show([id]);
     setFocusRequest({ target: "step" });
   }
+  function viewWorkflow(next: string) {
+    dispatch({ type: "view", path: next });
+    show([]);
+    lastNode.current = "";
+  }
 
-  function addStep() {
+  /* ---- the builder's commands (#3013) ---- */
+
+  /** Focus never falls off the canvas, or the next shortcut would go nowhere. */
+  function keepFocus() {
+    requestAnimationFrame(() => {
+      const el = window.document.activeElement;
+      if (!el || el === window.document.body) stage.current?.focus({ preventScroll: true });
+    });
+  }
+  function change(next: Step[], positions?: Positions) {
     if (!flow) return;
-    const step = newStep();
-    document(path, { ...flow, steps: [...flow.steps, step] });
-    selectStep(step.id);
+    edit(
+      { ...draft, documents: { ...draft.documents, [path]: { ...flow, steps: next } } },
+      positions && { layouts: { ...layouts, [path]: positions } },
+    );
+  }
+  const placed = () => placeSteps(steps, layouts[path]);
+  function move(positions: Positions, merge?: string) {
+    // The read failed, so an undo has nothing to go back to but automatic places.
+    if (layout.loadFailed) dispatch({ type: "seed", path, positions: {} });
+    dispatch({ type: "commit", layouts: { ...layouts, [path]: positions }, merge });
+  }
+  function fits(more: number) {
+    if (steps.length + more <= schema.limits.steps) return true;
+    setNote({ text: keep("builder.notice.limit", { max: String(schema.limits.steps) }) });
+    return false;
+  }
+  function addPart(part: FlowNode, where: { after?: string; at?: [number, number] } = {}) {
+    setAdding(null);
+    if (!flow || !part.step || part.step.reason) return;
+    if (part.step.actor.kind === "agent" && flow.format < ROLE_FORMAT) {
+      show([]);
+      setUpgrading(true);
+      setFocusRequest({ target: "workflow" });
+      return;
+    }
+    if (!fits(1)) return;
+    const step = stepFromPart(part);
+    if (where.after) step.after = [where.after];
+    const next = [...steps];
+    next.splice(where.after ? steps.findIndex((s) => s.id === where.after) + 1 : steps.length, 0, step);
+    // Nothing placed by hand yet: the automatic layout has a place for it.
+    const byHand = where.at || Object.keys(layouts[path] ?? {}).length > 0;
+    const at = placed();
+    change(next, byHand ? { ...at, [step.id]: where.at ? free(where.at, Object.values(at)) : placeAfter(at, where.after) } : undefined);
+    if (mobile) selectStep(step.id);
+    else {
+      show([step.id]);
+      keepFocus();
+    }
+    setNote({ text: keep("builder.notice.added", { title: step.title }) });
+  }
+  function copy(ids: string[]) {
+    if (!ids.length) return;
+    setClip(copySteps(steps, ids, placed()));
+    setNote({ text: keep("builder.notice.copied", { count: ids.length, n: String(ids.length) }) });
+  }
+  function paste(from: Clip | null) {
+    if (!flow || !from || !fits(from.steps.length)) return;
+    const out = pasteSteps(steps, placed(), from);
+    change(out.steps, out.positions);
+    show(out.ids, !mobile);
+    const n = out.ids.length;
+    setNote({
+      text: out.lost.length
+        ? keep("builder.lost.copy")
+        : keep("builder.notice.pasted", { count: n, n: String(n) }),
+      lost: out.lost,
+    });
+    keepFocus();
+  }
+  function removeAll(ids: string[]) {
+    if (!ids.length) return;
+    const out = removeSteps(steps, ids);
+    change(out.steps);
+    lastNode.current = "";
+    show([]);
+    if (mobile) setFocusRequest({ target: "graph" });
+    setNote({
+      text: out.lost.length
+        ? keep("builder.lost.remove")
+        : keep("builder.notice.removed", { count: ids.length, n: String(ids.length) }),
+      lost: out.lost,
+    });
+    keepFocus();
+  }
+  function step(type: "undo" | "redo") {
+    dispatch({ type });
+    setNote(null);
+    setNotice("");
+    setError("");
+    setErrorField("");
+    keepFocus();
+  }
+  function shortcut(e: KeyboardEvent) {
+    const target = e.target as HTMLElement;
+    if (busy || target.closest('input:not([type="checkbox"]),textarea,select,[role=dialog]')) return;
+    const mod = e.ctrlKey || e.metaKey;
+    const key = e.key.toLowerCase();
+    const focused = target.closest<HTMLElement>(".react-flow__node")?.dataset.id;
+    const ids = chosen.length ? chosen : focused ? [focused] : [];
+    const run = !mod
+      ? (key === "delete" || key === "backspace") && ids.length
+        ? () => removeAll(ids)
+        : null
+      : key === "z"
+        ? () => step(e.shiftKey ? "redo" : "undo")
+        : key === "y"
+          ? () => step("redo")
+          : key === "c" && ids.length && !window.getSelection()?.toString()
+            ? () => copy(ids)
+            : key === "v" && clip
+              ? () => paste(clip)
+              : key === "d" && ids.length
+                ? () => paste(copySteps(steps, ids, placed()))
+                : null;
+    if (!run) return;
+    e.preventDefault();
+    run();
+  }
+  /** Opens the parts beside a point of the page, or as a sheet on a phone. */
+  function askFor(where: { after?: string; at?: [number, number] }, x: number, y: number) {
+    const box = stage.current!.getBoundingClientRect();
+    const top = Math.max(8, Math.min(y - box.top, box.height - 340));
+    setAdding({
+      ...where,
+      point: {
+        left: Math.max(8, Math.min(x - box.left, box.width - 296)),
+        top,
+        maxHeight: box.height - top - 8,
+      },
+    });
+  }
+  function askBeside(after: string | undefined, el: HTMLElement) {
+    opener.current = el;
+    const box = el.getBoundingClientRect();
+    askFor({ after }, box.left, box.bottom + 4);
   }
   function document(path: string, doc: Draft["documents"][string]) {
-    edit({ ...draft, documents: { ...draft.documents, [path]: doc } });
+    edit({ ...draft, documents: { ...draft.documents, [path]: doc } }, { path: path === MANIFEST ? undefined : path });
   }
   function identity(key: keyof Manifest["identity"], value: string) {
     document(MANIFEST, {
@@ -277,9 +502,10 @@ function Editor({
       setCompared(null);
     }
   }
-  function adopt(pb: PlaybookDetail) {
+  /** The server's copy. After a save (`keep`) the history stays; another revision has none. */
+  function adopt(pb: PlaybookDetail, keep: boolean) {
     const next = fromDetail(pb);
-    setDraft(next);
+    dispatch({ type: "adopt", draft: next, keep });
     setBaseline(next);
     setRevision(pb.revision);
     setRevertible(!!pb.revertible);
@@ -287,14 +513,10 @@ function Editor({
     setCompared(null);
     setError("");
     setErrorField("");
-    setSelected("");
+    setNote(null);
+    setUpgrading(false);
+    show([]);
     lastNode.current = "";
-    setPath((old) =>
-      next.documents[old]
-        ? old
-        : (Object.keys(next.documents).find((p) => p.startsWith("flows/")) ??
-          ""),
-    );
   }
   async function save(copy = false) {
     if (busyRef.current || (!copy && conflict && !compared)) return;
@@ -314,7 +536,9 @@ function Editor({
             )
           : await api.createPlaybook(files);
       if (!live.current) return;
-      adopt(pb);
+      // Its new page starts from here; its layouts are saved there.
+      if (copy || !original) carried.set(pb.id, history);
+      else adopt(pb, true);
       const result: PlaybookWriteResult = pb;
       const warning =
         result.durable === false || result.recovery_durable === false;
@@ -345,7 +569,7 @@ function Editor({
     try {
       const pb = await api.revertPlaybookFormat(original.id, revision);
       if (!live.current) return;
-      adopt(pb);
+      adopt(pb, false);
       // Hermes 6958: promise the recovery copy only when the server confirmed it.
       setNotice(
         pb.durable === false || pb.recovery_durable === false
@@ -369,7 +593,7 @@ function Editor({
       if (!pb.ok || !pb.editable || !pb.revision)
         throw new KeptError(keep("playbookEditor.notice.currentNotEditable"));
       if (discard) {
-        adopt(pb);
+        adopt(pb, false);
         setNotice(keep("playbookEditor.notice.loadedCurrent"));
       } else {
         setCompared(pb);
@@ -385,14 +609,15 @@ function Editor({
   function showErrorField() {
     const match = errorField.match(/steps\[(\d+)\]/);
     const errorPath = paths.find((p) => said(t, error).includes(p));
-    if (errorPath) setPath(errorPath);
-    setSelected("");
+    if (errorPath) dispatch({ type: "view", path: errorPath });
+    show([]);
+    setUpgrading(false);
+    setDetails(errorField.startsWith("identity"));
     if (match) {
       const f = draft.documents[errorPath ?? path] as Flow;
       const step = f?.steps[Number(match[1])];
       if (step) {
-        lastNode.current = step.id;
-        setSelected(step.id);
+        show([step.id]);
       }
     }
     requestAnimationFrame(() => {
@@ -411,6 +636,11 @@ function Editor({
       }
     });
   }
+  const catalog = {
+    data: parts.data,
+    failed: !!parts.error,
+    reload: () => void parts.reload(),
+  };
   return (
     <>
       <div className={styles.toolbar}>
@@ -418,6 +648,7 @@ function Editor({
           <Link to={PLAYBOOKS_PATH}>{t("playbookEditor.toolbar.all")}</Link>
           <h1>{original ? t("playbooks.detail.edit") : t("playbooks.card.new")}</h1>
           <p>
+            {manifest.identity.name && <strong>{manifest.identity.name} · </strong>}
             {dirty ? t("playbookEditor.toolbar.unsaved") : t("playbookEditor.toolbar.local")}
           </p>
           {/* AI authoring lives in HQ (#1611): HQ drafts or changes a playbook on a card the
@@ -437,6 +668,33 @@ function Editor({
           </p>
         </div>
         <div className={styles.actions}>
+          <button
+            type="button"
+            className={buttons.ghost}
+            disabled={busy || !history.past.length}
+            onClick={() => step("undo")}
+          >
+            {t("builder.undo")}
+          </button>
+          <button
+            type="button"
+            className={buttons.ghost}
+            disabled={busy || !history.future.length}
+            onClick={() => step("redo")}
+          >
+            {t("builder.redo")}
+          </button>
+          <button
+            type="button"
+            className={buttons.ghost}
+            aria-pressed={details && !chosen.length && !upgrading}
+            onClick={() => {
+              selectWorkflow("workflow");
+              setDetails(true);
+            }}
+          >
+            {t("builder.details")}
+          </button>
           {original &&
             revertible &&
             ((baseline.documents[MANIFEST] as Manifest | undefined)?.format ??
@@ -541,7 +799,303 @@ function Editor({
       <PlaybookValidation.Provider
         value={{ field: errorField, message: said(t, error) }}
       >
-        <fieldset disabled={busy} style={{ border: 0, margin: 0, padding: 0 }}>
+        <fieldset
+          disabled={busy}
+          className={styles.body}
+          onBlurCapture={() => dispatch({ type: "settle" })}
+        >
+          <div className={styles.workflowBar}>
+            <Choice
+              label={t("playbookEditor.workflow.choice")}
+              value={path}
+              choices={paths.map((p) => ({
+                value: p,
+                label: (draft.documents[p] as Flow).title,
+              }))}
+              onChange={viewWorkflow}
+            />
+            <div className={styles.actions}>
+              <button
+                type="button"
+                className={buttons.ghost}
+                disabled={paths.length >= schema.limits.flows}
+                onClick={() => {
+                  const p = flowPath(freshId("flow"));
+                  document(p, {
+                    format: manifest.format,
+                    title: t("playbookEditor.workflow.newTitle"),
+                    steps: [],
+                  });
+                  show([]);
+                  lastNode.current = "";
+                }}
+              >
+                {t("playbookEditor.workflow.add")}
+              </button>
+              <button
+                type="button"
+                className={`${buttons.primary} ${styles.addStep}`}
+                disabled={!flow || flow.steps.length >= schema.limits.steps}
+                onClick={(e) => askBeside(source, e.currentTarget)}
+              >
+                {t("playbookEditor.workflow.addStep")}
+              </button>
+              <button
+                type="button"
+                className={buttons.ghost}
+                onClick={() => {
+                  setDetails(false);
+                  selectWorkflow("workflow");
+                }}
+              >
+                {t("playbookEditor.workflow.properties")}
+              </button>
+            </div>
+          <p role="status" className={styles.hint}>
+            {!flow
+              ? t("playbookEditor.workflow.statusNone")
+              : selectedStep
+                ? t("playbookEditor.workflow.statusStep", {
+                    workflow: flow.title,
+                    n: String(flow.steps.indexOf(selectedStep) + 1),
+                    total: String(flow.steps.length),
+                    step: selectedStep.title,
+                  })
+                : t("playbookEditor.workflow.statusWorkflow", { workflow: flow.title })}
+          </p>
+          </div>
+          <div
+            ref={workspace}
+            className={styles.workspace}
+            onKeyDownCapture={(event) => {
+              if (
+                event.key === "Escape" &&
+                !event.defaultPrevented &&
+                !(
+                  event.target instanceof Element &&
+                  event.target.closest('dialog,[role=dialog]')
+                )
+              ) {
+                event.preventDefault();
+                event.stopPropagation();
+                selectWorkflow("graph");
+              }
+            }}
+          >
+            <aside className={styles.parts} aria-label={t("builder.parts")}>
+              <NodePalette parts={catalog} drag onPick={(part) => addPart(part, { after: source })} />
+            </aside>
+            <section
+              aria-label={t("playbookEditor.graph.label")}
+              data-panel="graph"
+              className={`${styles.graph} ${selectedStep || upgrading ? styles.mobileGraphHidden : ""}`}
+            >
+              <h2 tabIndex={-1} data-field="steps">
+                {t("playbookEditor.graph.heading")}
+              </h2>
+              {flow ? (
+                <div ref={stage} className={styles.stage} tabIndex={-1} onKeyDown={shortcut}>
+                  <PlaybookFlowCanvas
+                    key={path}
+                    steps={steps}
+                    selection={chosen}
+                    selectionEpoch={selectionEpoch}
+                    onSelection={(ids, how) => {
+                      show(ids);
+                      if (ids.length === 1 && (how === "key" || mobile))
+                        setFocusRequest({ target: "step" });
+                    }}
+                    onBackground={() => selectWorkflow()}
+                    onChange={busy ? undefined : (next) => change(next)}
+                    positions={layouts[path]}
+                    onLayout={move}
+                    fitKey={String(loads)}
+                    onDropPart={(type, at) => {
+                      const part = parts.data?.nodes.find((n) => n.type === type);
+                      if (part && !busy) addPart(part, { at });
+                    }}
+                    onPull={(after, at, x, y) => {
+                      opener.current = stage.current;
+                      askFor({ after, at }, x, y);
+                    }}
+                    tools={
+                      <>
+                        <button
+                          type="button"
+                          className={buttons.ghost}
+                          onClick={() => setView(view === "list" ? "canvas" : "list")}
+                        >
+                          {view === "list" ? t("builder.view.canvas") : t("builder.view.list")}
+                        </button>
+                        {clip && (
+                          <button type="button" className={buttons.ghost} onClick={() => paste(clip)}>
+                            {t("builder.paste")}
+                          </button>
+                        )}
+                      </>
+                    }
+                    list={
+                      view === "list" ? (
+                        <PlaybookStepList
+                          steps={steps}
+                          selection={chosen}
+                          onOpen={selectStep}
+                          onSelect={(ids) => show(ids, false)}
+                          onAddAfter={askBeside}
+                          onCopy={(id) => copy([id])}
+                          onDuplicate={(id) => paste(copySteps(steps, [id], placed()))}
+                          onRemove={(id) => removeAll([id])}
+                        />
+                      ) : undefined
+                    }
+                  />
+                  {!steps.length && (
+                    <div className={styles.empty}>
+                      <p>{t("playbooks.canvas.empty")}</p>
+                      <button
+                        type="button"
+                        className={buttons.primary}
+                        onClick={(e) => askBeside(undefined, e.currentTarget)}
+                      >
+                        {t("builder.addTitle")}
+                      </button>
+                      <button type="button" className={buttons.ghost} onClick={ask.openAsk}>
+                        {t("builder.empty.hq")}
+                      </button>
+                    </div>
+                  )}
+                  <div className={styles.foot}>
+                    {(chosen.length > 1 || (chosen.length === 1 && !open && view === "canvas")) && (
+                      <div className={styles.chosen} data-testid="selection-bar">
+                        <span role="status">
+                          {t("builder.selected", { count: chosen.length, n: String(chosen.length) })}
+                        </span>
+                        <button type="button" className={buttons.ghost} onClick={() => copy(chosen)}>
+                          {t("builder.copy")}
+                        </button>
+                        <button
+                          type="button"
+                          className={buttons.ghost}
+                          onClick={() => paste(copySteps(steps, chosen, placed()))}
+                        >
+                          {t("builder.duplicate")}
+                        </button>
+                        <button type="button" className={buttons.ghost} onClick={() => removeAll(chosen)}>
+                          {t("builder.remove")}
+                        </button>
+                        <button type="button" className={buttons.ghost} onClick={() => show([])}>
+                          {t("builder.clear")}
+                        </button>
+                      </div>
+                    )}
+                    {note && (
+                      <div role="status" className={styles.note}>
+                        {said(t, note.text)}
+                        {!!note.lost?.length && (
+                          <ul>
+                            {note.lost.map((l, i) => (
+                              <li key={i}>
+                                {t("builder.lost.item", {
+                                  title: l.title,
+                                  what: l.kinds
+                                    .map((k) =>
+                                      k === "rework"
+                                        ? t("builder.lost.rework")
+                                        : k === "distinct"
+                                          ? t("builder.lost.distinct")
+                                          : t("builder.lost.output"),
+                                    )
+                                    .join(", "),
+                                })}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    )}
+                    {(layout.saveFailed || layout.loadFailed) && (
+                      <div role="alert" className={styles.note} data-problem>
+                        {layout.saveFailed
+                          ? t("builder.layout.saveFailed")
+                          : t("builder.layout.loadFailed")}
+                        <button type="button" className={buttons.ghost} onClick={layout.retry}>
+                          {t("playbookEditor.page.retry")}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  {adding && !mobile && (
+                    <AddPartMenu
+                      at={adding.point!}
+                      title={adding.after ? t("builder.wire", { title: title(adding.after) }) : t("builder.addTitle")}
+                      parts={catalog}
+                      onPick={(part) => addPart(part, adding)}
+                      onClose={() => {
+                        setAdding(null);
+                        opener.current?.focus();
+                      }}
+                    />
+                  )}
+                </div>
+              ) : (
+                <p>{t("playbookEditor.graph.empty")}</p>
+              )}
+            </section>
+            {flow && selectedStep ? (
+              <PlaybookStepEditor
+                onBack={() => selectWorkflow("graph")}
+                key={`${path}:${selectedStep.id}`}
+                step={selectedStep}
+                format={flow.format}
+                upgradeSteps={upgradeSteps(draft)}
+                onUpgrade={(picks) => edit(upgradeToRoles(draft, picks))}
+                steps={flow.steps}
+                variables={manifest.variables ?? []}
+                schema={schema}
+                field={`steps[${flow.steps.indexOf(selectedStep)}]`}
+                onChange={(s) => edit(withStep(draft, path, s))}
+                onMove={(direction) => {
+                  const steps = [...flow.steps],
+                    index = steps.indexOf(selectedStep);
+                  [steps[index], steps[index + direction]] = [
+                    steps[index + direction],
+                    steps[index],
+                  ];
+                  document(path, { ...flow, steps });
+                }}
+                onCopy={() => copy([selectedStep.id])}
+                onDuplicate={() => paste(copySteps(steps, [selectedStep.id], placed()))}
+                onRemove={() => removeAll([selectedStep.id])}
+              />
+            ) : upgrading ? (
+              <section
+                className={styles.inspector}
+                aria-label={t("builder.upgrade.title")}
+                data-panel="workflow"
+              >
+                <h2 tabIndex={-1}>{t("builder.upgrade.title")}</h2>
+                <p>{t("builder.upgrade.body")}</p>
+                <UpgradeRoles
+                  upgradeSteps={upgradeSteps(draft)}
+                  onUpgrade={(picks) => {
+                    edit(upgradeToRoles(draft, picks));
+                    selectWorkflow("graph");
+                  }}
+                  onCancel={() => selectWorkflow("graph")}
+                />
+              </section>
+            ) : chosen.length > 1 ? (
+              <section className={styles.inspector} aria-label={t("playbookEditor.step.heading")}>
+                <h2>{t("builder.selected", { count: chosen.length, n: String(chosen.length) })}</h2>
+                <p>{t("builder.selectedHint")}</p>
+              </section>
+            ) : details ? (
+              <section
+                className={styles.inspector}
+                aria-label={t("builder.details")}
+                data-panel="workflow"
+              >
+                <h2 tabIndex={-1}>{t("builder.details")}</h2>
           <div className={styles.fields}>
             <TextField
               label={t("playbookEditor.identity.name")}
@@ -595,151 +1149,20 @@ function Editor({
               onChange={(readme) => edit({ ...draft, readme })}
             />
           </details>
-          <div className={styles.workflowBar}>
-            <Choice
-              label={t("playbookEditor.workflow.choice")}
-              value={path}
-              choices={paths.map((p) => ({
-                value: p,
-                label: (draft.documents[p] as Flow).title,
-              }))}
-              onChange={(p) => {
-                setPath(p);
-                setSelected("");
-                lastNode.current = "";
-              }}
-            />
-            <div className={styles.actions}>
-              <button
-                type="button"
-                className={buttons.ghost}
-                disabled={paths.length >= schema.limits.flows}
-                onClick={() => {
-                  const p = flowPath(freshId("flow"));
-                  document(p, {
-                    format: manifest.format,
-                    title: t("playbookEditor.workflow.newTitle"),
-                    steps: [],
-                  });
-                  setPath(p);
-                  setSelected("");
-                  lastNode.current = "";
-                }}
-              >
-                {t("playbookEditor.workflow.add")}
-              </button>
-              <button
-                type="button"
-                className={buttons.ghost}
-                disabled={!flow || flow.steps.length >= schema.limits.steps}
-                onClick={addStep}
-              >
-                {t("playbookEditor.workflow.addStep")}
-              </button>
-              <button
-                type="button"
-                className={buttons.ghost}
-                onClick={() => selectWorkflow(false)}
-              >
-                {t("playbookEditor.workflow.properties")}
-              </button>
-            </div>
-          </div>
-          <p role="status" className={styles.hint}>
-            {!flow
-              ? t("playbookEditor.workflow.statusNone")
-              : selectedStep
-                ? t("playbookEditor.workflow.statusStep", {
-                    workflow: flow.title,
-                    n: String(flow.steps.indexOf(selectedStep) + 1),
-                    total: String(flow.steps.length),
-                    step: selectedStep.title,
-                  })
-                : t("playbookEditor.workflow.statusWorkflow", { workflow: flow.title })}
-          </p>
-          <div
-            ref={workspace}
-            className={styles.workspace}
-            onKeyDownCapture={(event) => {
-              if (
-                event.key === "Escape" &&
-                !event.defaultPrevented &&
-                !(
-                  event.target instanceof Element &&
-                  event.target.closest("dialog")
-                )
-              ) {
-                event.preventDefault();
-                event.stopPropagation();
-                selectWorkflow();
-              }
-            }}
-          >
-            <section
-              aria-label={t("playbookEditor.graph.label")}
-              data-panel="graph"
-              className={`${styles.graph} ${selectedStep ? styles.mobileGraphHidden : ""}`}
-            >
-              <h2 tabIndex={-1} data-field="steps">
-                {t("playbookEditor.graph.heading")}
-              </h2>
-              <p className={styles.hint}>{t("playbookEditor.graph.hint")}</p>
-              {flow ? (
-                <PlaybookFlowCanvas
-                  key={path}
-                  steps={flow.steps}
-                  selected={selectedStep?.id}
-                  selectionEpoch={selectionEpoch}
-                  onSelect={selectStep}
-                  onBackground={() => selectWorkflow(false)}
-                  onChange={
-                    busy
-                      ? undefined
-                      : (steps) => document(path, { ...flow, steps })
-                  }
-                />
-              ) : (
-                <p>{t("playbookEditor.graph.empty")}</p>
-              )}
-            </section>
-            {flow && selectedStep ? (
-              <PlaybookStepEditor
-                onBack={() => selectWorkflow()}
-                key={`${path}:${selectedStep.id}`}
-                step={selectedStep}
-                format={flow.format}
-                upgradeSteps={upgradeSteps(draft)}
-                onUpgrade={(picks) => edit(upgradeToRoles(draft, picks))}
-                steps={flow.steps}
-                variables={manifest.variables ?? []}
-                schema={schema}
-                field={`steps[${flow.steps.indexOf(selectedStep)}]`}
-                onChange={(s) => edit(withStep(draft, path, s))}
-                onMove={(direction) => {
-                  const steps = [...flow.steps],
-                    index = steps.indexOf(selectedStep);
-                  [steps[index], steps[index + direction]] = [
-                    steps[index + direction],
-                    steps[index],
-                  ];
-                  document(path, { ...flow, steps });
-                }}
-                onRemove={() =>
-                  setRemove({
-                    title: keep("playbookEditor.remove.step", { title: selectedStep.title }),
-                    apply: () => {
-                      document(path, {
-                        ...flow,
-                        steps: flow.steps.filter(
-                          (s) => s.id !== selectedStep.id,
-                        ),
-                      });
-                      lastNode.current = "";
-                      selectWorkflow();
-                    },
-                  })
-                }
-              />
+          <details>
+            <summary>
+              {t("playbookEditor.files.summary", { n: String(Object.keys(draft.files).length) })}
+            </summary>
+            <p>{t("playbookEditor.files.body")}</p>
+            <ul>
+              {Object.keys(draft.files)
+                .sort()
+                .map((p) => (
+                  <li key={p}>{p}</li>
+                ))}
+            </ul>
+          </details>
+              </section>
             ) : (
               <section
                 className={styles.inspector}
@@ -812,14 +1235,12 @@ function Editor({
                         apply: () => {
                           const documents = { ...draft.documents };
                           delete documents[path];
-                          const files = { ...draft.files };
-                          delete files[path];
                           if (manifest.flows?.default === flowId(path))
                             documents[MANIFEST] = { ...manifest, flows: {} };
-                          edit({ ...draft, documents, files });
-                          setPath(paths.find((p) => p !== path) ?? "");
+                          edit({ ...draft, documents });
+                          dispatch({ type: "view", path: paths.find((p) => p !== path) ?? "" });
                           lastNode.current = "";
-                          selectWorkflow(false);
+                          selectWorkflow("workflow");
                         },
                       })
                     }
@@ -830,21 +1251,18 @@ function Editor({
               </section>
             )}
           </div>
-          <details>
-            <summary>
-              {t("playbookEditor.files.summary", { n: String(Object.keys(draft.files).length) })}
-            </summary>
-            <p>{t("playbookEditor.files.body")}</p>
-            <ul>
-              {Object.keys(draft.files)
-                .sort()
-                .map((p) => (
-                  <li key={p}>{p}</li>
-                ))}
-            </ul>
-          </details>
         </fieldset>
       </PlaybookValidation.Provider>
+      {adding && mobile && (
+        <AddPartSheet
+          title={t("builder.addTitle")}
+          hint={adding.after && t("builder.addAfter", { title: title(adding.after) })}
+          parts={catalog}
+          openerRef={opener}
+          onPick={(part) => addPart(part, adding)}
+          onClose={() => setAdding(null)}
+        />
+      )}
       {reverting && (
         <PlaybookDialog
           tag={t("playbookEditor.dialog.tag")}

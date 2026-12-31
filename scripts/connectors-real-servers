@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Run the connector tests against REAL servers (#2869, #2875, #2881, #2998): a disposable Nextcloud,
-# a disposable Dovecot and a disposable Forgejo, each with accounts and passwords made up for this run. Every mail Nextcloud
+# Run the connector tests against REAL servers (#2869, #2875, #2881, #2998, #3016): a disposable
+# Nextcloud, Dovecot, Forgejo and Synapse, each with accounts and passwords made up for this run. Every mail Nextcloud
 # sends ends in a catcher (Mailpit) that passes nothing on, so a test can prove it sent none.
 #
 #   scripts/connectors-real-servers <python> [pytest args]
@@ -19,6 +19,7 @@ NEXTCLOUD="nextcloud:34.0.7-apache@sha256:36d602920e7bea51b323869acfd1ea0293d981
 DOVECOT="dovecot/dovecot:2.4.5@sha256:9d18926dae1304cc7daff288c62bb85dbb438375bfa52ee025c47d6eed1863bd"
 MAILPIT="axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721"
 FORGEJO="codeberg.org/forgejo/forgejo:15.0.5-rootless@sha256:c040958a31ef83643cc2f615150eda5992fb682d06084dc99b2211c9d357fc7e"
+SYNAPSE="matrixdotorg/synapse:v1.167.1@sha256:7349ce7195d8154b9aa1ba683cbae695d94b8eae172819bd3b372b94f2eb0550"
 
 RUN="bl-connectors-${GITHUB_RUN_ID:-local}-$$"
 WORK="$(mktemp -d)"
@@ -28,12 +29,13 @@ cleanup() {
   if [ "$code" -ne 0 ]; then
     # base64: the firewall in front of the forge refuses the job's log for what a server's own log
     # can hold (paths, requests), and then the whole log ends before the error.
-    for c in nc imap forge; do
+    for c in nc imap forge matrix; do
       echo "--- last lines of $c (base64 -d)"
       docker logs --tail 40 "$RUN-$c" 2>&1 | base64 || true
     done
   fi
-  docker rm --force --volumes "$RUN-nc" "$RUN-imap" "$RUN-post" "$RUN-forge" >/dev/null 2>&1 || true
+  docker rm --force --volumes "$RUN-nc" "$RUN-imap" "$RUN-post" "$RUN-forge" "$RUN-matrix" \
+    >/dev/null 2>&1 || true
   docker network rm "$RUN" >/dev/null 2>&1 || true
   rm -rf "$WORK"
   left="$(docker ps --all --quiet --filter "name=$RUN-")"
@@ -46,7 +48,7 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 # Downloaded before anything starts; what a broken download finished is kept for the next try.
-for image in "$NEXTCLOUD" "$DOVECOT" "$MAILPIT" "$FORGEJO"; do
+for image in "$NEXTCLOUD" "$DOVECOT" "$MAILPIT" "$FORGEJO" "$SYNAPSE"; do
   for try in 1 2 3; do
     docker image inspect "$image" >/dev/null 2>&1 && break
     docker pull --quiet "$image" || [ "$try" -lt 3 ] || exit 1
@@ -97,6 +99,37 @@ docker run --detach --rm --name "$RUN-forge" \
   --env FORGEJO__server__OFFLINE_MODE=true --env FORGEJO__mailer__ENABLED=false \
   --tmpfs /var/lib/gitea:size=512m,uid=1000,gid=1000,mode=0755 \
   --publish 127.0.0.1::3000 "$FORGEJO" >/dev/null
+
+# Synapse with accounts the tests make themselves (its registration secret), talking to nobody: no
+# other server, no key server. Limits a test reaches in seconds and a person doesn't are lifted.
+MATRIX_SECRET="$(secret)"
+mkdir "$WORK/matrix"
+cat > "$WORK/matrix/homeserver.yaml" <<EOF
+server_name: bl.test
+report_stats: false
+signing_key_path: /data/signing.key
+macaroon_secret_key: $(secret)
+form_secret: $(secret)
+registration_shared_secret: $MATRIX_SECRET
+trusted_key_servers: []
+federation_domain_whitelist: []
+media_store_path: /data/media
+database: {name: sqlite3, args: {database: /data/homeserver.db}}
+listeners: [{port: 8008, type: http, bind_addresses: ["0.0.0.0"], resources: [{names: [client]}]}]
+rc_message: {per_second: 1000, burst_count: 1000}
+rc_login:
+  address: {per_second: 1000, burst_count: 1000}
+  account: {per_second: 1000, burst_count: 1000}
+  failed_attempts: {per_second: 1000, burst_count: 1000}
+EOF
+chmod 755 "$WORK/matrix"
+chmod 644 "$WORK/matrix/homeserver.yaml"  # read by the container's own user; the folder above is ours
+docker run --detach --rm --name "$RUN-matrix" --user 991:991 \
+  --env SYNAPSE_CONFIG_PATH=/conf/homeserver.yaml --volume "$WORK/matrix:/conf:ro" \
+  --tmpfs /data:size=256m,uid=991,gid=991,mode=0700 \
+  --publish 127.0.0.1::8008 --entrypoint /bin/sh "$SYNAPSE" -c \
+  'python -m synapse.app.homeserver -c /conf/homeserver.yaml --generate-keys && exec python -m synapse.app.homeserver -c /conf/homeserver.yaml' \
+  >/dev/null
 
 port() { docker port "$1" "$2/tcp" | head -n1 | sed 's/.*://'; }
 NC_PORT="$(port "$RUN-nc" 80)"
@@ -149,6 +182,16 @@ FORGE_WRITE="$(forge_token write read:user,write:issue,read:repository)"
 FORGE_READ="$(forge_token read read:user,read:issue,read:repository)"
 export FORGE_OWN FORGE_WRITE FORGE_READ FORGE_ORIGIN="http://127.0.0.1:$FORGE_PORT"
 
+MATRIX_PORT="$(port "$RUN-matrix" 8008)"
+echo "waiting for Synapse"
+for i in $(seq 1 120); do
+  curl --silent --fail --max-time 5 "http://127.0.0.1:$MATRIX_PORT/health" >/dev/null && break
+  [ "$i" -lt 120 ] || { echo "Synapse did not come up" >&2; exit 1; }
+  sleep 1
+done
+export MATRIX_SECRET MATRIX_ORIGIN="http://127.0.0.1:$MATRIX_PORT"
+(cd "$ROOT/tests/matrix_client" && npm ci --ignore-scripts --no-audit --no-fund)
+
 export JORDAN ANN MAIL_PASSWORD CA
 export NC_ORIGIN="http://127.0.0.1:$NC_PORT"
 IMAPS_PORT="$(port "$RUN-imap" 31993)" IMAP_PORT="$(port "$RUN-imap" 31143)"
@@ -172,6 +215,11 @@ with open(sys.argv[1], "w") as f:
                 "write": e["FORGE_WRITE"],
                 "read": e["FORGE_READ"],
             },
+            "matrix": {
+                "origin": e["MATRIX_ORIGIN"],
+                "name": "bl.test",
+                "secret": e["MATRIX_SECRET"],
+            },
             "imap": {
                 "imaps": int(e["IMAPS_PORT"]),
                 "imap": int(e["IMAP_PORT"]),
@@ -182,10 +230,10 @@ with open(sys.argv[1], "w") as f:
         f,
     )
 PY
-unset JORDAN ANN MAIL_PASSWORD OC_PASS NC_PASS FORGE_OWN FORGE_WRITE FORGE_READ
+unset JORDAN ANN MAIL_PASSWORD OC_PASS NC_PASS FORGE_OWN FORGE_WRITE FORGE_READ MATRIX_SECRET
 
 cd "$ROOT"
 BATTLELAB_TEST_REAL_SERVERS="$WORK/servers.json" \
   "$PYTHON" -m pytest tests/test_connectors_real_servers.py tests/test_calendar_real_server.py \
-  tests/test_forge_real_server.py \
+  tests/test_forge_real_server.py tests/test_matrix_real_server.py \
   -p no:cacheprovider -rA -s "$@"

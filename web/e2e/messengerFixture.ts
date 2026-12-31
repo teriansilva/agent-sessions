@@ -9,6 +9,7 @@ import { mockShell } from "./callFixture";
 
 export const BOT_TOKEN = "123456789:AAH_good-bot-token-abcdefghijk";
 export const OTHER_BOT_TOKEN = "987654321:AAH_other-bot-token-qwertyuiop";
+export const BOT_PASSWORD = "the bot’s own password";
 const BOTS: Record<string, string> = { [BOT_TOKEN]: "hq_bot", [OTHER_BOT_TOKEN]: "other_bot" };
 
 export const TELEGRAM = {
@@ -56,6 +57,8 @@ type Msg = {
   bound: { origin: string; identity: string } | null;
   send: boolean;
   send_off: { reason: string; was: string; now: string; at: number } | null;
+  /** Matrix (#3016): whether encrypted rooms work with this session. */
+  encryption?: string | null;
 };
 
 export type MessengerServer = {
@@ -67,6 +70,8 @@ export type MessengerServer = {
   /** The next candidates read fails with this (status, code, detail). */
   failList: [number, string, string] | null;
   saves: unknown[];
+  /** What was sent to sign a Matrix bot in (#3016); any password but `BOT_PASSWORD` is refused. */
+  signIns: unknown[];
 };
 
 export function messenger(over: Partial<Msg> = {}): Msg {
@@ -109,12 +114,13 @@ function view(i: Msg) {
     recipients_chosen_for: i.bound?.identity ?? null,
     send: i.send && !!tested,
     send_off: i.send_off,
+    ...(i.manifest_id === "matrix" ? { encryption: tested ? (i.encryption ?? null) : null } : {}),
   };
 }
 
 export async function mockMessengers(page: Page, instances: Msg[] = []): Promise<MessengerServer> {
   await mockShell(page);
-  const srv: MessengerServer = { instances, candidates: [], invites: [], answers: [], failList: null, saves: [] };
+  const srv: MessengerServer = { instances, candidates: [], invites: [], answers: [], failList: null, saves: [], signIns: [] };
   const snapshots = new Map<string, { generation: number; ids: Map<string, Candidate> }>();
   const refuse = (code: string, detail: string, status = 422) => ({ status, json: { detail, code } });
   await page.route(/\/api\/connectors(\/.*)?$/, async (route) => {
@@ -139,7 +145,7 @@ export async function mockMessengers(page: Page, instances: Msg[] = []): Promise
       srv.instances.push(i);
       return route.fulfill({ status: 201, json: view(i) });
     }
-    const m = path.match(/^\/instances\/([^/]+)(\/test|\/capabilities|\/invites|\/recipients(?:\/candidates)?)?$/);
+    const m = path.match(/^\/instances\/([^/]+)(\/test|\/sign-in|\/capabilities|\/invites|\/recipients(?:\/candidates)?)?$/);
     const i = m ? srv.instances.find((x) => x.id === m[1]) : undefined;
     if (!m || !i) return route.fulfill(refuse("not_found", "no such connector", 404));
     const tail = m[2] ?? "";
@@ -161,6 +167,13 @@ export async function mockMessengers(page: Page, instances: Msg[] = []): Promise
       }
       return route.fulfill({ json: { status: "ok", login: who, repos: 0, generation: i.generation } });
     }
+    if (method === "POST" && tail === "/sign-in") {
+      srv.signIns.push(body);
+      if (body.password !== BOT_PASSWORD)
+        return route.fulfill(refuse("rejected", "matrix.example.org didn't accept that user name and password", 502));
+      Object.assign(i, { origin: body.origin, token: BOT_TOKEN, login: "@hq:example.org", encryption: "ready", generation: i.generation + 1 });
+      return route.fulfill({ json: { status: "ok", login: i.login, repos: 0, generation: i.generation, encryption: "ready" } });
+    }
     if (method === "POST" && tail === "/invites") {
       srv.answers.push(body);
       const invite = srv.invites?.find((x) => x.id === body.room);
@@ -169,7 +182,7 @@ export async function mockMessengers(page: Page, instances: Msg[] = []): Promise
       if (body.accept)
         srv.candidates = [
           ...srv.candidates,
-          { id: invite.id, label: invite.name || invite.id, kind: "room", members: 2, ...(invite.encrypted ? { unavailable: "encrypted, which isn't supported yet" } : {}) },
+          { id: invite.id, label: invite.name || invite.id, kind: "room", members: 2, ...(invite.encrypted ? { unavailable: "encrypted, and the bot needs a session of its own for that: sign the bot in" } : {}) },
         ];
     }
     if ((method === "GET" && tail === "/recipients/candidates") || tail === "/invites") {

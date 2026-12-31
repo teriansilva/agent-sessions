@@ -1280,14 +1280,6 @@ def test_listing_survives_an_os_error_from_one_bundle(dev, nondev, monkeypatch):
     }
 
 
-def test_listing_overflow_gets_an_error_card_not_a_silent_drop(dev, nondev, monkeypatch):
-    monkeypatch.setattr(schema, "MAX_BUNDLES", 1)
-    cards = playbooks.list_bundles(dev.parent)
-    assert [c["id"] for c in cards] == [DEV, NONDEV]
-    assert cards[0]["ok"] is True
-    assert cards[1]["ok"] is False and "more than 1 entries" in cards[1]["error"]
-
-
 def test_runbook_requires_connections_must_be_declared(dev):
     _edit(
         dev / "runbooks" / "audit.md", 'connections = ["forge"]\n+++', 'connections = ["mail"]\n+++'

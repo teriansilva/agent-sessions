@@ -277,7 +277,7 @@ const FACTS = [
   { ...ROOMS[0], members: 2, allowed: true },
   { ...ROOMS[1], members: 6, allowed: true },
   { ...ROOMS[2], members: 14, allowed: true },
-  { ...ROOMS[3], members: 3, unavailable: "encrypted, which isn’t supported yet", allowed: true },
+  { ...ROOMS[3], members: 3, unavailable: "encrypted, and the bot needs a session of its own for that: sign the bot in", allowed: true },
 ];
 
 /** WCAG contrast of a text element against the first opaque background behind it. */
@@ -331,11 +331,11 @@ test("Matrix: Only me is the default, and a room goes on only after the people l
   expect(srv.roomReads).toBe(0);
 
   await audience(n, "A room").check();
-  await expect(roomCard(n, "#ops:example.org")).toContainText("6 people · not encrypted");
-  await expect(roomCard(n, "Marcus")).toContainText("2 people · not encrypted");
+  await expect(roomCard(n, "#ops:example.org")).toContainText("6 people");
+  await expect(roomCard(n, "Marcus")).toContainText("2 people");
   // An encrypted room and one the bot has left are shown with the reason, and can't be picked.
   await expect(roomCard(n, "#family:example.org")).toContainText(
-    "3 people · encrypted, which isn’t supported yet, so it can’t be used",
+    "3 people · encrypted, and the bot needs a session of its own for that: sign the bot in, so it can’t be used",
   );
   await expect(roomCard(n, "#family:example.org").getByRole("radio")).toBeDisabled();
   await expect(roomCard(n, "#old:example.org")).toContainText("the bot isn’t in this room any more");
@@ -434,7 +434,7 @@ test("Matrix: a room that changed since the page read it is refused in the serve
   expect(srv.inst.notify.enabled).toBe(false);
   // The page reads the rooms again by itself, drops the old tick and asks about the new count.
   await expect.poll(() => srv.roomReads).toBe(reads + 1);
-  await expect(roomCard(n, "#ops:example.org")).toContainText("7 people · not encrypted");
+  await expect(roomCard(n, "#ops:example.org")).toContainText("7 people");
   const again = n.getByRole("checkbox", { name: /7 people in #ops:example.org will read/ });
   await expect(again).not.toBeChecked();
   await expect(n.getByTestId("connector-notify-save")).toBeDisabled();
@@ -453,7 +453,7 @@ test("Matrix: the rooms can be read again at any time", async ({ page }) => {
   await expect(roomCard(n, "#ops:example.org")).toContainText("6 people");
   srv.rooms = FACTS.map((f) => (f.id === "!ops:example.org" ? { ...f, members: 9 } : f));
   await n.getByTestId("connector-notify-rooms-refresh").click();
-  await expect(roomCard(n, "#ops:example.org")).toContainText("9 people · not encrypted");
+  await expect(roomCard(n, "#ops:example.org")).toContainText("9 people");
 });
 
 test("Matrix: rooms that can't be read can't be picked, and can be read again", async ({ page }) => {
@@ -472,7 +472,7 @@ test("Matrix: rooms that can't be read can't be picked, and can be read again", 
   await checks(page, n);
   srv.rooms = FACTS;
   await n.getByRole("button", { name: "Read the rooms again" }).click();
-  await expect(roomCard(n, "#ops:example.org")).toContainText("6 people · not encrypted");
+  await expect(roomCard(n, "#ops:example.org")).toContainText("6 people");
   await expect(n.getByTestId("connector-notify-room-confirm")).toBeVisible();
 });
 

@@ -337,7 +337,9 @@ export function differences(
   paths.add(asIs("README.md"));
   function source(d: Draft, path: string): string {
     const file = d.files[path];
-    if (file === undefined) return t("playbookEditor.draft.absent");
+    // A workflow removed from the draft: its raw file still belongs to the loaded revision.
+    const removed = path.startsWith("flows/") && !(path in d.documents);
+    if (file === undefined || removed) return t("playbookEditor.draft.absent");
     if (typeof file === "string") return file;
     if ("toml" in file) return JSON.stringify(file.toml, null, 2);
     const bytes = Uint8Array.from(atob(file.base64), (char) =>

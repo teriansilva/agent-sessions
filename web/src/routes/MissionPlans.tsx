@@ -121,6 +121,7 @@ function List() {
       )}
       {(data || error) && (
         <LibraryGrid
+          list={`${show}\n${search}`}
           testId="mission-plan-grid"
           onImport={show === "archived" ? undefined : importer.open}
           importHint={t("missionPlans.list.importHint")}
