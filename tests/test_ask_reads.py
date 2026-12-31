@@ -620,3 +620,32 @@ def test_a_usage_question_settles_and_stores_no_figures(app, ai, usage, monkeypa
         if p.is_file() and p.suffix == ".json":
             assert "resets_in_hours" not in p.read_text()
     assert os.path.exists(ask_store.root() / f"{cid}.jsonl")
+
+
+def test_hq_lists_an_agent_that_can_start_before_its_first_session(monkeypatch):
+    """#2487: presence is the session store, so a fresh install's API client has none yet. HQ
+    names it all the same, once, in roster order; one that can't start stays out."""
+    from agent_sessions.engines import registry
+
+    first, second, third = [p for p in registry.all_providers() if registry.is_agent(p)][:3]
+    monkeypatch.setattr(registry, "present_providers", lambda: [second])
+    monkeypatch.setattr(registry, "can_start", lambda p: p in (first, second))
+    ids = [p.engine_id for p in registry.offered_providers()]
+    assert ids == [first.engine_id, second.engine_id] and third.engine_id not in ids
+
+
+@pytest.mark.parametrize("named", [None, "gone", "here"])
+def test_a_default_agent_that_cannot_start_is_refused_with_the_reason(monkeypatch, named):
+    from agent_sessions import ask_orchestrator, prefs
+
+    monkeypatch.setattr(prefs, "get_agent_defaults", lambda: {"default_engine": named})
+    rows = [{"id": "here", "name": "Codex", "why_not": "it is not signed in"}]
+    said = ask_orchestrator._default_agent_problem(rows)
+    assert (
+        said
+        == {
+            None: "no default agent is set in Settings → Agents",
+            "gone": "the default agent is not installed here",
+            "here": "the default agent, Codex, can't start: it is not signed in",
+        }[named]
+    )

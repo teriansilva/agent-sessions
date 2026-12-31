@@ -298,7 +298,7 @@ fails on an entry here that no longer exists. So a new capability can't skip the
 | Share bundles: export skills / playbooks to a file; import a file through a preview (#1714) | GET /api/share/catalog, …/imports, POST /api/share/export, …/import/preview, …/import | n/a (a file downloaded to and uploaded from this browser; HQ never moves files) |
 | Automations: list, detail | GET /api/automations, /api/automations/{aid} | have (`list_automations`, `automation_detail`, #1611) |
 | Automations: runs, run detail, origins, the automation as a flow (#2981) | GET /api/automations/{aid}/runs, …/runs/{run_id}, …/origins, …/{aid}/flow | P4 R |
-| Automations: create, edit | POST /api/automations, PATCH /api/automations/{aid} | have (`propose_library`: saved off; an enabled one's widening edit is a consent card; never bypass on or auto-choose, #1611) |
+| Automations: create, edit | POST /api/automations, PATCH /api/automations/{aid} | have (`propose_library`: saved off; an enabled one's widening edit is a consent card; a session it starts follows the permission default, #2487; never auto-choose, #1611) |
 | Automations: duplicate, delete | POST/DELETE /api/automations* | P4 W |
 | Actions (#2248): the gallery — every action automations can take, what it needs and how many use it (read-only) | GET /api/actions | P4 R (HQ's action tools are #2248 P4) |
 | Flows (#3010): the node catalog — every action, connection, tool, playbook, specialist, webhook and automation that can become a node, and why one can't be used now (read-only) | GET /api/flows/nodes | P4 R (HQ drafts flows from it in #2981 P2d) |

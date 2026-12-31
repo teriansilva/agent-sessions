@@ -2108,7 +2108,7 @@ async def act(
     tap's own claim and runner, minus the wait. ``grant`` is the turn's
     ``hq_authority.ActGrant``; ``record`` the acts-log fields of this turn (``tainted`` among them,
     D4). An operation runs through the catalog's route (`_run`); a session start through the
-    session card's launch (`ask_proposals.act_start`, an API card only, bypass off); a connector
+    session card's launch (`ask_proposals.act_start`); a connector
     message through the message card's send (`ask_messages.act_send`). Each kind re-checks the
     grant, on the entry's EFFECTIVE class derived again, immediately before each of its effects.
 
@@ -2314,6 +2314,10 @@ async def _route_call(
             return admit(now)
 
     drive = op.drive(row["target"], fields, row["facts"]) if op.drive is not None else None
+    if drive is not None:
+        # The permission mode ``admit`` judged the class by (#2487): the route lets an act into a
+        # session that skips prompts only when it was admitted as such.
+        drive = {**drive, "bypass": bool((now or {}).get("bypass"))}
     resp = await asgi_call.call(app, operator, method, path, body, act_admit=carried, drive=drive)
     if admit is not None and isinstance(resp.body, dict) and resp.body.get("act_refused") is True:
         # The route's own effect boundary refused the act's grant before any effect: nothing

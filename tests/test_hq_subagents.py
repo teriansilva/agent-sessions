@@ -231,10 +231,9 @@ def test_a_terminal_only_agent_is_never_a_subagent(live, ai, api_world, monkeypa
     assert ask_store.read_proposals(cid) == [] and api_world["starts"] == 0
 
 
-def test_spawn_never_starts_a_bypass_session(live, ai, api_world, monkeypatch):
-    """HQ's own start of a subagent never skips permission prompts, even where the project's
-    default preselects bypass for the Commander's tap (#2351): the act always starts with bypass
-    off. Only the Commander's own tap may turn it on."""
+def test_spawn_follows_the_permission_default(live, ai, api_world, monkeypatch):
+    """A subagent starts with the Commander's own permission setting, as every session does
+    (#2487), where they let HQ widen access; otherwise it asks."""
     from agent_sessions import prefs
 
     _set(**STARTS)

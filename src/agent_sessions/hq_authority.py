@@ -21,8 +21,9 @@ adds its class here ships.
 **The effective class** is the action's class when it runs (:func:`effective_class`): the catalog
 table for an operation, except where the action's own facts decide it (an automation run now is
 *external* when its approved scope reaches outside, *widens* when it starts a bypass session, and
-*external* when its scope can't be read); a session start is *starts*, or *widens* when the tap
-would turn permission bypass on; a connector message is *starts*; a drive send or adopt (#2397) is
+*external* when its scope can't be read); a session start is *starts*, or *widens* when it
+skips permission prompts (a terminal card by its starting value, an API start by the mode it is
+really given, #2487); a connector message is *starts*; a drive send or adopt (#2397) is
 *starts*, or *external* in a session that skips permission prompts. It is derived at staging, at the
 claim and at the effect boundary, so a change in between can only make the act ask.
 
@@ -230,7 +231,7 @@ CLASS_OF: dict[str, str] = {
 #: is its catalog entry's (`CLASS_OF`); a nudge (`send_nudge`) keeps its own authority (#1960) and
 #: never takes this path. The kinds' dynamic rule is `effective_class`.
 KIND_CLASS: dict[str, str | None] = {
-    "session": "starts",  # widens when the tap would turn permission bypass on
+    "session": "starts",  # widens when it skips permission prompts
     "message": "starts",  # a connector message, to anyone its account reaches (#2494)
     "operation": None,  # the catalog entry's class
     "nudge": None,  # its own authority (#1960), not this setting
@@ -279,11 +280,12 @@ def effective_class(row: dict, facts: dict | None = None) -> str:
             return class_of(op_id) if bypass is False else "external"
         return class_of(op_id)
     if kind == "session":
-        # A start the tap would make with permission bypass on (the card's starting value) is
-        # widens: HQ never starts it without a card (A1c). An API card never bypasses (#2014).
-        if row.get("runtime") != "api" and row.get("bypass_default") is not False:
-            return "widens"
-        return "starts"
+        # A start that skips permission prompts is widens. An API card says so once its start is
+        # given that mode (`ask_proposals.act_start`, #2487), so every later check of the same
+        # start asks for it too; a terminal card by its starting value.
+        if row.get("runtime") == "api":
+            return "widens" if row.get("bypass") is True else "starts"
+        return "widens" if row.get("bypass_default") is not False else "starts"
     if kind == "message":
         return "starts"
     if kind == "command":

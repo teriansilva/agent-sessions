@@ -531,8 +531,10 @@ def guard(key: str, binding: dict, *, act_admit=None, attended: bool = False):
     grant (``act_admit``, an HQ act's; absent on a tap) run inside `session_input.admit_native`,
     where withdrawals commit; the worker re-checks the tokens it returns at its claim.
     ``attended``: the Commander tapped the card (their own decision may go into a session that
-    skips permission prompts, as their typed message may); an act is never attended, so the
-    native runtime refuses it in such a session at its own boundary too. Returns ``(guard,
+    skips permission prompts, as their typed message may), or HQ's act was admitted for such a
+    session (#2487: the binding's ``bypass`` fact, whose class ``act_admit`` asks again here). An
+    act bound to a session that asked is not attended, so one that began skipping since is refused
+    by the native runtime at its own boundary too. Returns ``(guard,
     refused)``: ``refused["grant"]`` names a refusal by the act's grant (the card returns to the
     Commander), else the refusal was the driver's."""
     from . import mission_structured, session_input

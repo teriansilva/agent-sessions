@@ -274,6 +274,12 @@ def bypass_preselection(project: Project) -> bool | None:
     return value if isinstance(value, bool) else None
 
 
+def engine_preselection(project: Project) -> str:
+    """The project's own agent (#1508), or ``""`` when it follows the global default. Read by a
+    session HQ starts when nobody named an agent (#2487), as the New session form starts from it."""
+    return str(project.launch_defaults.get("engine") or "")
+
+
 def model_preselection(project: Project, engine: str) -> dict:
     """The project's own model PRESELECTION for ``engine`` (#1508): ``{model}`` plus ``effort``
     when it sets one, while the project's own agent is ``engine``; else ``{}`` (the New session

@@ -168,7 +168,8 @@ def _refusal(cid: str, via: object, row: dict) -> str:
     if not applies(cid, via):
         return ""
     if row.get("kind") == "session":
-        # An API start never skips prompts; a terminal one says so on its entry.
+        # The mode it is really given (`ask_proposals.act_start`, #2487): an API start that would
+        # skip prompts is asked about with ``bypass`` on, is refused here, and starts asking.
         asks = row.get("runtime") == "api" or row.get("bypass_default") is False
         return "" if asks and row.get("bypass") is not True else PROMPTS_REASON
     if row.get("kind") != "operation" or row.get("op") not in _OPS:

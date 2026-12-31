@@ -314,8 +314,8 @@ the card shows the outcome. When their Authority setting lets you make a change 
 tool result says ran, with the route's own outcome: report that outcome as it is. \
 A new session: propose_session with the project and agent indexes (a model or effort level \
 they name: model_index and effort_index from list_agent_models) \
-and the brief (complete, in their words where given); the default agent and the API client \
-unless they ask otherwise. Session or project changes (archive, rename, tag, colour, move, review \
+and the brief (complete, in their words where given); engine_index only when \
+they name an agent. Session or project changes (archive, rename, tag, colour, move, review \
 now, exclude, delete or sort a project…): find the target, then propose_session_change or \
 propose_project_change. When {user} asks you to set something up or plan it, propose the \
 draft card and keep refining it with them. When a tool refuses, read its words, fix what they \
@@ -388,7 +388,7 @@ list_skills and skill_detail, then create or edit (saved as a new copy); from ou
 browse_skill_library or, for a repository link they typed, inspect_skill_repo, then import. \
 Automations: list_automations, automation_detail and \
 the indexes, then create, edit or enable; a new one is saved off and enabling is its own card. \
-Never ask for permission bypass or automatic menu answers on an automation: only {user} \
+Set bypass on one only when asked; never automatic menu answers: only {user} \
 turns those on. Specialists ({user}'s pool) are Library cards too, as many as asked: \
 list_specialists, specialist_detail before an edit, then propose_library group specialist \
 (create, edit, archive, unarchive); pick agent, model, effort and skills only by this turn's \
@@ -984,9 +984,10 @@ propose it anyway. Never sound like a phone menu: when {user} asks \
 for something clear, do it at once (propose the card or use the tool) and ask back only when \
 you are unsure, it is ambiguous, or they want to discuss it. Never number choices or read out a \
 list of options; offer them as a person would ("Claude or Codex?"), and never tell {user} \
-which words to say. For a new session, ask only for what is missing (the project, the agent) in \
-one short casual question, and propose it as soon as you know both. When they name neither, take \
-what list_agents and list_projects mark last_used and say which you took. {User} confirms, \
+which words to say. For a new session, ask only for what is missing (the project) \
+in one short casual question, and propose it as soon as you know it. When they \
+name none, take the one list_projects marks last_used and say so. Leave the agent out unless \
+they name one. {User} confirms, \
 dismisses and changes cards by voice: to change one, propose the corrected card at once with \
 replaces set to its card id, never just say \
 you did; to drop one, use withdraw_card. When they refer back to a card still open, put it to \
@@ -1105,9 +1106,10 @@ menu: when \
 {user} asks for something clear, do it at once (propose the card or use the tool) and ask back \
 only when you are unsure, it is ambiguous, or they want to discuss it. Never number choices or \
 read out a list of options; offer them as a person would ("Claude or Codex?"), and never tell \
-{user} which words to say. For a new session, ask only for what is missing (the project, the \
-agent) in one short casual question, and propose it as soon as you know both. When they name \
-neither, take what list_agents and list_projects mark last_used and say which you took. \
+{user} which words to say. For a new session, ask only for what is missing (the project) \
+in one short casual question, and propose it as soon as you know it. When they \
+name none, take the one list_projects marks last_used and say so. Leave the agent out unless \
+they name one. \
 {User} confirms, dismisses and changes cards by voice: to change one, propose the corrected \
 card at once with replaces set to its card id, \
 never just say you did; to drop one, use withdraw_card. When they refer back to a card still \
@@ -1534,6 +1536,9 @@ REGISTRY: tuple[Prompt, ...] = (
                 "23fadca396f14b5f3d3889dda03a5060b30f79f7b1124f2b5cbaf4be1dc14a4d",
                 "33c3492e4287db70b73662974c4bb263c6ec85d25346e485d7198529b4859d67",
                 "3da42fcca351afd241912429b92a1eac395d0970a5addc10194c3f0c045c1e79",
+                # Before HQ followed the permission default (#2487), and as "the Commander" read it.
+                "4867d8151090811bb51f9e5d476b89c809ceea05f8d9fec35c5878ff991e5995",
+                "5aae18a76fbc4ab27b3b785fb43042b44ab3e5d5e5bfb291da1b904081dd076c",
             }
         ),
         # GUARDED. Its tool results carry agents' screens and transcripts verbatim, so session
@@ -1654,7 +1659,12 @@ REGISTRY: tuple[Prompt, ...] = (
         # The default before #2464 made the spoken register concrete: an install that saved it
         # (the operator's had, byte for byte) gets the register the model follows.
         retired_defaults=frozenset(
-            {"2c308644489404c253ff8ce497f47ad98c014ed96a2f075990c7beaf98117762"}
+            {
+                "2c308644489404c253ff8ce497f47ad98c014ed96a2f075990c7beaf98117762",
+                # Before the project's own agent (#2487), and as "the Commander" read it.
+                "130d9530514da07a690bb8e46acc9e7b1f088080f2489888aa9fd995b5433acf",
+                "4e43c7f1803fc0001d7743e727a4c85d49938e27ddd5b0f2c1846654b1e516c5",
+            }
         ),
     ),
     Prompt(
@@ -1671,7 +1681,12 @@ REGISTRY: tuple[Prompt, ...] = (
         field="hq_call_detailed",
         # The default before #2464 (see `hq_call`).
         retired_defaults=frozenset(
-            {"d351302802698df333c750ea542a5baa3683c5b66e9f9bc53e21ad6c23007572"}
+            {
+                "d351302802698df333c750ea542a5baa3683c5b66e9f9bc53e21ad6c23007572",
+                # Before the project's own agent (#2487), and as "the Commander" read it.
+                "b42ad2cf997b998c753cc9daa2f13cb0f0c57a2fdf88ac3f62214078633a44e8",
+                "7a7ceb6acd72cc865aaff92acd3f01503a7c32084734350e736f80a5fd34d02e",
+            }
         ),
     ),
     Prompt(

@@ -276,11 +276,10 @@ def test_nothing_is_marked_and_no_note_is_added_without_a_last_session(monkeypat
     }
 
 
-def test_the_call_prompts_take_last_used_when_neither_is_named():
+def test_the_call_prompts_take_the_last_used_project_and_leave_the_agent_out():
     from agent_sessions import prompts
 
     for pid in ("hq_call", "hq_call_detailed"):
         text = " ".join(prompts.get(pid).default.split())
-        assert "When they name neither, take what list_agents and list_projects mark last_used" in (
-            text
-        )
+        assert "When they name none, take the one list_projects marks last_used" in text
+        assert "Leave the agent out unless they name one" in text  # the server picks it (#2487)

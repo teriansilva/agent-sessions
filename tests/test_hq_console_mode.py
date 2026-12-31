@@ -281,7 +281,7 @@ def test_a_terminal_start_acts_only_in_console_mode_with_the_cards_own_setting(m
     assert seen == [(reg, True)], "the tap's own starting permission setting"
     api = {"id": "p", "runtime": "api", "bypass_default": True}
     asyncio.run(ask_proposals.act_start(CID, api, 3, act, registry=reg))
-    assert seen[-1] == (None, False), "an API start never bypasses"
+    assert seen[-1] == (None, True), "an API start follows the permission default (#2487)"
 
 
 # ---- through a turn ------------------------------------------------------------------------------

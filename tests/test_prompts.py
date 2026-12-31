@@ -218,7 +218,7 @@ EXPECTED_DEFAULT_SHA = {
     # then the outside skill library (browse_skill_library).
     # Then logins on request: HQ looks up, resets or makes one the operator asked for.
     # #2909: the web paragraph (web_open when HQ has it, a research specialist otherwise).
-    "ask_orchestrator": "4867d8151090811b",
+    "ask_orchestrator": "a9c736a586f21826",
     # #2028: HQ's question router; #2249 adds the `manual` route.
     "ask_route": "3eb2569622bc8ae7",  # #2551 W1: {product}
     "ask_manual": "e31f307d697939a4",  # #2249 + #2551 W1
@@ -236,8 +236,8 @@ EXPECTED_DEFAULT_SHA = {
     "hq_persona_southamerica_woman": "be46be612426efce",
     "hq_persona_southamerica_man": "cd7400efbf2a1f90",
     "hq_persona_romania_woman": "1e63d372abd9b2f2",
-    "hq_call": "130d9530514da07a",  # #1397 … #2389; astra; #2464 the register; #2496
-    "hq_call_detailed": "b42ad2cf997b998c",  # #1397 … #2342; astra; #2464; #2496
+    "hq_call": "3bea6c170cdbc6e6",  # #1397 … #2389; astra; #2464 the register; #2496
+    "hq_call_detailed": "f8a977098ccc86ef",  # #1397 … #2342; astra; #2464; #2496
     "hq_call_end": "0b7d6c7b7295cac0",  # #1668: on a call, do the words and HQ's answer end it?
     "hq_turn_notes": "318b019d9e5857c8",  # #2136: what HQ read becomes its notes
     "hq_turn_watch": "612f6ea6bee6de3c",  # #2136: is this HQ turn getting anywhere?
@@ -424,7 +424,7 @@ def test_hq_prompt_keeps_its_safety_core():
         "Never ask for a secret's value in the chat",
         "if one is pasted, do not repeat or use it",
         "say it widens access",
-        "Never ask for permission bypass or automatic menu answers on an automation",
+        "Set bypass on one only when asked; never automatic menu answers",
         "so never say it is done; the card shows the outcome",
         "You cannot approve or start missions",
         "which you cannot do",
@@ -490,7 +490,9 @@ def test_the_hq_prompts_retired_default_is_the_pre_rewrite_text():
         "aba68b849f030a03",  # ... and as "the Commander" read it
         "1f12b8710776c13a",  # before HQ opened websites itself (#2909)
         "26347eef9f2a3e74",  # ... and as "the Commander" read it
-        "5aae18a76fbc4ab2",  # this default as "the Commander" read it (derived, #2551 W4)
+        "4867d8151090811b",  # before HQ followed the permission default (#2487)
+        "5aae18a76fbc4ab2",  # ... and as "the Commander" read it
+        "7d751b3bbc754071",  # this default as "the Commander" read it (derived, #2551 W4)
     }
 
 

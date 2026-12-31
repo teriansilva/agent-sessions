@@ -930,7 +930,7 @@ async def _start_locked(
     by_hq: dict = {}
     if act is not None:
         # The last check before the claim, after the awaits (#2391): nothing is written on a no.
-        why = act.admits(row)
+        why = act.admits({**row, "bypass": bool(bypass)})
         if why:
             raise hq_acts.Waits(why)
         by_hq = {"decided_by": "hq", "authority_rev": act.revision}
@@ -993,14 +993,38 @@ def _back_to_pending(cid: str, pid: str, reason: str, notice: str = "") -> dict 
     )
 
 
+def permission_facts(row: dict) -> dict:
+    """Whether the session HQ just started asks before it acts, and why when the Commander's
+    setting is to skip prompts but it asks (#2487): said to HQ, so a setting is never dropped
+    silently. Blocking."""
+    if row.get("bypass") is True:
+        return {"skips_permission_prompts": True}
+    out: dict = {"skips_permission_prompts": False}
+    if row.get("bypass_default"):
+        why = str(row.get("guarded_why") or "it may not skip them now")
+        out["permission_note"] = (
+            "The default is to skip permission prompts, but this session asks before it acts: "
+            f"{why}. Say so."
+        )
+    elif not _can_bypass_safe(row.get("engine")) and bypass_default(
+        str(row.get("project_id") or "")
+    ):
+        out["permission_note"] = (
+            "The default is to skip permission prompts, but this agent can't skip them, so "
+            "this session asks before it acts. Say so."
+        )
+    return out
+
+
 async def act_start(cid: str, row: dict, fd: int, act, registry=None) -> asyncio.Task | dict:
-    """HQ starts a session card itself (#2391): the card's own start (`_start_locked`) with
-    permission bypass OFF, for an API card only. A terminal card stays a card (#1613 D17: no new
-    unattended starts for terminals), and so does a start the tap would make with bypass on (it
-    is *widens*, `hq_authority.effective_class`). In console mode (#2768 N1) a terminal card
-    starts too, exactly as the tap would start it: its starting permission setting, the launch's
-    own fence, the grant asked again inside it (`_launch`). Returns the launch task (it owns
-    ``fd``), or the entry settled stale; raises ``hq_acts.Waits`` when it stays a card."""
+    """HQ starts a session card itself (#2391): the card's own start (`_start_locked`), with the
+    permission setting the card starts from (#2487: the project's own, else the Commander's
+    default), as the tap would. Skipping prompts is *widens*; where the Commander's Authority
+    keeps that class on a card, an API session starts asking instead, and HQ says so
+    (`permission_facts`). Outside console mode (#2768 N1) a terminal card stays a card (#1613
+    D17: no new unattended starts for terminals). The grant is asked again at every boundary, on
+    the class of the mode chosen here. Returns the launch task (it owns ``fd``), or the entry
+    settled stale; raises ``hq_acts.Waits`` when it stays a card."""
     from . import hq_acts
 
     terminal = row.get("runtime") != "api"
@@ -1010,7 +1034,12 @@ async def act_start(cid: str, row: dict, fd: int, act, registry=None) -> asyncio
         )
     if terminal and registry is None:
         raise hq_acts.Waits("the session runner isn't available in this process")
-    bypass = bool(row.get("bypass_default")) if terminal else False
+    bypass = bool(row.get("bypass_default"))
+    if bypass and not terminal:
+        why = await asyncio.to_thread(act.admits, {**row, "bypass": True})
+        bypass = not why
+        if why != str(row.get("guarded_why") or ""):
+            await asyncio.to_thread(_update, cid, row["id"], guarded_why=why)
     status, out, task = await _start_locked(
         cid, row, fd, registry if terminal else None, bypass, act=act
     )
@@ -1214,7 +1243,7 @@ async def _launch_api(cid: str, row: dict, fd: int, registry, act=None) -> None:
             scope_refusal()
             or (
                 DEFAULT_CHANGED
-                if act is None
+                if (act is None or row["bypass"])
                 and not fenced["admitted"]
                 and _row_default(row) != row["bypass_default"]
                 else ""
@@ -1347,6 +1376,11 @@ async def _launch_api(cid: str, row: dict, fd: int, registry, act=None) -> None:
                 notice="default_changed",
                 copies=None,
             )
+            if act is not None:
+                await asyncio.to_thread(
+                    act.settled, pid, cid, op=ACT_OP, label=ACT_LABEL,
+                    title=str(row.get("project") or ""), state=PENDING, outcome=DEFAULT_CHANGED,
+                )  # fmt: skip
             return
         if outcome.get("state") == PENDING:
             await asyncio.to_thread(_back_to_pending, cid, pid, outcome["reason"], notice)

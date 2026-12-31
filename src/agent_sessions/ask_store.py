@@ -2064,6 +2064,10 @@ def _admit_by_hq(e: dict, out: dict) -> None:
             out["authority_rev"] = rev
         if e.get("act_mode") == "console":
             out["act_mode"] = "console"  # #2768: it ran in console mode
+    why = e.get("guarded_why")
+    if isinstance(why, str) and why:
+        # Why a session HQ started asks although the setting is to skip prompts (#2487).
+        out["guarded_why"] = shown_text(why, 400)
 
 
 def _admit_message(e: dict, pid: str, tid: str, secrets: list[str]) -> dict:

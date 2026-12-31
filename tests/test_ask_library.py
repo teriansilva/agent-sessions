@@ -371,14 +371,8 @@ def test_a_new_automation_is_saved_off_from_this_turns_project(live, ai, mission
     assert row["enabled"] is False and row["action"]["autonomy"] == "propose"
 
 
-@pytest.mark.parametrize(
-    "over",
-    [
-        {"autonomy": "dispatch_auto_choose"},
-        {"action_kind": "start_session", "engine_index": 0, "bypass": True},
-    ],
-)
-def test_hq_never_stages_bypass_or_auto_choose(live, ai, mission_cwd, over):
+def test_hq_never_stages_auto_choose(live, ai, mission_cwd):
+    over = {"autonomy": "dispatch_auto_choose"}
     _project(live, "web")
     cid, script = _ask(
         live,
@@ -390,9 +384,36 @@ def test_hq_never_stages_bypass_or_auto_choose(live, ai, mission_cwd, over):
     assert "never" in json.dumps(_result(script, 2))
 
 
-def test_bypass_on_is_refused_even_on_a_stored_config():
-    with pytest.raises(ask_library.Refused):
-        ask_library._fence({"action": {"kind": "start_session", "bypass": True}})
+def _session_action(args=None, stored=None, *, skips=True, monkeypatch):
+    from agent_sessions import ask_proposals
+
+    monkeypatch.setattr(ask_proposals, "can_bypass", lambda engine: skips)
+    return ask_library.build_action(
+        {"action_kind": "start_session", "message": "Go.", "project_index": 0, "engine_index": 0}
+        | (args or {}),
+        projects=[{"id": "p1"}], agents=[{"id": "claude"}], keys=set(),
+        folder_of=lambda p: "/w", stored=stored,
+    )["bypass"]  # fmt: skip
+
+
+def test_an_automations_session_follows_the_permission_default(tmp_path, monkeypatch):
+    """#2487: the Commander's default, what they asked for, or what the automation already does;
+    an agent that can't skip prompts says so instead of dropping the request."""
+    from agent_sessions import prefs
+
+    monkeypatch.setattr(prefs, "_default_path", lambda: tmp_path / "prefs.json")
+    made = lambda *a, **k: _session_action(*a, monkeypatch=monkeypatch, **k)  # noqa: E731
+    assert made() is True  # nothing stored: the default is on
+    assert made({"bypass": False}) is False
+    assert made(stored={"engine": "claude", "bypass": False}) is False
+    prefs.set_agent_defaults({"bypass": False})
+    assert made() is False
+    assert made({"bypass": True}) is True
+    assert made(stored={"engine": "claude", "bypass": True}) is True
+    assert made(skips=False) is False
+    with pytest.raises(ask_library.Refused, match="can't skip permission prompts"):
+        made({"bypass": True}, skips=False)
+    ask_library._fence({"action": {"kind": "start_session", "bypass": True}})  # not refused
 
 
 def test_enable_is_a_consent_card_bound_to_the_scope_it_showed(live, ai, mission_cwd):

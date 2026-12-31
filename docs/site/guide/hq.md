@@ -301,10 +301,12 @@ there and leaves it open on a wide screen. A `/hq` link, or an old `/ask` one, o
     longer lists. Ask for "the agent's own default" to start without either. A terminal session
     takes a model but no effort level. If the agent no longer offers the model when you tap,
     nothing starts and the card says why.
-  - **An API session HQ starts always asks before it acts**: its card has no permission-bypass
-    switch.
-  - **Permission bypass** is a switch on a terminal session's card. It starts at the default from
-    your new-session form; *On* means the agent runs commands and edits files without asking you
+  - **The agent** is the one you name. If you name none, HQ uses the project's own agent, else your
+    default agent. If the project's agent can't start right now, HQ says so.
+  - **Permission bypass** follows your setting: the project's own, else your default for new
+    sessions. A session HQ starts by itself gets the same setting, and HQ says when it had to
+    start one that asks. On a card it is a switch, for every agent that can skip prompts; *On*
+    means the agent runs commands and edits files without asking you
     first. What the card shows when you tap is what the session gets.
   - If that default changed after the card appeared, the card asks you to check the switch and
     tap again, and nothing starts.
@@ -339,7 +341,7 @@ there and leaves it open on a wide screen. A `/hq` link, or an old `/ask` one, o
   - Each change runs exactly as the same button in BattleLab would, with your own sign-in, so HQ
     can never do more than you can from the page.
   - Some things HQ never does, even if you ask: passwords, two-factor and keys; editing prompts;
-    switching on more autonomy or permission bypass (switching them off is fine); approving
+    switching on more autonomy (switching it off is fine); approving
     another pending decision for you; installing plugins.
 - HQ **does a request with several parts in one go**, in the order you gave. "Create the project
   Rentals, a Forgejo repo in it, then a playbook" is one request: HQ does each part, or puts up a

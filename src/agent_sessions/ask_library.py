@@ -21,9 +21,10 @@ words and never reaches a card.
 read tools returned; an automation's project, agent and session come from this turn's lists — the
 model never writes a project id, folder path, engine id or session key into a config.
 
-**HQ never widens permission or autonomy** (the #1558 never-list): a config with permission bypass
-on, or mission autonomy ``dispatch_auto_choose``, is refused at staging for create, edit and
-enable. The operator can still set either in the Library. The one exception is a library secret's
+**HQ never widens autonomy** (the #1558 never-list): mission autonomy ``dispatch_auto_choose`` is
+refused at staging for create, edit and enable; the operator can still set it in the Library. A
+session an automation starts follows the Commander's permission default (#2487,
+`_automation_bypass`), shown on the consent card. The one exception is a library secret's
 agent access (`ask_secrets`, #1786): the operator approved HQ PROPOSING `secret.access_on` (#1786,
 comment 113807) as a card they tap — never voice-confirmed, never automatic, stale when the bound
 projects change.
@@ -634,14 +635,8 @@ def _diff(before: dict, after: dict) -> list[dict]:
 
 
 def _fence(config: dict) -> None:
-    """HQ's own fence (#1558 never-list): no permission bypass, no auto-choose autonomy."""
+    """HQ's own fence (#1558 never-list): no auto-choose autonomy."""
     action = config.get("action") if isinstance(config.get("action"), dict) else {}
-    if action.get("bypass") is True:
-        raise Refused(
-            "refused: HQ never turns permission bypass on — the operator can, in the Library's "
-            "automation editor",
-            "never",
-        )
     if action.get("kind") == "start_mission" and action.get("autonomy") not in HQ_AUTONOMY:
         raise Refused(
             "refused: HQ never lets an automation answer the agents' menus by itself "
@@ -650,9 +645,34 @@ def _fence(config: dict) -> None:
         )
 
 
-def build_action(args: dict, *, projects, agents, keys, folder_of) -> dict:
+def _automation_bypass(args: dict, project_id: str, engine: str, stored: dict | None) -> bool:
+    """Whether a session an automation starts skips permission prompts (#2487): what was asked
+    for, else what the edited automation already does, else the setting a new session starts from
+    (`ask_proposals.bypass_default`). The consent card shows it. Blocking."""
+    from . import ask_proposals
+
+    asked = args.get("bypass")
+    if asked is not None and not isinstance(asked, bool):
+        raise Refused("bypass must be true or false")
+    if asked and not ask_proposals.can_bypass(engine):
+        raise Refused(
+            "refused: that agent can't skip permission prompts; pick another agent or leave "
+            "bypass out",
+            "not_available",
+        )
+    if asked is not None:
+        return asked
+    if stored and stored.get("engine") == engine and isinstance(stored.get("bypass"), bool):
+        return stored["bypass"]
+    return ask_proposals.bypass_default(project_id, engine=engine)
+
+
+def build_action(
+    args: dict, *, projects, agents, keys, folder_of, stored: dict | None = None
+) -> dict:
     """An automation's ``action`` from indexes and keys this turn returned, never model ids or
-    paths. ``folder_of(project)`` resolves a project's default folder server-side."""
+    paths. ``folder_of(project)`` resolves a project's default folder server-side. ``stored``: the
+    action an edit replaces. Blocking."""
     kind = args.get("action_kind")
     message = args.get("message")
     if not isinstance(message, str) or not message.strip():
@@ -687,8 +707,6 @@ def build_action(args: dict, *, projects, agents, keys, folder_of) -> dict:
             "autonomy": autonomy,
         }
     if kind == "start_session":
-        if args.get("bypass") is True:
-            raise Refused("refused: HQ never turns permission bypass on", "never")
         project = pick("project_index", projects, "list_projects")
         agent = pick("engine_index", agents, "list_agents")
         folder = folder_of(project)
@@ -700,7 +718,7 @@ def build_action(args: dict, *, projects, agents, keys, folder_of) -> dict:
             "kind": kind,
             "engine": agent["id"],
             "folder": folder,
-            "bypass": False,
+            "bypass": _automation_bypass(args, project["id"], agent["id"], stored),
             "message": {"text": message},
         }
     if kind == "send_to_session":
@@ -1332,7 +1350,7 @@ async def prepare(
         config = {
             "name": args.get("name"),
             "trigger": args.get("trigger"),
-            "action": build_action(args, **lists),
+            "action": await asyncio.to_thread(build_action, args, **lists),
             **({"policy": args["policy"]} if args.get("policy") is not None else {}),
         }
         config = await asyncio.to_thread(check_config, config)
@@ -1388,7 +1406,9 @@ async def prepare(
         if args.get(k) is not None:
             body[k] = args[k]
     if args.get("action_kind") is not None:
-        body["action"] = build_action(args, **lists)
+        body["action"] = await asyncio.to_thread(
+            build_action, args, **lists, stored=stored.get("action")
+        )
     if not body:
         raise Refused("an edit names what changes: name, trigger, policy or the action")
     config, lines, digest, widened = await asyncio.to_thread(widening, stored, body)

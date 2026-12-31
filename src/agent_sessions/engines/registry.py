@@ -758,6 +758,19 @@ def present_providers() -> list[base.EngineProvider]:
     return [p for p in current().providers if p.is_present()]
 
 
+def offered_providers() -> list[base.EngineProvider]:
+    """Providers HQ may name (#2487), in roster order: the present ones, plus any that can start a
+    session although none was ever saved here. Presence is the session store, so a fresh install's
+    API client would otherwise stay unknown to HQ while the New session form starts it. Blocking."""
+    present = present_providers()
+    known = {p.engine_id for p in present}
+    extra = [p for p in current().providers if p.engine_id not in known and can_start(p)]
+    if not extra:
+        return present
+    order = {p.engine_id: i for i, p in enumerate(current().providers)}
+    return sorted([*present, *extra], key=lambda p: order.get(p.engine_id, len(order)))
+
+
 def get(engine_id: str) -> base.EngineProvider | None:
     return current().by_id.get(engine_id)
 

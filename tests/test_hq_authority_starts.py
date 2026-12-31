@@ -77,7 +77,10 @@ def test_the_class_table_is_pinned_against_every_proposal_kind():
 @pytest.mark.parametrize(
     "row, klass",
     [
+        # An API start is what it was given (#2487): undecided or asking, starts; skipping, widens.
         ({"kind": "session", "runtime": "api", "bypass_default": True}, "starts"),
+        ({"kind": "session", "runtime": "api", "bypass_default": True, "bypass": True}, "widens"),
+        ({"kind": "session", "runtime": "api", "bypass_default": True, "bypass": False}, "starts"),
         ({"kind": "session", "runtime": "api", "bypass_default": False}, "starts"),
         ({"kind": "session", "bypass_default": False}, "starts"),
         ({"kind": "session", "bypass_default": True}, "widens"),  # the tap would bypass
@@ -189,11 +192,12 @@ def api_world(world, monkeypatch):
     before the create and before the first turn, as the real one does, and records both."""
     monkeypatch.setattr(ask_proposals, "is_api", lambda engine: True)
     monkeypatch.setattr(ask_proposals, "start_state", lambda engine: (True, ""))
-    world.update(created=[], turns=[], contained=[], before_create=None, before_turn=None,
-                 slow=0.0, starts=0)  # fmt: skip
+    world.update(created=[], bypass=[], turns=[], contained=[], before_create=None,
+                 before_turn=None, slow=0.0, starts=0)  # fmt: skip
 
-    async def hq_start(*, proposal_id, engine, cwd, brief, on_key, check, **_kw):
+    async def hq_start(*, proposal_id, engine, cwd, brief, on_key, check, **kw):
         world["starts"] += 1
+        world["bypass"].append(kw["bypass"])
         session_id, _brief_id = mission_structured.hq_ids(proposal_id)
         out = headless_dispatch.Dispatch(
             key=f"{engine}:{session_id}", engine=engine, native=session_id, cwd=cwd
@@ -283,6 +287,97 @@ def test_under_ask_a_start_stays_a_card_and_nothing_starts(live, ai, api_world):
     assert card["state"] == "pending" and "decided_by" not in card
     assert card["reason"] == got["why_not"]
     assert api_world["starts"] == 0 and hq_acts.recent() == []
+
+
+@pytest.mark.parametrize("own_ok", [True, False])
+def test_no_agent_named_uses_the_projects_own_then_the_default(
+    live, ai, api_world, monkeypatch, own_ok
+):
+    """#2487: the project's own agent starts; one that can't start is not swapped in silence."""
+    from agent_sessions import ask_orchestrator
+
+    _set(**STARTS)
+    row = {"kind": "api", "why_not": "", "retiring": False, "preferred": True, "gone": False}
+    monkeypatch.setattr(ask_orchestrator, "_agent_rows", lambda: [
+        {**row, "index": 0, "id": "codex", "name": "Codex", "can_start": True, "default": True},
+        {**row, "index": 1, "id": "claude", "name": "Claude", "can_start": own_ok,
+         "default": False},
+    ])  # fmt: skip
+    pid = ask_orchestrator._project_rows()[0]["id"]
+    monkeypatch.setattr(ask_orchestrator, "_project_agents", lambda: {pid: "claude"})
+    script = ai(
+        call("list_projects", {}),
+        call("propose_session", {"project_index": 0, "brief": "Add Polish."}, cid="s"),
+        answer("Started."),
+    )
+    cid = live.new()
+    live.ask(cid, "start a session in api")
+    result = _session_result(script)
+    assert _entry(live, cid)["engine"] == ("claude" if own_ok else "codex"), result
+    assert ("agent_note" in result) is (not own_ok)
+    assert "agent_note" not in _entry(live, cid)
+
+
+def _mode(mode):
+    hq_authority.update({"revision": hq_authority.view()["revision"], "mode": mode})
+
+
+def _bypass_default_on(monkeypatch):
+    monkeypatch.setattr(ask_proposals, "can_bypass", lambda engine: True)
+    prefs.set_agent_defaults({"bypass": True})
+
+
+def test_an_api_start_follows_the_permission_default(live, ai, api_world, monkeypatch):
+    """#2487: the setting the Commander made is what a session HQ starts gets, and HQ says it."""
+    _set(**STARTS)
+    _mode("console")
+    _bypass_default_on(monkeypatch)
+    script = _start_turn(ai)
+    cid = live.new()
+    live.ask(cid, "start a session in api")
+    result = _session_result(script)
+    assert result.get("ran") == "started" and result["skips_permission_prompts"] is True, result
+    entry = _entry(live, cid)
+    assert entry["bypass"] is True and entry["decided_by"] == "hq"
+    assert api_world["bypass"] == [True]
+
+
+def test_where_widening_asks_the_start_asks_too_and_hq_says_why(live, ai, api_world, monkeypatch):
+    _set(**STARTS)  # widens stays ask
+    _bypass_default_on(monkeypatch)
+    script = _start_turn(ai)
+    cid = live.new()
+    live.ask(cid, "start a session in api")
+    result = _session_result(script)
+    assert result.get("ran") == "started" and result["skips_permission_prompts"] is False
+    assert "asks before it acts: the Commander's Authority setting" in result["permission_note"]
+    assert _entry(live, cid)["bypass"] is False and api_world["bypass"] == [False]
+
+
+def test_a_default_switched_off_before_the_create_starts_nothing(live, ai, api_world, monkeypatch):
+    _set(**STARTS)
+    _mode("console")
+    _bypass_default_on(monkeypatch)
+    api_world["before_create"] = lambda: prefs.set_agent_defaults({"bypass": False})
+    _start_turn(ai)
+    cid = live.new()
+    live.ask(cid, "start a session in api")
+    entry = _entry(live, cid)
+    assert entry["state"] == "pending" and entry["bypass_default"] is False
+    assert api_world["created"] == []
+    states = [r["state"] for r in hq_acts._lines(hq_acts.path())]
+    assert states == ["deciding", "pending"]  # settled, not left deciding
+
+
+def test_widening_withdrawn_before_the_create_starts_nothing(live, ai, api_world, monkeypatch):
+    _set(**STARTS)
+    _mode("console")
+    _bypass_default_on(monkeypatch)
+    api_world["before_create"] = lambda: _mode("advanced")
+    _start_turn(ai)
+    cid = live.new()
+    live.ask(cid, "start a session in api")
+    assert _entry(live, cid)["state"] == "pending" and api_world["created"] == []
 
 
 def test_a_bypass_start_and_a_terminal_start_stay_cards(live, ai, api_world, monkeypatch):

@@ -189,6 +189,35 @@ async def test_bypass_on_an_api_card_that_cannot_skip_is_refused_and_nothing_sta
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("default", [True, False])
+async def test_a_session_hq_starts_itself_has_the_commanders_permission_setting(project, default):
+    """#2487, through the real create, switch and first turn: HQ starts the card itself, and the
+    session skips prompts exactly when the Commander's default says so."""
+    from agent_sessions import ask_operations, hq_authority
+
+    prefs.set_agent_defaults({"bypass": default})
+    hq_authority.update({"revision": hq_authority.view()["revision"], "mode": "console"})
+    cid, pid = _card(project, bypass_default=default)
+    how, row = await ask_operations.act(
+        cid,
+        pid,
+        operator=None,
+        app=None,
+        grant=hq_authority.ActGrant.now(),
+        record={"class": "starts", "turn_id": "t" * 8, "via": None, "tainted": False},
+    )
+    key, brief_id = _key(pid)
+    assert how == "ran" and row["state"] == ask_proposals.STARTED, (how, row)
+    assert row["decided_by"] == "hq" and row["bypass"] is default
+    snap = await runtime.snapshot(key)
+    assert bool(snap["bypass"]) is default
+    assert [t["turn_id"] for t in snap["turns"] if t.get("kind") != "agent"] == [brief_id]
+    assert _users(project).count(BRIEF) == 1
+    assert ask_proposals.permission_facts(row) == {"skips_permission_prompts": default}
+    await runtime.stop(key)
+
+
+@pytest.mark.anyio
 async def test_bypass_on_a_capable_api_card_creates_starts_and_briefs_once(project):
     """#2351: the operator confirmed bypass on a card whose adapter maps it — the session is
     created guarded, switched to skip prompts before the brief, and the brief is its ONE first

@@ -121,6 +121,10 @@ def test_only_filing_and_work_for_a_session_that_asks(cid, monkeypatch):
     assert why({"kind": "operation", "op": "session.send", "target": "x:1"})
 
     assert why({"kind": "session", "runtime": "api", "bypass_default": True}) == ""
+    # The mode it is given decides (#2487): one that would skip prompts is refused.
+    assert why(
+        {"kind": "session", "runtime": "api", "bypass_default": True, "bypass": True}
+    ) == prompts.for_model(hq_mail_limit.PROMPTS_REASON)
     assert why({"kind": "session", "bypass_default": False}) == ""
     assert why({"kind": "session", "bypass_default": True}) == prompts.for_model(
         hq_mail_limit.PROMPTS_REASON

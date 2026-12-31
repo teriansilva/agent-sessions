@@ -376,7 +376,10 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
                 raise api_error(422, "errors.structured.driveSendCardFiles")
         act_admit = request.scope.get(asgi_call.ACT_ADMIT)
         guard, refused = session_driver.guard(
-            key, drive, act_admit=act_admit, attended=act_admit is None
+            key,
+            drive,
+            act_admit=act_admit,
+            attended=act_admit is None or drive.get("bypass") is True,
         )
         note = await _owner_note(app, key)  # HQ sends on the owner's instruction
         # The Commander's standing rules ride with every turn HQ sends (#2729), read now.
@@ -401,7 +404,10 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             raise api_error(422, "errors.structured.driveInterruptCardId")
         act_admit = request.scope.get(asgi_call.ACT_ADMIT)
         guard, refused = session_driver.guard(
-            key, drive, act_admit=act_admit, attended=act_admit is None
+            key,
+            drive,
+            act_admit=act_admit,
+            attended=act_admit is None or drive.get("bypass") is True,
         )
         try:
             out = await structured_runtime.interrupt(
@@ -497,7 +503,8 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
 
         def admit() -> str:
             why = act_admit() if act_admit is not None else ""
-            if not why and act_admit is not None and session_driver.bypass_now(canon):
+            admitted = act_admit is None or drive.get("bypass") is True
+            if not why and not admitted and session_driver.bypass_now(canon):
                 # An act's adopt of a session that skips permission prompts is *external*.
                 raise session_driver.DriverError(
                     409,

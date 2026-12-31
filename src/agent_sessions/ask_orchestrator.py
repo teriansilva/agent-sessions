@@ -1955,6 +1955,7 @@ async def _spawn(turn: _Turn, args: dict) -> tuple[dict, dict]:
     full pool it is QUEUED, holding nothing, until a slot frees while this task waits."""
     H = hq_subagents
     entry, card = await _session_entry(turn, args, subagent=True)
+    entry.pop("agent_note", None)  # the handle names the agent it runs on
     t = H.task(turn.cid, turn.turn_id)
     try:
         h = t.new(entry=entry, card=card, title=entry["project"], agent=entry["agent"])
@@ -2578,6 +2579,9 @@ async def _list_projects(turn: _Turn, args: dict) -> tuple[dict, dict]:
         for pid, d in (await asyncio.to_thread(hq_routing.declarations)).items()
         if d["handles"]
     }
+    # The agent each project's sessions start on when none is named (#2487), by its shown name.
+    own = await asyncio.to_thread(_project_agents)
+    names = await asyncio.to_thread(ask_settings.agent_labels) if own else {}
     rows = [
         {
             "index": i,
@@ -2586,6 +2590,7 @@ async def _list_projects(turn: _Turn, args: dict) -> tuple[dict, dict]:
             "archived": p["archived"],
             "can_start_session": p["startable"],
             **({"handles": said[p["id"]]} if p["id"] in said else {}),
+            **({"agent": names[own[p["id"]]]} if own.get(p["id"]) in names else {}),
             **({"last_used": True} if last and p["id"] == last else {}),
         }
         for i, p in enumerate(options)
@@ -2635,7 +2640,7 @@ def _preferred_clients() -> tuple[set[str], str | None]:
 
     preferred: set[str] = set()
     fams: dict[str, str | None] = {}
-    for prov in registry.present_providers():
+    for prov in registry.offered_providers():
         fam = family.family_of(prov)
         if not fam or fam in fams:
             continue
@@ -2662,7 +2667,7 @@ def _agent_rows() -> list[dict]:
     labels = ask_settings.agent_labels()
     preferred, default = _preferred_clients()
     rows = []
-    for prov in registry.present_providers():
+    for prov in registry.offered_providers():
         if not registry.is_agent(prov):
             continue
         name = labels.get(prov.engine_id) or f"agent {len(rows) + 1}"
@@ -4149,6 +4154,61 @@ def _session_model(turn: _Turn, args: dict, agent: dict, specialist: dict | None
     return out
 
 
+def _project_agents() -> dict[str, str]:
+    """Each project's own agent (its session defaults, #1508) by project id: ``{id: engine id}``.
+    Unreadable reads as none. Blocking."""
+    from . import projects
+
+    try:
+        return {
+            e.id: own for e in projects.load().values() if (own := projects.engine_preselection(e))
+        }
+    except Exception:  # noqa: BLE001 — no readable preference: the operator's default agent
+        return {}
+
+
+def _default_agent_problem(rows: list[dict]) -> str:
+    """Why no default agent can start, for the refusal HQ passes on (#2487). Blocking."""
+    from . import prefs
+
+    named = prefs.get_agent_defaults().get("default_engine")
+    if not named:
+        return "no default agent is set in Settings → Agents"
+    row = next((r for r in rows if r["id"] == named), None)
+    if row is None:
+        return "the default agent is not installed here"
+    return f"the default agent, {row['name']}, can't start: {row['why_not'] or 'no reason given'}"
+
+
+async def _default_agent(turn: _Turn, project: dict) -> dict:
+    """The agent a session starts on when {user} named none (#2487): the project's own, else the
+    operator's default agent. One that can't start now is not swapped in silence: ``note`` says
+    so."""
+    if turn.agents is None:
+        await _list_agents(turn, {})
+    rows = [r for r in turn.agents or [] if not r.get("gone")]
+    own = (await asyncio.to_thread(_project_agents)).get(project["id"])
+    mine = next((r for r in rows if r["id"] == own), None) if own else None
+    if mine is not None and mine["can_start"]:
+        return dict(mine)
+    fallback = next((r for r in rows if r.get("default")), None)
+    if fallback is None:
+        why = await asyncio.to_thread(_default_agent_problem, rows)
+        raise _ToolRefused(
+            f"refused: {why}. "
+            + _m(
+                "Tell {user}, or name an agent (engine_index from list_agents) or a specialist "
+                "(specialist_index from list_specialists)"
+            ),
+            "bad_arguments",
+        )
+    out = dict(fallback)
+    if own:
+        name = mine["name"] if mine is not None else "the project's own agent"
+        out["note"] = f"{name} can't start right now, so this uses the default agent. Say so."
+    return out
+
+
 async def _session_entry(turn: _Turn, args: dict, *, subagent: bool = False) -> tuple[dict, dict]:
     """What a session card starts, validated from this turn's own lists (#1443 Phase 3a), shared
     by `propose_session` and `spawn` (#2398): ``(entry, card)`` without their ids. ``subagent``:
@@ -4183,12 +4243,9 @@ async def _session_entry(turn: _Turn, args: dict, *, subagent: bool = False) -> 
         agent = {"id": specialist["engine"], "name": specialist["agent"]}
     else:
         if args.get("engine_index") is None:
-            raise _ToolRefused(
-                "refused: name an agent (engine_index from list_agents) or a specialist "
-                "(specialist_index from list_specialists)",
-                "bad_arguments",
-            )
-        agent = _index_arg(args, "engine_index", turn.agents, "list_agents")
+            agent = await _default_agent(turn, project)
+        else:
+            agent = _index_arg(args, "engine_index", turn.agents, "list_agents")
     choice = _session_model(turn, args, agent, specialist)
     skills = _session_skills(turn, args, agent, specialist)
     raw = _str_arg(args, "brief", ask_store.BRIEF_MAX)
@@ -4249,6 +4306,8 @@ async def _session_entry(turn: _Turn, args: dict, *, subagent: bool = False) -> 
         "bypass": None,
         **({"runtime": "api"} if api else {}),
         **({"skills": skills} if skills else {}),
+        # Said to HQ, never stored: the callers take it out before the card is written.
+        **({"agent_note": agent["note"]} if agent.get("note") else {}),
     }
     files = await _handoff_files(turn, args, agent, api)
     if files:
@@ -4323,7 +4382,10 @@ async def _propose_session(turn: _Turn, args: dict) -> tuple[dict, dict]:
     """Stage a session to start: a project and an agent BY INDEX into the lists this turn's own
     tools returned, and a brief. Nothing starts — the operator's tap on its card does, with the
     permission-bypass setting the card shows (`ask_proposals`)."""
+    from . import ask_proposals
+
     entry, card = await _session_entry(turn, args)
+    note = entry.pop("agent_note", "")
     api = entry.get("runtime") == "api"
     project = {"name": entry["project"]}
     pid = await _write_session_card(turn, entry, card)
@@ -4334,8 +4396,13 @@ async def _propose_session(turn: _Turn, args: dict) -> tuple[dict, dict]:
             "You named no model, so the card starts on the New session form's preselection "
             "for this project and agent. Say so; give model_index 0 for the agent's own default."
         )
+    if note:
+        said["agent_note"] = note
     acted = await _maybe_act(turn, pid, "Start a session")
     if acted is not None and not _waits(acted):
+        with contextlib.suppress(Exception):
+            row = await asyncio.to_thread(ask_proposals._row, turn.cid, pid)
+            said.update(await asyncio.to_thread(ask_proposals.permission_facts, row or {}))
         return acted[0] | {
             "kind": "api" if api else "terminal",
             "project": project["name"],
@@ -4348,12 +4415,8 @@ async def _propose_session(turn: _Turn, args: dict) -> tuple[dict, dict]:
             **said,
             **_waits(acted),
             "note": "The operator now sees a card with this project, agent and brief"
-            + (
-                " (an API session, which asks before it acts)"
-                if api
-                else ", chooses the permission setting"
-            )
-            + " and starts it or not. Nothing has started; never say it has.",
+            + ", chooses the permission setting and starts it or not. "
+            "Nothing has started; never say it has.",
         },
         {"count": 1},
     )
@@ -6803,7 +6866,9 @@ TOOLS: dict[str, Tool] = {
                 "in this turn, an agent by the index list_agents returned OR a specialist by "
                 "the index list_specialists returned (the session then runs on the "
                 "specialist's agent with its Library skills), and the brief the agent gets as "
-                "its first message. For an agent (not a specialist), model_index and "
+                "its first message. Leave engine_index out unless {user} named an agent: the "
+                "project's own agent is used, else the default. For an agent (not a "
+                "specialist), model_index and "
                 "effort_index from list_agent_models for that agent in this turn start it on "
                 "that model and effort level; leave them out for the agent's defaults. The "
                 "operator sees a card and decides, unless their Authority setting lets HQ start "
@@ -7240,8 +7305,8 @@ TOOLS: dict[str, Tool] = {
                 "start_mission(project_index,autonomy=propose|dispatch), "
                 "start_session(project_index,engine_index), send_to_session(key). "
                 "edit(id,changes only), separate enable(id), run_now(id) once in approved "
-                "scope. Only the operator can grant bypass or automatic menu answers. Never "
-                "request either. specialist "
+                "scope. A session it starts follows {user}'s permission default; bypass=true or "
+                "false only when they ask. Never request automatic menu answers. specialist "
                 "create(title,summary,engine_index,model_index,optional effort_index=-1 for "
                 "none,skill_indexes,capacity=concurrency). The model sets the grade. Omit "
                 "grade and specialist id. edit(specialist_index,changes only) after "
@@ -7295,6 +7360,7 @@ TOOLS: dict[str, Tool] = {
                     },
                     "message": {"type": "string"},
                     "autonomy": {"type": "string", "enum": ["propose", "dispatch"]},
+                    "bypass": {"type": "boolean"},
                     "project_index": {"type": "integer"},
                     "engine_index": {"type": "integer"},
                     **_KEY_PROP,

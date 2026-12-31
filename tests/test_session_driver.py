@@ -604,6 +604,23 @@ def test_starts_act_never_sends_into_a_session_that_skips_permission_prompts(
     assert STEP not in users(project)
 
 
+def test_console_mode_sends_into_a_session_that_skips_permission_prompts(
+    app, ai, host, project, fleet
+):
+    """#2487: HQ can follow up in a session it started with prompts off, in console mode; the
+    grant is asked at the boundary for exactly that class."""
+    key, cid = _driven(app, project)
+    _bypass_on(key)
+    _set(**ASK)
+    pid = _stage(app, ai, fleet, key, cid, message=STEP)
+    _set(**STARTS)
+    hq_authority.update({"revision": hq_authority.view()["revision"], "mode": "console"})
+    kind, row = _act(app, cid, pid)
+    assert row["state"] == "done", (kind, row)
+    asyncio.run(settle(key, session_driver.send_operation_id(pid)))
+    assert users(project).count(STEP) == 1
+
+
 def test_bypass_on_between_staging_and_the_claim_asks_again(app, ai, host, project, fleet):
     key, cid = _driven(app, project)
     _set(**ASK)

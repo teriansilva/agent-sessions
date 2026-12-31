@@ -76,7 +76,7 @@ def _packaged_names() -> dict[str, str]:
 
 
 def agent_labels() -> dict[str, str]:
-    """``{engine id: label}`` for every present provider: what HQ calls each one.
+    """``{engine id: label}`` for every provider HQ may name: what HQ calls each one.
 
     The packaged first-party label for its id (:func:`_packaged_names`), else ``agent N``. Labels
     are made unique (``Name (2)``, in engine-id order), so two engines never merge their counts or
@@ -85,7 +85,7 @@ def agent_labels() -> dict[str, str]:
 
     packaged = _packaged_names()
     raw: list[tuple[str, str]] = []
-    for i, prov in enumerate(sorted(registry.present_providers(), key=lambda p: p.engine_id)):
+    for i, prov in enumerate(sorted(registry.offered_providers(), key=lambda p: p.engine_id)):
         raw.append((prov.engine_id, packaged.get(prov.engine_id) or f"agent {i + 1}"))
     out: dict[str, str] = {}
     taken: set[str] = set()
@@ -131,13 +131,13 @@ def window_label(value: object) -> str | None:
 
 
 def _agent_names() -> dict[str, str]:
-    """:func:`agent_labels` for the present AGENTS only."""
+    """:func:`agent_labels` for the AGENTS only."""
     from .engines import registry
 
     labels = agent_labels()
     return {
         p.engine_id: labels[p.engine_id]
-        for p in registry.present_providers()
+        for p in registry.offered_providers()
         if registry.is_agent(p) and p.engine_id in labels
     }
 
