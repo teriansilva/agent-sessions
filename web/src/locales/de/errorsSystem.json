@@ -63,7 +63,6 @@
   "hqWebsites.loginPassword": "Dieses Passwort kann nicht gespeichert werden",
   "hqWebsites.loginPasswordShort": "Das Passwort braucht mindestens {min} Zeichen: Ein kürzeres ließe sich nicht wiedererkennen und entfernen, wenn die Website es anzeigt",
   "hqWebsites.loginPasswordNeeded": "Gib das Passwort ein: Es wird nur an die Adresse geschickt, für die es gespeichert wurde",
-  "hqWebsites.loginMany": "Höchstens {max} Websites können gespeichert werden",
   "hqWebsites.loginGone": "Diese Website ist nicht mehr gespeichert",
   "hqWebsites.loginKey": "Der Schlüssel für gespeicherte Geheimnisse lässt sich nicht verwenden, deshalb wurde nichts gespeichert"
 }

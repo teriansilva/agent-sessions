@@ -46,8 +46,9 @@ from .error_text import said
 
 TITLE_MAX = 60
 SUMMARY_MAX = 200
-#: Clusters per project. An operator cluster beyond it is refused; AI ones beyond it are dropped.
-MAX_CLUSTERS_PER_PROJECT = 12
+#: Clusters HQ makes by itself in one project, so its grouping stays an overview; more are dropped.
+#: The operator's own, and the ones they took over (`protected`), don't count and have no limit.
+MAX_AI_CLUSTERS_PER_PROJECT = 12
 #: Live members an unprotected cluster needs to exist.
 MIN_MEMBERS = 2
 #: Memberships kept before placed entries for sessions nothing lists any more are pruned.
@@ -347,15 +348,6 @@ def create(project_id: str, title: object, *, now: float | None = None) -> dict:
     now = time.time() if now is None else now
 
     def fn(doc: dict) -> dict:
-        if len(_project_clusters(doc, project_id)) >= MAX_CLUSTERS_PER_PROJECT:
-            raise ClustersError(
-                said(
-                    f"a project has at most {MAX_CLUSTERS_PER_PROJECT} clusters",
-                    "errorsChat.clusters.projectMostClusters",
-                    maxClustersPerProject=MAX_CLUSTERS_PER_PROJECT,
-                ),
-                status=409,
-            )
         cid = new_id()
         doc["clusters"][cid] = {
             "project_id": project_id,
@@ -611,8 +603,8 @@ def commit_sweep(
       answer; one it was not asked about (beyond the input cap) stays;
     * a plan member that is no longer a live candidate of this project is dropped;
     * a cluster the plan does not name loses its unplaced, asked-about members;
-    * unprotected clusters under two live members go, then unprotected clusters beyond the
-      project's cap, newest plan entries first.
+    * unprotected clusters under two live members go, then unprotected clusters beyond
+      ``MAX_AI_CLUSTERS_PER_PROJECT``, newest plan entries first. Protected ones never count.
 
     ``fingerprint(doc)`` is called on the result so the stored fingerprint describes what was
     written. Returns ``"committed"`` or ``"stale"``."""
@@ -683,13 +675,13 @@ def commit_sweep(
             created.append(cid)
             assign(cid, entry.get("members", ()))
         _dissolve_small(doc, project_id, live)
-        # The cap: protected clusters and the ones that already existed stay; the newest AI
-        # clusters go first.
-        over = len(_project_clusters(doc, project_id)) - MAX_CLUSTERS_PER_PROJECT
+        # The cap: the clusters that already existed stay; the newest AI clusters go first.
+        own = _project_clusters(doc, project_id)
+        over = sum(not protected(doc, cid) for cid in own) - MAX_AI_CLUSTERS_PER_PROJECT
         for cid in reversed(created):
             if over <= 0:
                 break
-            if cid in doc["clusters"] and not protected(doc, cid):
+            if cid in doc["clusters"]:  # just made by the sweep, so never protected
                 for k in _members(doc, cid):
                     del membership[k]
                 del doc["clusters"][cid]

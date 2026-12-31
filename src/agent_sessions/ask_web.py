@@ -48,6 +48,7 @@ from dataclasses import dataclass, field
 from urllib.parse import unquote, unquote_plus, urlsplit
 
 from . import (
+    ask_pages,
     ask_store,
     hq_acts,
     hq_browser,
@@ -812,11 +813,16 @@ async def web_site(turn, args: dict) -> tuple[dict, dict]:
             trip.sites = await asyncio.to_thread(hq_web_sites.sites)
         except hq_web_settings.WebSettingsError as e:
             raise _refuse(str(e), "unavailable") from None
-        rows = [
-            {"site": i, "name": s.name, "address": s.origin, "also": list(s.also)}
-            for i, s in enumerate(trip.sites, 1)
-        ]
-        return {"sites": rows, "note": prompts.for_model(SITES_NOTE)}, {"count": len(rows)}
+        at = ask_pages.start(args)
+        if at is None:
+            raise _refuse("from is the next_from of the list before", "bad_arguments")
+        part = ask_pages.Part(at, len(trip.sites))
+        for i, s in enumerate(trip.sites[at:], at + 1):
+            row = {"site": i, "name": s.name, "address": s.origin, "also": list(s.also)}
+            if not part.add(row):
+                break
+        out = {"sites": part.rows, **part.more(), "note": prompts.for_model(SITES_NOTE)}
+        return out, {"count": len(part.rows)}
     if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= len(trip.sites):
         raise _refuse("site is a number web_site showed in this turn", "bad_arguments")
     if trip.opened >= SITES_MAX:
@@ -1055,6 +1061,7 @@ def tools(Tool, spec):
                 {
                     "site": {"type": "integer", "description": "its number in the list"},
                     "leave": {"type": "boolean", "description": "end the browser there"},
+                    **ask_pages.FROM,
                 },
                 [],
             ),

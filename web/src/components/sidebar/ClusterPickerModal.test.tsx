@@ -150,11 +150,11 @@ test("a created cluster stays in the list with the draft cleared, so a retry nev
 
 test("a refused create shows the server's reason and picks nothing", async () => {
   vi.mocked(api.createCluster).mockRejectedValue(
-    new ApiError(409, "a project has at most 12 clusters"),
+    new ApiError(507, "the cluster store is full"),
   );
   const p = picker({ allowCreate: true });
   await userEvent.type(await screen.findByRole("textbox", { name: /New cluster/ }), "x{Enter}");
-  expect(await screen.findByRole("alert")).toHaveTextContent("a project has at most 12 clusters");
+  expect(await screen.findByRole("alert")).toHaveTextContent("the cluster store is full");
   expect(p.onPick).not.toHaveBeenCalled();
 });
 

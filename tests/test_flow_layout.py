@@ -102,26 +102,28 @@ def test_two_writers_never_lose_each_others_workflow(mine):
     assert [layout.read(*t) for t in targets] == [{"fix": [14.0, 14.0]}] * 2
 
 
-def test_a_full_store_makes_room_only_from_playbooks_that_are_gone(mine, monkeypatch):
-    monkeypatch.setattr(layout, "LAYOUTS_MAX", 2)
+def test_layouts_of_deleted_playbooks_go_and_there_is_no_limit(mine, monkeypatch):
     playbooks.create_playbook(_files(new_id="other"))
     playbooks.create_playbook(_files(new_id="third"))
     other, third = ("other", _flows("other")[0]), ("third", _flows("third")[0])
     layout.write(*mine, AT)
     layout.write(*other, AT)
-    _refused("full", 409, *third, AT)
-    layout.write(*mine, {"fix": [5, 5]})  # one that is there already can always move
     playbooks.delete_playbook("other", playbooks.get_playbook("other")["revision"])
+
+    def stored():
+        return set(json.loads(layout._path().read_text())["layouts"])
+
     with monkeypatch.context() as m:
 
         def boom(*_a, **_k):
             raise playbooks.StoreError("a playbook source could not be read", status=503)
 
         m.setattr(playbooks, "_all_entries", boom)
-        _refused("full", 409, *third, AT)  # nothing is dropped on a guess
+        layout.write(*third, AT)
+    assert stored() == {"mine", "other", "third"}, "nothing is dropped on a guess"
+    layout.write(*third, {})
     layout.write(*third, AT)
-    stored = json.loads(layout._path().read_text())["layouts"]
-    assert set(stored) == {"mine", "third"}
+    assert stored() == {"mine", "third"}
 
 
 @pytest.mark.parametrize("text", ["{", "[]", '{"version": 9, "layouts": {}}', '{"version": 1}'])

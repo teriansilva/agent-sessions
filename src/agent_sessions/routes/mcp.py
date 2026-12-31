@@ -9,10 +9,11 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import os
 from collections.abc import Callable
 
-from fastapi import Depends, FastAPI, Request, Response
+from fastapi import Depends, FastAPI, Query, Request, Response
 from fastapi.responses import JSONResponse
 
 from .. import (
@@ -33,6 +34,11 @@ from ..error_text import said
 from .templates import _err, _expected, _json_object
 from .templates import _json as _plain_json
 from .upload import NO_STORE
+
+#: One part of the list (`?from=`), in bytes and rows: half of what an in-process read keeps
+#: (`asgi_call.RESPONSE_MAX`), so HQ reads any number of servers of any size.
+PART_BYTES_MAX = 512 * 1024
+PART_ROWS_MAX = 100
 
 _check_locks: dict[tuple[str, str], asyncio.Lock] = {}
 
@@ -78,23 +84,32 @@ def _wants_sign_in(st: dict) -> bool:
     return signed is not None and (not signed["signed_in"] or bool(signed.get("needs_sign_in")))
 
 
-def _summary(rec: dict, project: str | None = None, *, updates: dict | None = None) -> dict:
+def _summary(
+    rec: dict,
+    project: str | None = None,
+    *,
+    updates: dict | None = None,
+    ids: list[str] | None = None,
+    now: mcp_registry.Reading | None = None,
+) -> dict:
     """An index row: the record plus what the list shows (tools, projects, state).
 
     With ``project`` (a project page's read, #2163 P2) the row also carries ``project``: that one
-    project's status row, computed by the same ``mcp_registry.status`` as the server page's."""
-    ids = _project_ids()
-    st = mcp_registry.status(rec, ids)
+    project's status row, computed by the same ``mcp_registry.status`` as the server page's.
+    A list passes the projects and one reading of the stores for all its rows."""
+    ids = _project_ids() if ids is None else ids
+    now = now or mcp_registry.reading()
+    st = mcp_registry.status(rec, ids, now=now)
     rows = st["projects"]
     extra: dict = {}
     if project is not None:
         mine = next((r for r in rows if r["project_id"] == project), None)
         if mine is None:  # an archived project: not in the live set, still has a page
-            mine = mcp_registry.status(rec, [project])["projects"][0]
+            mine = mcp_registry.status(rec, [project], now=now)["projects"][0]
         extra["project"] = mine
     enabled = [r for r in rows if r["enabled"]]
     tools = 0
-    for c in reversed(mcp_registry.checks(rec["id"])):
+    for c in reversed(now.checks.get(rec["id"], [])):
         if c["outcome"] == "passed" and c["rev"] == rec["rev"]:
             tools = len(c["tools"])
             break
@@ -326,18 +341,39 @@ def register(app: FastAPI, *, logged_in, csrf_guard, session_of=None) -> None:
         return result if isinstance(result, Response) else _json(result)
 
     @app.get("/api/mcp/servers")
-    async def list_servers(project: str | None = None, _user: str = Depends(logged_in)):
+    async def list_servers(
+        project: str | None = None,
+        name: str | None = None,
+        start: int | None = Query(None, alias="from", ge=0),
+        _user: str = Depends(logged_in),
+    ):
+        """Every server. ``name``: only the one with that name. ``from``: one part of the list from
+        that place on, with the whole count and ``next_from`` while something is left."""
+
         def run():
             if project is not None and project not in projects.load():
                 raise mcp_registry.NotFound(
                     said("No such project.", "errorsMcp.server.noSuchProject")
                 )
+            now, ids = mcp_registry.reading(), _project_ids()
             updates = mcp_updates.snapshot()
-            return {
-                "servers": [
-                    _summary(r, project, updates=updates) for r in mcp_registry.list_servers()
-                ]
-            }
+            recs = [r for r in now.servers if name is None or r["name"] == name]
+
+            def row(rec: dict) -> dict:
+                return _summary(rec, project, updates=updates, ids=ids, now=now)
+
+            if start is None:
+                return {"servers": [row(r) for r in recs]}
+            rows, used = [], 0
+            for rec in recs[start : start + PART_ROWS_MAX]:
+                one = row(rec)
+                used += len(json.dumps(one, ensure_ascii=False).encode("utf-8", "replace"))
+                if rows and used > PART_BYTES_MAX:
+                    break
+                rows.append(one)
+            after = start + len(rows)
+            more = {"next_from": after} if after < len(recs) else {}
+            return {"servers": rows, "total": len(recs), **more}
 
         result = await _run(run)
         return result if isinstance(result, Response) else _json(result)

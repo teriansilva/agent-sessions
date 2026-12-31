@@ -15,7 +15,6 @@
   "fleet.fleetOperationJournalDamaged": "das Journal der Flottenoperation ist beschädigt",
   "fleet.suchFleetOperation": "keine solche Flottenoperation",
   "layout.badPositions": "die Positionen der Schritte sind ungültig",
-  "layout.full": "es können keine weiteren Workflow-Anordnungen gespeichert werden",
   "layout.noWorkflow": "diesen Workflow gibt es nicht",
   "layout.tooLarge": "Anfrage ist zu groß",
   "layout.unavailable": "die gespeicherte Anordnung kann gerade nicht gelesen oder gespeichert werden",

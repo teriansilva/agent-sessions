@@ -1,4 +1,5 @@
 {
+  "registry.projectServersFull": "a project can have at most {max} MCP servers turned on: with more, Linux does not start the agent",
   "check.brokerUnavailable": "{product}'s secrets broker is unavailable (it needs RAM-backed storage)",
   "check.exited": "the server exited",
   "check.installed": "installed",
@@ -206,7 +207,6 @@
   "registry.storeDamaged": "the MCP server store is damaged",
   "registry.storeNewer": "the MCP server store is damaged or from a newer {product}",
   "registry.storesBusy": "the stores stayed busy; nothing was kept, sign in again",
-  "registry.tooManyServers": "at most {serversMax} MCP servers",
   "registry.unknownDuplicateField": "unknown duplicate field",
   "registry.unknownOrReadOnlyField": "unknown or read-only server field",
   "registry.unknownServerField": "unknown server field",

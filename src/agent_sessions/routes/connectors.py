@@ -118,7 +118,7 @@ async def _rooms(inst: dict, work) -> dict:
 
 _CONFLICTS = frozenset(
     {
-        "origin_needs_token", "needs_test", "needs_token", "needs_origin", "too_many", "stale",
+        "origin_needs_token", "needs_test", "needs_token", "needs_origin", "too_large", "stale",
         "recipients_unbound", "not_private", "identity_unchecked", "members_changed",
     }
 )  # fmt: skip

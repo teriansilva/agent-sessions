@@ -54,8 +54,6 @@ RESERVED_PREFIX = "battlelab_"
 #: `mcp_registry.NAME_RE` (pinned equal by tests/test_specialist_scope.py), repeated here so the
 #: worker can check a scope without importing the registry.
 NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{1,31}$")
-#: `mcp_registry.SERVERS_MAX` plus the built-ins (pinned by the same test).
-SERVERS_MAX = 64 + len(BUILTIN_SERVERS)
 
 #: The `tools.mcp` kinds that can enforce a scope. ``claude-mcp-config-flag`` is Claude Code's,
 #: in the terminal and in its stream-json API client alike: `--strict-mcp-config` + `--mcp-config`
@@ -167,14 +165,6 @@ def _servers(value: object) -> list[str]:
             said(
                 "scope.mcp_servers must be a list of server names",
                 "errorsLibrary.scope.scopeMcpServersList",
-            )
-        )
-    if len(value) > SERVERS_MAX:
-        raise ScopeRefused(
-            said(
-                f"scope.mcp_servers lists at most {SERVERS_MAX} servers",
-                "errorsLibrary.scope.scopeMcpServersLists",
-                serversMax=SERVERS_MAX,
             )
         )
     out: set[str] = set()

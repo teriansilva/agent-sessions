@@ -2466,14 +2466,19 @@ async def test_a_limit_removed_on_the_automation_after_the_hand_over_is_removed(
 
 
 @pytest.mark.anyio
-async def test_handed_over_records_do_not_count_against_the_number_of_setups(world, monkeypatch):
-    monkeypatch.setattr(store, "WORKFLOWS_MAX", 1)
-    await _install(rid="req-cap-0001", run_now=False)
-    with pytest.raises(install.WorkflowError, match="at most 1"):
-        await _install(rid="req-cap-0002", run_now=False)
-    assert install.migrate_records() == 1
-    second = await _install(rid="req-cap-0003", run_now=False)
-    assert second["state"] == "ready"
+async def test_any_number_of_setups(world):
+    """#3008: there were at most 100 open ones."""
+    row = await _install(rid="req-many-0000", run_now=False)
+    with store._tx() as con:
+        cols = [r[1] for r in con.execute("PRAGMA table_info(workflows)")]
+        same = ", ".join(c for c in cols if c not in ("id", "request_id"))
+        for i in range(120):
+            con.execute(
+                f"INSERT INTO workflows (id, request_id, {same}) "
+                f"SELECT ?, ?, {same} FROM workflows WHERE id=?",
+                (f"{row['id']}{i:03d}", f"req-seed-{i:04d}", row["id"]),
+            )
+    assert (await _install(rid="req-many-0001", run_now=False))["state"] == "ready"
 
 
 @pytest.mark.anyio

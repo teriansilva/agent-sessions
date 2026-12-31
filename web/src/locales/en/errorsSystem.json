@@ -63,7 +63,6 @@
   "hqWebsites.loginPassword": "that password can't be saved",
   "hqWebsites.loginPasswordShort": "the password needs at least {min} characters: a shorter one could not be recognised and taken out again if the website shows it",
   "hqWebsites.loginPasswordNeeded": "type the password: it is only ever sent to the address it was saved for",
-  "hqWebsites.loginMany": "at most {max} websites can be saved",
   "hqWebsites.loginGone": "that website is no longer saved",
   "hqWebsites.loginKey": "the key for saved secrets can't be used, so nothing was saved"
 }

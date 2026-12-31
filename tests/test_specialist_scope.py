@@ -70,7 +70,6 @@ def test_the_shape_is_canonical_and_an_empty_scope_is_none():
         {"mcp_servers": ["Bad Name"]},
         {"mcp_servers": ["battlelab_nope"]},
         {"mcp_servers": ["a1", "a1"]},
-        {"mcp_servers": ["x" + str(i) for i in range(specialist_scope.SERVERS_MAX + 1)]},
         {"tools": {}},
         {"tools": {"allow": ["shell"], "deny": ["web"]}},
         {"tools": {"allow": ["sudo"]}},
@@ -84,12 +83,9 @@ def test_a_malformed_scope_is_refused_never_normalised_to_unconfined(bad):
     assert not specialist_scope.is_canonical(bad)
 
 
-def test_the_name_rule_and_limit_match_the_registry():
+def test_the_name_rule_matches_the_registry():
     assert specialist_scope.NAME_RE.pattern == mcp_registry.NAME_RE.pattern
     assert specialist_scope.RESERVED_PREFIX == mcp_registry.RESERVED_PREFIX
-    assert specialist_scope.SERVERS_MAX == mcp_registry.SERVERS_MAX + len(
-        specialist_scope.BUILTIN_SERVERS
-    )
 
 
 def test_the_builtin_names_are_agent_tools_own_servers():

@@ -111,6 +111,5 @@
   "store.newerBuild": "der Workflow-Speicher wurde von einem neueren Build geschrieben",
   "store.otherAnswers": "diese Einrichtung wurde schon mit anderen Antworten gestartet; starte eine neue",
   "store.schemaNewer": "der Workflow-Speicher ist auf Schema {version}, neuer als dieser Build ({schemaVersion}); er bleibt unverändert",
-  "store.tooMany": "höchstens {workflowsMax} Workflows",
   "store.unknownWorkflow": "unbekannter Workflow"
 }

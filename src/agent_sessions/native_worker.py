@@ -530,7 +530,7 @@ def project_mcp_servers(config: dict, secrets_env: dict[str, str]) -> list:
     from . import mcp_registry
 
     value = config.get("mcp_servers", [])
-    if not isinstance(value, list) or len(value) > mcp_registry.SERVERS_MAX:
+    if not isinstance(value, list):
         raise WorkerError("invalid MCP server list")
     out = []
     for spec in value:

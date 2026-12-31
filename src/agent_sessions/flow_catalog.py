@@ -33,7 +33,6 @@ from . import automations as model
 
 log = logging.getLogger(__name__)
 
-NODES_MAX = 500
 LABEL_MAX = 120
 DETAIL_MAX = 300
 PROJECT_ID_MAX = 200
@@ -504,8 +503,8 @@ SOURCES: dict[str, Callable[[str | None], list[dict]]] = {
 
 
 def nodes(project_id: str | None = None) -> dict:
-    """``{sources: [{id, ok, reason, total}], nodes: [...]}``. ``total`` counts what the source
-    has; at most :data:`NODES_MAX` of them are listed."""
+    """``{sources: [{id, ok, reason, total}], nodes: [...]}``. Everything a
+    source has is listed: a part the palette's search can't find would look like a missing one."""
     sources, out = [], []
     for sid, read in SOURCES.items():
         found: list[dict] = []
@@ -518,5 +517,5 @@ def nodes(project_id: str | None = None) -> dict:
             log.warning("flow catalog: %s can't be read (%s)", sid, type(e).__name__)
             reason = "unreadable"
         sources.append({"id": sid, "ok": reason is None, "reason": reason, "total": len(found)})
-        out += found[:NODES_MAX]
+        out += found
     return {"project_id": project_id, "sources": sources, "nodes": out}

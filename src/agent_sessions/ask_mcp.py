@@ -54,7 +54,7 @@ import time
 import uuid
 from typing import TYPE_CHECKING
 
-from . import asgi_call, card_text, prompts
+from . import asgi_call, ask_pages, card_text, prompts
 from .ask_library import LIST_MAX, Refused, _secrets, _short
 
 if TYPE_CHECKING:
@@ -152,15 +152,28 @@ def _installed(rec: dict) -> bool:
 # ---- reads ---------------------------------------------------------------------------------------
 
 
-async def _servers(app, operator) -> list[dict]:
-    r = await asgi_call.call(app, operator, "GET", "/api/mcp/servers", None)
+async def _servers(app, operator, query: str) -> tuple[list[dict], int]:
+    """One part of the list (``from=``) and how many servers there are: the whole list may be more
+    than an in-process read keeps (`asgi_call.RESPONSE_MAX`)."""
+    r = await asgi_call.call(app, operator, "GET", "/api/mcp/servers", None, query=query)
     if r.status != 200 or not isinstance(r.body, dict) or r.truncated:
         raise Refused("the MCP server list could not be read just now", "not_available")
-    return [
+    rows = [
         s
         for s in r.body.get("servers") or []
         if isinstance(s, dict) and isinstance(s.get("id"), str)
     ]
+    return rows, int(r.body.get("total") or 0)
+
+
+async def _named(app, operator, name: object) -> list[dict]:
+    """The server that has ``name`` already, if one does. A name of another shape is refused by
+    the check this is read for."""
+    from . import mcp_registry
+
+    if not isinstance(name, str) or not mcp_registry.NAME_RE.fullmatch(name):
+        return []
+    return (await _servers(app, operator, f"from=0&name={name}"))[0]
 
 
 async def _detail(app, operator, sid: str) -> dict | None:
@@ -198,22 +211,25 @@ def _setting_row(s: dict, secrets: list[str]) -> dict:
     return {"key": s.get("key"), "kind": "plain", "value": _short(s.get("value"), 200, secrets)}
 
 
-async def list_mcp_servers(app, operator) -> tuple[dict, dict, dict]:
+async def list_mcp_servers(app, operator, at: int = 0) -> tuple[dict, dict, dict]:
     """The Library's MCP servers as the model may see them, with the projects they can be
     enabled for. Returns ``(result, known servers, known projects)``. A server record holds no
     credential value (only Variables names), and every text is guarded whole before it is cut."""
-    rows_in = await _servers(app, operator)
+    rows_in, total = await _servers(app, operator, f"from={at}")
     names = await _project_names(app, operator)
     secrets = await asyncio.to_thread(_secrets)
-    servers, known, seen_projects = [], {}, {}
+    part, seen, known, seen_projects = ask_pages.Part(at, total), 0, {}, {}
     for s in rows_in[:LIST_MAX]:
         detail = await _detail(app, operator, s["id"])
         if detail is None:
+            seen += 1
             continue
         status = detail.get("status") if isinstance(detail.get("status"), dict) else {}
         rows = [p for p in status.get("projects") or [] if isinstance(p, dict)]
         for p in rows:
             seen_projects[p["project_id"]] = names.get(p["project_id"], p["project_id"])
+        if not known:  # every server has the same projects, listed beside the rows
+            part.reserve([{"id": k, "name": v} for k, v in seen_projects.items()])
         notable = [
             p
             for p in rows
@@ -229,7 +245,7 @@ async def list_mcp_servers(app, operator) -> tuple[dict, dict, dict]:
         state = s.get("state") if isinstance(s.get("state"), dict) else {}
         shared = status.get("shared") if isinstance(status.get("shared"), dict) else {}
         probe = s.get("probe") if isinstance(s.get("probe"), dict) else None
-        servers.append(
+        fits = part.add(
             {
                 "id": s["id"],
                 "name": _short(s.get("name"), 32, secrets),
@@ -256,12 +272,16 @@ async def list_mcp_servers(app, operator) -> tuple[dict, dict, dict]:
                 "other_projects": tally,
             }
         )
+        if not fits:
+            break
+        seen += 1
         known[s["id"]] = {"name": str(s.get("name") or "")}
+    servers = part.rows
     projects = [
         {"id": pid, "name": _short(name, 120, secrets)}
         for pid, name in sorted(seen_projects.items())
     ]
-    if not servers:
+    if not total:
         # No server yet: the projects a new one could be enabled for, from the project list.
         r = await asgi_call.call(app, operator, "GET", "/api/projects", None)
         rows = (r.body or {}).get("projects") if isinstance(r.body, dict) else None
@@ -271,7 +291,8 @@ async def list_mcp_servers(app, operator) -> tuple[dict, dict, dict]:
         projects = [
             {"id": pid, "name": _short(n, 120, secrets)} for pid, n in sorted(seen_projects.items())
         ]
-    return {"servers": servers, "projects": projects}, known, dict(seen_projects)
+    out = {"servers": servers, "projects": projects, **part.more(seen)}
+    return out, known, dict(seen_projects)
 
 
 # ---- facts ---------------------------------------------------------------------------------------
@@ -768,7 +789,7 @@ async def prepare(
     ):
         return await _prepare_link(op, args, question, app, operator)
     if op.id == "mcp.create":
-        payload = _create_payload(args, await _servers(app, operator))
+        payload = _create_payload(args, await _named(app, operator, args.get("name")))
         source = payload["source"]
         creds = _credentials_of(payload)
         fields = {
@@ -815,7 +836,7 @@ async def prepare(
         fields = {"scope": scope, "scope_name": str(known_projects[scope])[:120]}
         return {"op": op, "target": sid, "title": title, "fields": fields}
     if op.id == "mcp.duplicate":
-        fields = _duplicate_fields(args, rec, await _servers(app, operator))
+        fields = _duplicate_fields(args, rec, await _named(app, operator, args.get("name")))
         return {"op": op, "target": sid, "title": title, "fields": fields}
     fields = _enable_fields(args, rec, detail, known_projects)
     return {"op": op, "target": sid, "title": title, "fields": fields}
@@ -845,7 +866,7 @@ async def _prepare_link(op, args: dict, question: str | None, app, operator) -> 
         typed = skill_repo.operator_url(source.get("url"), question)
     except skill_repo.Refused as e:
         raise Refused(str(e), e.code) from None
-    payload = _create_payload(args, await _servers(app, operator), link=True)
+    payload = _create_payload(args, await _named(app, operator, args.get("name")), link=True)
     res = await _await_resolution(app, operator, typed)
     resolved = res.get("source")
     origin = res.get("origin") if isinstance(res.get("origin"), dict) else {}

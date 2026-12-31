@@ -6,7 +6,6 @@
   "clusters.clustersDifferentProjectsCannot": "Gruppen verschiedener Projekte können nicht zusammengeführt werden",
   "clusters.missionHolds": "eine Mission hält diese Sitzung; die Mission ist ihre Gruppe",
   "clusters.projectIdRequired": "project_id ist erforderlich",
-  "clusters.projectMostClusters": "ein Projekt hat höchstens {maxClustersPerProject} Gruppen",
   "clusters.titleEmpty": "title darf nicht leer sein",
   "clusters.titleMostCharacters": "title darf höchstens {titleMax} Zeichen lang sein",
   "clusters.titleText": "title muss Text sein",

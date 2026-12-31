@@ -491,7 +491,13 @@ def _flow_action(config: dict | None) -> dict | None:
 # ---- operations (blocking; each runs off the event loop) ----------------------------------------
 
 
-def _create(body: dict, *, aid: str | None = None, made_from: dict | None = None) -> dict:
+def _create(
+    body: dict,
+    *,
+    aid: str | None = None,
+    made_from: dict | None = None,
+    receipt: tuple[str, str] | None = None,
+) -> dict:
     now = time.time()
     config = model.validate_config(body, now=now)
     automation_runner.check_save(config)
@@ -502,6 +508,7 @@ def _create(body: dict, *, aid: str | None = None, made_from: dict | None = None
         aid=aid,
         made_from=made_from,
         check=_template_still_there,
+        receipt=receipt,
     )
     return _with_new_secret(public(row), row["id"], config)
 
@@ -569,7 +576,15 @@ def _with_limit(config: dict, row: dict, body: dict) -> dict:
     return {**config, "policy": {**config["policy"], "max_run_minutes": has}}
 
 
-def _patch(aid: str, body: dict) -> dict:
+def _patch(
+    aid: str,
+    body: dict,
+    *,
+    switch_off: bool = False,
+    receipt: tuple[str, str] | None = None,
+) -> dict:
+    """``switch_off`` (the canvas's Save, #3033): the change and turning the automation off are one
+    transaction, so what it was never allowed to do is stored only while it is off."""
     unknown = sorted(set(body) - _CONFIG_KEYS - {"revision", "consent", "scope_digest"})
     if unknown:
         raise model.AutomationError(
@@ -593,6 +608,8 @@ def _patch(aid: str, body: dict) -> dict:
         updates = {"name": config["name"], "config": _with_limit(config, row, body), "pins": pins}
         if not row["enabled"]:
             return updates  # off: nothing runs; enabling asks for consent anyway
+        if switch_off:
+            return {**updates, "enabled": 0, "paused": 0, "paused_reason": ""}
         if row["config"] is not None and row["config"]["trigger"] != config["trigger"]:
             # A NEW SCHEDULE COUNTS FROM NOW, exactly like enable and resume: a slot of the new
             # schedule that fell before this edit was never consented and must not fire as a
@@ -620,7 +637,9 @@ def _patch(aid: str, body: dict) -> dict:
         return updates
 
     with effect_lock.writer(aid) as got:
-        row = store.mutate(aid, fn, expect_revision=rev, check=_template_still_there)
+        row = store.mutate(
+            aid, fn, expect_revision=rev, check=_template_still_there, receipt=receipt
+        )
         _withdraw(aid)
         # Under the same lock a rotation takes (`_new_destination_secret`), so the two are ordered.
         return _with_new_secret({**public(row), **_in_flight(got)}, aid, row["config"])
@@ -868,7 +887,11 @@ def _with_own_template(expected: float, kept: dict):
 
 
 def _delete(
-    aid: str, rev: int, with_template: bool = False, template_at: float | None = None
+    aid: str,
+    rev: int,
+    with_template: bool = False,
+    template_at: float | None = None,
+    receipt: tuple[str, str] | None = None,
 ) -> dict:
     row = store.get(aid)
     kept: dict = {}
@@ -878,6 +901,7 @@ def _delete(
             aid,
             expect_revision=rev,
             also=_with_own_template(template_at, kept) if template_at is not None else None,
+            receipt=receipt,
         )
     _withdraw(aid)
     for it in unknown:

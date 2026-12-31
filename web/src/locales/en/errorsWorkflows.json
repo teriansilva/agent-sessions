@@ -111,6 +111,5 @@
   "store.newerBuild": "the workflows store was written by a newer build",
   "store.otherAnswers": "this setup was already started with other answers; start a new one",
   "store.schemaNewer": "the workflows store is at schema {version}, newer than this build ({schemaVersion}); it is left untouched",
-  "store.tooMany": "at most {workflowsMax} workflows",
   "store.unknownWorkflow": "unknown workflow"
 }

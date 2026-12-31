@@ -566,6 +566,15 @@ def _no_turn_watcher_model(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _public_links_as_shipped(monkeypatch):
+    """`create_app` switches this module flag off for an app without a login. A test that builds
+    one left it off for every later test in its worker, and four of them failed together."""
+    from agent_sessions import artifact_store
+
+    monkeypatch.setattr(artifact_store, "PUBLIC_AVAILABLE", True)
+
+
+@pytest.fixture(autouse=True)
 def _accounts_without_a_pick_stay_on_the_default_login(request, monkeypatch):
     """#2499 refuses a new session of an agent that declares accounts (Claude, Codex) while no
     account is picked, and the sandboxed store picks none. Tests that are not about accounts

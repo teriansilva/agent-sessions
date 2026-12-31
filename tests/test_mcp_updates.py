@@ -330,9 +330,10 @@ def test_identical_lookups_across_servers_share_one_read(store, registry):
 
 
 def test_the_sweep_is_bounded_and_the_list_stays_cache_only(store, registry, monkeypatch):
-    """The 64-server limit, slow and failing registries: at most WORKERS reads at once, and the
+    """A library of 64, slow and failing registries: at most WORKERS reads at once, and the
     Library's list (every summary's ``update``) never reads the network meanwhile."""
-    for i in range(mcp_registry.SERVERS_MAX):
+    count = 64
+    for i in range(count):
         _server(name=f"pkg_{i}", package=f"@acme/p{i}")
         url = _npm_url(f"@acme/p{i}")
         registry.answers[url] = (
@@ -346,11 +347,11 @@ def test_the_sweep_is_bounded_and_the_list_stays_cache_only(store, registry, mon
     t.start()
     snap = mcp_updates.snapshot()
     views = [mcp_updates.view(r, store=snap) for r in mcp_registry.list_servers()]
-    assert len(views) == mcp_registry.SERVERS_MAX
+    assert len(views) == count
     t.join(60)
-    assert done == [mcp_registry.SERVERS_MAX]
+    assert done == [count]
     assert registry.peak <= mcp_updates.WORKERS
-    assert mcp_updates.last_sweep["read"] == mcp_registry.SERVERS_MAX
+    assert mcp_updates.last_sweep["read"] == count
     assert mcp_updates.last_sweep["seconds"] > 0
     states = [mcp_updates.view(r)["state"] for r in mcp_registry.list_servers()]
     assert states.count("available") == 51 and states.count("unknown") == 13

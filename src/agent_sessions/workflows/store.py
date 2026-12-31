@@ -31,9 +31,6 @@ from pathlib import Path
 from ..error_text import said
 
 SCHEMA_VERSION = 4
-#: At most this many installed (not removed) workflows. The automation store's own cap (200
-#: automations) is the harder bound; this keeps the list one screenful of queries.
-WORKFLOWS_MAX = 100
 
 STATES = ("installing", "ready", "partial", "removed")
 STEPS = (
@@ -357,20 +354,6 @@ def begin(row: dict, *, now: float | None = None) -> tuple[dict, bool]:
                     status=409,
                 )
             return _row(got), False
-        # A record handed over to its automation (#2653) is a log entry, not an open workflow:
-        # it can no longer be removed here, so it must not count against the limit for good.
-        n = con.execute(
-            "SELECT COUNT(*) FROM workflows WHERE state != 'removed' AND migrated_at IS NULL"
-        ).fetchone()[0]
-        if n >= WORKFLOWS_MAX:
-            raise StoreError(
-                said(
-                    f"at most {WORKFLOWS_MAX} workflows",
-                    "errorsWorkflows.store.tooMany",
-                    workflowsMax=WORKFLOWS_MAX,
-                ),
-                status=409,
-            )
         con.execute(
             "INSERT INTO workflows (id, request_id, inputs_digest, definition_id, "
             "definition_digest, title, answers, instructions, engine, limits, run_now, state, "

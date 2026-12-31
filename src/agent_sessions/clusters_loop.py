@@ -55,7 +55,11 @@ RECLUSTER_ALL_CAP = 12
 MAX_CANDIDATES = 80
 SUMMARY_CHARS = 400
 TITLE_CHARS = 120
-#: Entries of a reply that are read; more than this is not a grouping.
+#: Clusters of one project the model is shown. Those that hold a session it is asked about always
+#: are (at most one per session); then the newest, so the request stays bounded.
+MAX_SHOWN_CLUSTERS = 100
+#: Entries of a reply that are read beyond the clusters the model was shown; more than this is not
+#: a grouping.
 MAX_REPLY_CLUSTERS = 50
 CALL_SPACING_S = 1.0
 _BACKOFF_MAX_MULT = 8
@@ -186,6 +190,13 @@ def build_input(doc: dict, project_id: str, inputs: list[Candidate]) -> Prompted
         )
         if c["project_id"] == project_id
     }
+    # A cluster left out holds no session the model is asked about, so the commit takes nothing
+    # from it; the model just can't add to it.
+    held = {m["cluster"] for c in inputs if (m := doc["membership"].get(c.key)) is not None}
+    room = MAX_SHOWN_CLUSTERS - len(held & own.keys())
+    others = [cid for cid in own if cid not in held]
+    shown = held | set(others[max(0, len(others) - max(0, room)) :])
+    own = {cid: c for cid, c in own.items() if cid in shown}
     cluster_alias = {cid: f"c{i}" for i, cid in enumerate(own, 1)}
     session_alias = {c.key: f"s{i}" for i, c in enumerate(inputs, 1)}
     placed: set[str] = set()
@@ -238,7 +249,7 @@ def plan_from_reply(reply: object, prompted: Prompted) -> dict:
     if not isinstance(reply, dict) or not isinstance(reply.get("clusters"), list):
         raise InvalidReply("the reply has no `clusters` list")
     entries = reply["clusters"]
-    if len(entries) > MAX_REPLY_CLUSTERS:
+    if len(entries) > MAX_REPLY_CLUSTERS + len(prompted.clusters):
         raise InvalidReply("the reply lists too many clusters")
     plan: dict = {"existing": {}, "new": []}
     taken: set[str] = set(prompted.placed)
@@ -261,7 +272,7 @@ def plan_from_reply(reply: object, prompted: Prompted) -> dict:
             "members": members,
         }
         if ref == "new":
-            if item["title"] and len(plan["new"]) < sc.MAX_CLUSTERS_PER_PROJECT:
+            if item["title"] and len(plan["new"]) < sc.MAX_AI_CLUSTERS_PER_PROJECT:
                 plan["new"].append(item)
         elif isinstance(ref, str) and ref in prompted.clusters:
             cid = prompted.clusters[ref]

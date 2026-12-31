@@ -20,7 +20,9 @@ store's lock (`fence`), and computes the digest inside them.
 
 from __future__ import annotations
 
+import collections
 import contextlib
+import functools
 import hashlib
 import json
 import logging
@@ -34,14 +36,17 @@ from pathlib import Path
 from typing import TypeVar
 from urllib.parse import urlsplit
 
-from . import brand, error_text, variable_names
+from . import brand, error_text, parsed_file, variable_names
 from .atomicjson import atomic_write_json, json_write_lock
 from .error_text import said
 
 log = logging.getLogger(__name__)
 
 STORE_VERSION = 1
-SERVERS_MAX = 64
+#: Servers one project may have turned on. Claude Code takes them all in ONE argument
+#: (`--mcp-config`), at about 0.7 KB each, and Linux refuses an argument over 128 KiB: past that no
+#: agent starts in the project. How many servers there are in the Library has no limit (#3008).
+PROJECT_SERVERS_MAX = 100
 SETTINGS_MAX = 32
 ARGS_MAX = 32
 CHECKS_PER_SERVER = 20
@@ -612,13 +617,21 @@ def _empty() -> dict:
     return {"version": STORE_VERSION, "servers": [], "checks": []}
 
 
-def read() -> dict:
-    """The whole document (strict: a damaged or newer store raises `RegistryError`)."""
+def _shared() -> dict:
+    """``{doc, checks}``: the document every reader gets, never changed, and its checks by server,
+    oldest first. Strict: a damaged or newer store raises `RegistryError`."""
     path = store_path()
     try:
-        raw = path.read_bytes()
+        return parsed_file.load("mcp servers", path, _parse, shared=True)
     except FileNotFoundError:
-        return _empty()
+        return {"doc": _empty(), "checks": {}}
+    except UnicodeDecodeError:
+        raise RegistryError(
+            said("the MCP server store is damaged", "errorsMcp.registry.storeDamaged")
+        ) from None
+
+
+def _parse(raw: str) -> dict:
     try:
         doc = json.loads(raw)
     except ValueError:
@@ -637,7 +650,30 @@ def read() -> dict:
         raise RegistryError(
             said("the MCP server store is damaged", "errorsMcp.registry.storeDamaged")
         )
-    return doc
+    checks: dict[str, list[dict]] = {}
+    for c in doc["checks"]:
+        checks.setdefault(c["server"], []).append(c)
+    return {"doc": doc, "checks": checks}
+
+
+def read() -> dict:
+    """The whole document as the caller's own copy, for whoever changes it."""
+    return parsed_file.copied(_shared()["doc"])
+
+
+@dataclass(frozen=True)
+class Reading:
+    """One read of the stores for many questions (a list asks per server and project). Shared:
+    read it, never change it."""
+
+    servers: list[dict]
+    checks: dict[str, list[dict]]
+    records: Records
+
+
+def reading() -> Reading:
+    kept = _shared()
+    return Reading(kept["doc"]["servers"], kept["checks"], _variables_records())
 
 
 @contextlib.contextmanager
@@ -661,11 +697,11 @@ def _find(doc: dict, sid: str) -> dict:
 def get(sid: str) -> dict:
     if not isinstance(sid, str) or not ID_RE.fullmatch(sid):
         raise NotFound(said("no such MCP server", "errorsMcp.registry.noSuchServer"))
-    return _find(read(), sid)
+    return parsed_file.copied(_find(_shared()["doc"], sid))
 
 
 def list_servers() -> list[dict]:
-    return list(read()["servers"])
+    return parsed_file.copied(_shared()["doc"]["servers"])
 
 
 def _bump(previous: float) -> float:
@@ -740,14 +776,6 @@ def create(payload: object, *, resolution: dict | None = None) -> dict:
     settings = _settings(payload.get("settings"), transport)
     with fence():
         doc = read()
-        if len(doc["servers"]) >= SERVERS_MAX:
-            raise RegistryError(
-                said(
-                    f"at most {SERVERS_MAX} MCP servers",
-                    "errorsMcp.registry.tooManyServers",
-                    serversMax=SERVERS_MAX,
-                )
-            )
         sid = secrets.token_hex(8) if resolution is None else resolution["id"]
         if any(s["id"] == sid for s in doc["servers"]):
             raise Conflict(
@@ -779,6 +807,7 @@ def create(payload: object, *, resolution: dict | None = None) -> dict:
         if origin is not None:
             rec["origin"] = origin
         doc["servers"].append(rec)
+        _check_room(doc["servers"], rec)
         _write(doc)
     return rec
 
@@ -837,14 +866,6 @@ def duplicate(sid: str, payload: object, expected: float) -> dict:
                     )
                 ),
                 "server_changed",
-            )
-        if len(doc["servers"]) >= SERVERS_MAX:
-            raise RegistryError(
-                said(
-                    f"at most {SERVERS_MAX} MCP servers",
-                    "errorsMcp.registry.tooManyServers",
-                    serversMax=SERVERS_MAX,
-                )
             )
         named = {s["variable"] for s in rec["settings"] if s["kind"] == "credential"}
         grant_var = next((s["variable"] for s in rec["settings"] if s["kind"] == "sign_in"), None)
@@ -1309,6 +1330,8 @@ def update(sid: str, payload: object, expected: float, *, resolution: dict | Non
             new["rev"] = rec["rev"] + 1
         new["updated_at"] = _bump(rec["updated_at"])
         doc["servers"] = [new if s["id"] == sid else s for s in doc["servers"]]
+        if (new["enabled"], new["projects"]) != (rec["enabled"], rec["projects"]):
+            _check_room(doc["servers"], new)
         _write(doc)
     return new
 
@@ -1461,7 +1484,32 @@ def _commit_grant(need: TokenNeeded, new: dict) -> bool:
     return True
 
 
-def _variables_records() -> list[dict]:
+class Records(list):
+    """The variables store's records, with the two lookups `_holder` makes per setting."""
+
+    @functools.cached_property
+    def shared(self) -> dict[str, dict]:
+        from . import template_vars as store
+
+        return {r["name"]: r for r in self if store._is_global(r)}
+
+    @functools.cached_property
+    def own(self) -> dict[tuple[str, str], dict]:
+        """By project and name; the first record of a name is the one that counts."""
+        from . import template_vars as store
+
+        out: dict[tuple[str, str], dict] = {}
+        for r in self:
+            if r["scope"] == store.SCOPE_PROJECT:
+                out.setdefault((r["project_id"], r["name"]), r)
+        return out
+
+
+def _indexed(records: list[dict]) -> Records:
+    return records if isinstance(records, Records) else Records(records)
+
+
+def _variables_records() -> Records:
     from . import template_vars as store
 
     try:
@@ -1474,7 +1522,7 @@ def _variables_records() -> list[dict]:
         raise RegistryError(
             said("the variables store cannot be read", "errorsMcp.registry.variablesUnreadable")
         )
-    return records
+    return Records(records)
 
 
 def _holder(
@@ -1485,17 +1533,15 @@ def _holder(
     through its ``ref: global`` binding, so there is no project-own grant)."""
     from . import template_vars as store
 
-    globals_ = {r["name"]: r for r in records if store._is_global(r)}
+    records = _indexed(records)
+    globals_ = records.shared
     if scope == SHARED:
         rec = globals_.get(name)
         if rec is None or rec["kind"] != kind or rec.get("unset"):
             return None, "missing"
         return rec, "shared"
-    for rec in records:
-        if rec["scope"] != store.SCOPE_PROJECT or rec["project_id"] != scope:
-            continue
-        if rec["name"] != name:
-            continue
+    rec = records.own.get((scope, name))
+    if rec is not None:
         if rec.get("ref") == store.REF_GLOBAL:
             holder = globals_.get(name)
             if holder is None or holder["kind"] != kind or holder.get("unset"):
@@ -1509,12 +1555,7 @@ def _holder(
 
 def _project_names(records: list[dict], pid: str, name: str) -> bool:
     """Whether project ``pid`` holds a record of ``name`` of any kind in the variables store."""
-    from . import template_vars as store
-
-    return any(
-        r["scope"] == store.SCOPE_PROJECT and r["project_id"] == pid and r["name"] == name
-        for r in records
-    )
+    return (pid, name) in _indexed(records).own
 
 
 def resolve(
@@ -1525,8 +1566,7 @@ def resolve(
     from . import secrets_broker
     from . import template_vars as store
 
-    if records is None:
-        records = _variables_records()
+    records = _variables_records() if records is None else _indexed(records)
     plain_over = rec["project_settings"].get(scope, {}) if scope != SHARED else {}
     parts: list = [rec["rev"], rec["source"], rec["args"]]
     if rec["transport"] == "stdio":
@@ -1635,15 +1675,11 @@ def resolve(
     )
 
 
-def _passing(doc: dict, sid: str, rev: int, digest: str) -> dict | None:
-    """The newest passing check of ``sid`` for exactly this revision and resolved set."""
-    for c in reversed(doc["checks"]):
-        if (
-            c["server"] == sid
-            and c["rev"] == rev
-            and c["digest"] == digest
-            and c["outcome"] == "passed"
-        ):
+def _passing(checks: list[dict], rev: int, digest: str) -> dict | None:
+    """The newest passing one of a server's ``checks`` for exactly this revision and resolved
+    set."""
+    for c in reversed(checks):
+        if c["rev"] == rev and c["digest"] == digest and c["outcome"] == "passed":
             return c
     return None
 
@@ -1664,10 +1700,9 @@ def _enable_gate(new: dict, projects: str | list[str], old: dict) -> None:
     added = [p for p in projects if p not in before]
     if not added:
         return
-    doc = read()
-    records = _variables_records()
+    now = reading()
     for pid in added:
-        r = resolve(new, pid, records=records)
+        r = resolve(new, pid, records=now.records)
         if r.missing:
             raise RegistryError(
                 said(
@@ -1677,7 +1712,7 @@ def _enable_gate(new: dict, projects: str | list[str], old: dict) -> None:
                     list=str(", ".join(r.missing)),
                 )
             )
-        if _passing(doc, new["id"], new["rev"], r.digest) is None:
+        if _passing(now.checks.get(new["id"], []), new["rev"], r.digest) is None:
             raise RegistryError(
                 said(
                     f"{pid}: run a check that passes before enabling it",
@@ -1685,6 +1720,26 @@ def _enable_gate(new: dict, projects: str | list[str], old: dict) -> None:
                     pid=str(pid),
                 )
             )
+
+
+def _check_room(servers: list[dict], changed: dict) -> None:
+    """No project may end up with more servers than an agent can be started with
+    (`PROJECT_SERVERS_MAX`), counting the ones turned on for all projects."""
+    on = [s for s in servers if s["enabled"]]
+    if not changed["enabled"] or not changed["projects"]:
+        return
+    everywhere = sum(s["projects"] == "all" for s in on)
+    each = collections.Counter(p for s in on if s["projects"] != "all" for p in s["projects"])
+    mine = each if changed["projects"] == "all" else changed["projects"]
+    if everywhere + max((each[p] for p in mine), default=0) > PROJECT_SERVERS_MAX:
+        raise RegistryError(
+            said(
+                f"a project can have at most {PROJECT_SERVERS_MAX} MCP servers turned on: with "
+                "more, Linux does not start the agent",
+                "errorsMcp.registry.projectServersFull",
+                max=PROJECT_SERVERS_MAX,
+            )
+        )
 
 
 def set_projects(sid: str, projects: object, expected: float) -> dict:
@@ -1750,7 +1805,7 @@ def record_check(
 
 
 def checks(sid: str) -> list[dict]:
-    return [c for c in read()["checks"] if c["server"] == sid]
+    return parsed_file.copied(_shared()["checks"].get(sid, []))
 
 
 # ---- delivery ----------------------------------------------------------------------------------
@@ -1784,8 +1839,8 @@ def deliver(sid: str, pid: str, *, check: tuple[int, str] | None = None) -> Deli
 
     Refused = secrets_broker.Refused
     try:
-        doc = read()
-        rec = _find(doc, sid)
+        kept = _shared()
+        rec = _find(kept["doc"], sid)
     except NotFound:
         raise Refused("server_unknown") from None
     except RegistryError:
@@ -1805,7 +1860,7 @@ def deliver(sid: str, pid: str, *, check: tuple[int, str] | None = None) -> Deli
         raise Refused("credentials_missing")
     if check is not None and r.digest != check[1]:
         raise Refused("server_changed")
-    if check is None and _passing(doc, sid, rec["rev"], r.digest) is None:
+    if check is None and _passing(kept["checks"].get(sid, []), rec["rev"], r.digest) is None:
         raise Refused("check_required")
     body: dict = {"name": rec["name"], "transport": rec["transport"]}
     if rec["transport"] == "http":
@@ -1835,12 +1890,13 @@ def still_current(sid: str, pid: str, digest: str) -> bool:
     """Whether a delivered copy for ``pid`` is still what delivery would hand out now (the broker's
     reconcile pass). Unknowable → False: the copy goes."""
     try:
-        doc = read()
-        rec = _find(doc, sid)
+        kept = _shared()
+        rec = _find(kept["doc"], sid)
         if not enabled_for(rec, pid):
             return False
         r = resolve(rec, pid)
-        return not r.missing and r.digest == digest and _passing(doc, sid, rec["rev"], digest)
+        passed = _passing(kept["checks"].get(sid, []), rec["rev"], digest)
+        return not r.missing and r.digest == digest and passed is not None
     except Exception:  # noqa: BLE001 — fail closed
         return False
 
@@ -1864,22 +1920,21 @@ def launch_specs(pid: str | None, secrets_env: Mapping[str, str] | None) -> list
     if not pid or not secrets_env:
         return []
     try:
-        doc = read()
-        if not doc["servers"]:
+        if not _shared()["doc"]["servers"]:
             return []
-        records = _variables_records()
+        now = reading()
     except RegistryError:
         log.warning("MCP servers: the stores cannot be read; none added to this launch")
         return []
     out = []
-    for rec in doc["servers"]:
+    for rec in now.servers:
         try:
             if not enabled_for(rec, pid):
                 continue
-            r = resolve(rec, pid, records=records)
+            r = resolve(rec, pid, records=now.records)
             if r.missing:
                 continue
-            passed = _passing(doc, rec["id"], rec["rev"], r.digest)
+            passed = _passing(now.checks.get(rec["id"], []), rec["rev"], r.digest)
             if passed is None:
                 continue
             out.append({"id": rec["id"], "name": rec["name"], "tools": list(passed["tools"])})
@@ -1895,16 +1950,17 @@ def project_tools(pid: str) -> list[dict]:
     ``check_required`` or ``unreadable``. A server that is not ready keeps the names its last
     passing check in this project recorded, so its parts keep their place. Raises `RegistryError`
     when a store can't be read. The names are the server's own words: outside text."""
-    doc = read()
-    records = _variables_records() if doc["servers"] else []
+    if not _shared()["doc"]["servers"]:
+        return []
+    now = reading()
     out = []
-    for rec in doc["servers"]:
+    for rec in now.servers:
         if rec["projects"] != "all" and pid not in rec["projects"]:
             continue
-        passed = None
+        passed, checks = None, now.checks.get(rec["id"], [])
         try:
-            r = resolve(rec, pid, records=records)
-            passed = _passing(doc, rec["id"], rec["rev"], r.digest)
+            r = resolve(rec, pid, records=now.records)
+            passed = _passing(checks, rec["rev"], r.digest)
             if not rec["enabled"]:
                 state = "off"
             elif r.missing:
@@ -1916,11 +1972,7 @@ def project_tools(pid: str) -> list[dict]:
             state = "unreadable"
         if passed is None:
             passed = next(
-                (
-                    c
-                    for c in reversed(doc["checks"])
-                    if c["server"] == rec["id"] and c["scope"] == pid and c["outcome"] == "passed"
-                ),
+                (c for c in reversed(checks) if c["scope"] == pid and c["outcome"] == "passed"),
                 None,
             )
         tools = list(passed["tools"]) if passed is not None else []
@@ -1936,18 +1988,16 @@ def public(rec: dict) -> dict:
     return {k: rec[k] for k in rec}
 
 
-def status(rec: dict, project_ids: list[str]) -> dict:
-    """Per-project state for the server page: credential sources, check state, enabled."""
-    doc = read()
-    records = _variables_records()
+def status(rec: dict, project_ids: list[str], *, now: Reading | None = None) -> dict:
+    """Per-project state for the server page: credential sources, check state, enabled. A list
+    passes one ``now`` for all its servers."""
+    now = now or reading()
+    records, checks = now.records, now.checks.get(rec["id"], [])
     rows = []
     for pid in project_ids:
         r = resolve(rec, pid, records=records)
-        newest = next(
-            (c for c in reversed(doc["checks"]) if c["server"] == rec["id"] and c["scope"] == pid),
-            None,
-        )
-        passing = _passing(doc, rec["id"], rec["rev"], r.digest)
+        newest = next((c for c in reversed(checks) if c["scope"] == pid), None)
+        passing = _passing(checks, rec["rev"], r.digest)
         if r.missing:
             state = "needs_credentials"
         elif passing is not None:
@@ -1989,6 +2039,6 @@ def status(rec: dict, project_ids: list[str]) -> dict:
         "projects": rows,
         "shared": {
             "missing": list(shared.missing),
-            "check": "passed" if _passing(doc, rec["id"], rec["rev"], shared.digest) else "not_run",
+            "check": "passed" if _passing(checks, rec["rev"], shared.digest) else "not_run",
         },
     }

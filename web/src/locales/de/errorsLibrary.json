@@ -47,7 +47,6 @@
   "scope.cannotEnforceSpecialist": "{unenforceable}: {agent} kann den Rahmen eines Spezialisten nicht durchsetzen",
   "scope.scopeMcpServersList": "scope.mcp_servers muss eine Liste von Servernamen sein",
   "scope.scopeMcpServersListed": "scope.mcp_servers: {name} steht doppelt in der Liste",
-  "scope.scopeMcpServersLists": "scope.mcp_servers nennt höchstens {serversMax} Server",
   "scope.scopeMcpServersOne": "scope.mcp_servers: {name} gehört nicht zu den Werkzeugen von {name2}",
   "scope.scopeMcpServersServer": "scope.mcp_servers: ein Servername ist fehlerhaft",
   "scope.scopeObject": "scope muss ein Objekt sein",

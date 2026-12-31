@@ -36,10 +36,10 @@ from . import brand, runs_text, stored_text, webhook_events
 from .error_text import said
 from .sqlite_ids import id_batches
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 #: The schemas `rollback_schema` may stamp the store down to: the previous build's.
-ROLLBACK_TARGETS: frozenset[int] = frozenset({9})
+ROLLBACK_TARGETS: frozenset[int] = frozenset({9, 10})
 
 #: The claim's refusal when the consent receipt no longer equals the config's scope (a receipt from
 #: before a scope field existed, or a hand edit). Never run; the due check and Run now both flag it
@@ -531,6 +531,16 @@ def _to_v10(con: sqlite3.Connection) -> None:
             con.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
 
 
+def _to_v11(con: sqlite3.Connection) -> None:
+    """What one Save of the canvas wrote (#3033, `flow_changes`): its plan (``ref`` empty) and one
+    row per automation, committed with that automation's own write. Additive and idempotent, as
+    `_to_v10` is."""
+    con.execute(
+        "CREATE TABLE IF NOT EXISTS automation_saves (operation TEXT NOT NULL, ref TEXT NOT NULL, "
+        "plan TEXT, at REAL NOT NULL, PRIMARY KEY (operation, ref))"
+    )
+
+
 #: The automation's own sentence columns: a write of one through `mutate` or `_settle` stores
 #: its message beside it (`_with_msgs`).
 _SENTENCE_COLUMNS = ("paused_reason", "reapproval_reason", "check_note")
@@ -571,6 +581,7 @@ _MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     7: _to_v8,
     8: _to_v9,
     9: _to_v10,
+    10: _to_v11,
 }
 
 
@@ -761,7 +772,8 @@ def rollback_schema(to: int) -> dict:
     names (every ``INSERT`` here names its columns, and every read projects named ones), so the
     way back is ``user_version`` set to ``to`` in one transaction, and nothing else: no column is
     dropped, nothing is copied. Opening the store with this build again re-runs the idempotent
-    v9 → v10 step and converges. A message the older build left stale (it rewrote the English
+    steps and converges. v11 only adds the table of the canvas's saves (#3033), which an older
+    build never names. A message the older build left stale (it rewrote the English
     beside it) no longer renders to that English, so it is never shown."""
     if to not in ROLLBACK_TARGETS:
         raise StoreError(
@@ -1006,6 +1018,93 @@ def source_of(aid: str, config: dict | None) -> str | None:
 _AID_RE = re.compile(r"^[0-9a-f]{16}$")
 
 
+#: How long a Save can be finished by repeating it. After that its receipts go and only its id
+#: stays, so a late repeat is refused instead of being taken for a new Save.
+SAVES_KEEP_S = 30 * 86400.0
+_EXPIRED = "{}"
+
+
+def _receipt(con: sqlite3.Connection, receipt: tuple[str, str] | None) -> None:
+    """Record, inside the write's own transaction, that this Save made this write."""
+    if receipt is not None:
+        con.execute(
+            "INSERT INTO automation_saves (operation, ref, at) VALUES (?,?,?)",
+            (*receipt, time.time()),
+        )
+
+
+def begin_save(operation: str, plan: dict) -> dict:
+    """Record what a Save was given, once; returns what the operation was FIRST given (empty: it
+    expired)."""
+    now = time.time()
+    with _tx() as con:
+        old = con.execute(
+            "SELECT operation FROM automation_saves WHERE ref='' AND plan!=? AND at<?",
+            (_EXPIRED, now - SAVES_KEEP_S),
+        ).fetchall()
+        for (late,) in old:
+            con.execute("DELETE FROM automation_saves WHERE operation=? AND ref!=''", (late,))
+            con.execute("UPDATE automation_saves SET plan=? WHERE operation=?", (_EXPIRED, late))
+        con.execute(
+            "INSERT OR IGNORE INTO automation_saves (operation, ref, plan, at) VALUES (?,'',?,?)",
+            (operation, json.dumps(plan), now),
+        )
+        got = con.execute(
+            "SELECT plan FROM automation_saves WHERE operation=? AND ref=''", (operation,)
+        ).fetchone()
+        return json.loads(got["plan"])
+
+
+#: The playbook of a Save, beside its automations' ids (which hold no colon).
+_PLAYBOOK = ":playbook"
+
+
+def claim_playbook(operation: str, mark: list[int]) -> bool:
+    """A Save is about to replace the playbook directory ``mark`` names. Called under the playbook
+    store's exclusive lock. False: it claimed another one before, so it may already have written."""
+    with _tx() as con:
+        con.execute(
+            "INSERT OR IGNORE INTO automation_saves (operation, ref, plan, at) VALUES (?,?,?,?)",
+            (operation, _PLAYBOOK, json.dumps({"mark": mark}), time.time()),
+        )
+        got = con.execute(
+            "SELECT plan FROM automation_saves WHERE operation=? AND ref=?", (operation, _PLAYBOOK)
+        ).fetchone()
+        return json.loads(got["plan"]) == {"mark": mark}
+
+
+def playbook_written(operation: str) -> None:
+    """The claimed playbook write was made (still under the playbook store's lock)."""
+    with _tx() as con:
+        con.execute(
+            "UPDATE automation_saves SET plan=? WHERE operation=? AND ref=?",
+            (json.dumps({"done": True}), operation, _PLAYBOOK),
+        )
+
+
+def playbook_of(operation: str) -> dict | None:
+    """What a Save recorded of its playbook: ``{"mark"}`` (claimed), ``{"done"}`` or None."""
+    with _read() as con:
+        got = con.execute(
+            "SELECT plan FROM automation_saves WHERE operation=? AND ref=?", (operation, _PLAYBOOK)
+        ).fetchone()
+    return json.loads(got["plan"]) if got else None
+
+
+def save_of(operation: str) -> tuple[dict | None, frozenset[str]]:
+    """What a Save was given (None: it never began, empty: it expired) and the automations it has
+    written. Expiry is by age, not by whether anything has cleaned up since."""
+    with _read() as con:
+        rows = con.execute(
+            "SELECT ref, plan, at FROM automation_saves WHERE operation=?", (operation,)
+        ).fetchall()
+    plan = next((r for r in rows if not r["ref"]), None)
+    if plan is not None:
+        late = plan["at"] < time.time() - SAVES_KEEP_S
+        plan = {} if late else json.loads(plan["plan"])
+    return plan, frozenset(r["ref"] for r in rows if r["ref"] not in ("", _PLAYBOOK))
+
+
 def create(
     config: dict,
     pins: dict,
@@ -1014,6 +1113,7 @@ def create(
     aid: str | None = None,
     made_from: dict | None = None,
     check: Callable[[dict], None] | None = None,
+    receipt: tuple[str, str] | None = None,
 ) -> dict:
     """``aid`` lets a caller choose the id, so it can find what it created after a crash (a
     workflow install, #2610). An id that exists is refused: the caller looks first.
@@ -1051,6 +1151,7 @@ def create(
                 ts,
             ),
         )
+        _receipt(con, receipt)
         return _get(con, aid)
 
 
@@ -1101,6 +1202,7 @@ def mutate(
     *,
     expect_revision: int | None = None,
     check: Callable[[dict], None] | None = None,
+    receipt: tuple[str, str] | None = None,
 ) -> dict:
     """Read-modify-write one automation under ONE transaction.
 
@@ -1127,6 +1229,7 @@ def mutate(
         enc["updated_at"] = time.time()
         cols = ", ".join(f"{k}=?" for k in enc)
         con.execute(f"UPDATE automations SET {cols} WHERE id=?", (*enc.values(), aid))  # noqa: S608
+        _receipt(con, receipt)
         return _get(con, aid)
 
 
@@ -1150,6 +1253,7 @@ def delete(
     *,
     expect_revision: int | None = None,
     also: Callable[[dict, list[dict], Callable[[], None]], None] | None = None,
+    receipt: tuple[str, str] | None = None,
 ) -> None:
     """Delete one automation and what belongs to it, in ONE transaction.
 
@@ -1205,6 +1309,7 @@ def delete(
         ):
             con.execute(f"DELETE FROM {table} WHERE automation_id=?", (aid,))  # noqa: S608
         con.execute("DELETE FROM automations WHERE id=?", (aid,))
+        _receipt(con, receipt)
         if also is not None:
             # Last, after every refusal above: what it deletes outside this database is never
             # gone while the automation stays.

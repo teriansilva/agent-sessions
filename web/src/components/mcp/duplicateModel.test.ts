@@ -162,7 +162,7 @@ describe("the request and its retries", () => {
     expect(refusalPlace("a name is lowercase letters, digits, - and _ (2–32, letter first)", G, rows)).toEqual({ field: "name" });
     expect(refusalPlace("no secret named nc_work in Variables", G, rows)).toEqual({ field: "row", variable: "nc_pass" });
     expect(refusalPlace("nc_work in Variables is not a secret", G, rows)).toEqual({ field: "row", variable: "nc_pass" });
-    expect(refusalPlace("at most 64 MCP servers", G, rows)).toEqual({ field: "form" });
+    expect(refusalPlace("the MCP server store is damaged", G, rows)).toEqual({ field: "form" });
   });
 
   test("the words: what stays in Variables, and what the copy still needs", () => {

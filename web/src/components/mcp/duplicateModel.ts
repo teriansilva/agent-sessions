@@ -21,7 +21,7 @@ function nextFree(base: string, taken: ReadonlySet<string>, rule: RegExp, max: n
     const head = base.slice(0, max - tail.length).replace(/[-_]+$/, "");
     const candidate = `${head}${tail}`;
     if (!taken.has(candidate) && rule.test(candidate)) return candidate;
-    if (n > 999) return candidate; // a registry holds at most 64 servers: never reached
+    if (n > 999) return candidate; // the server says so if that name is taken
   }
 }
 

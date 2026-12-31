@@ -71,7 +71,7 @@ import secrets
 import stat
 import time
 import tomllib
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -1771,10 +1771,32 @@ def create_playbook(files: object, *, _publication=None, _mirror: bool = False) 
     return out
 
 
-def update_playbook(pid: str, expect: str, files: object, *, _mirror: bool = False) -> dict:
+def dir_mark(root_fd: int, pid: str) -> list[int] | None:
+    """Which directory holds ``pid`` now, and when its entries last changed. Every write here
+    exchanges the directory, so the same mark means that nothing was written since, also when the
+    content went away and came back."""
+    try:
+        st = os.stat(pid, dir_fd=root_fd, follow_symlinks=False)
+    except OSError:
+        return None
+    return [st.st_ino, st.st_ctime_ns]
+
+
+def update_playbook(
+    pid: str,
+    expect: str,
+    files: object,
+    *,
+    _mirror: bool = False,
+    claim: Callable[[list[int] | None], None] | None = None,
+    written: Callable[[], None] | None = None,
+) -> dict:
     """Replace a `local` playbook's whole tree, fenced by the revision the operator loaded. The id
     is the identity: `identity.id` must stay `pid` (no rename — duplicate, then delete). A synced
-    mirror (#2128) is replaced by the mirror-apply path only (``_mirror``)."""
+    mirror (#2128) is replaced by the mirror-apply path only (``_mirror``).
+
+    ``claim(mark)`` runs under the lock right before the exchange and raises to refuse it;
+    ``written()`` runs under the same lock once it is made (#3033)."""
     playbook_id(pid)
     if _mirror:
         if not library_ids.is_mirror_shape(pid):
@@ -1814,6 +1836,8 @@ def update_playbook(pid: str, expect: str, files: object, *, _mirror: bool = Fal
                 held = _legacy_pointer_at(root_fd, pid)
                 legacy = f"{held[0]} {held[1]}" if held else None
         if tree.digest() != expect:
+            if claim is not None:
+                claim(dir_mark(root_fd, pid))
             staging = (
                 _stage(root_fd, tree, pid, origin=previous, legacy=legacy)
                 if previous or legacy
@@ -1839,6 +1863,8 @@ def update_playbook(pid: str, expect: str, files: object, *, _mirror: bool = Fal
                 or _origin_pointer_at(root_fd, staging) != previous
             ):
                 _put_back(root_fd, staging, pid, exchange=True, staged=tree.digest())
+            if written is not None:
+                written()
             kept = _retain(root_fd, staging, pid)  # the OLD tree, proven the checked revision
         else:
             kept = None

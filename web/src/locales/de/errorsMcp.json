@@ -1,4 +1,5 @@
 {
+  "registry.projectServersFull": "in einem Projekt können höchstens {max} MCP-Server eingeschaltet sein: Mit mehr startet Linux den Agenten nicht",
   "check.brokerUnavailable": "der Secrets-Broker von {product} ist nicht verfügbar (er braucht RAM-gestützten Speicher)",
   "check.exited": "der Server hat sich beendet",
   "check.installed": "installiert",
@@ -206,7 +207,6 @@
   "registry.storeDamaged": "der Speicher der MCP-Server ist beschädigt",
   "registry.storeNewer": "der Speicher der MCP-Server ist beschädigt oder stammt von einem neueren {product}",
   "registry.storesBusy": "die Speicher blieben belegt; nichts wurde behalten, melde dich erneut an",
-  "registry.tooManyServers": "höchstens {serversMax} MCP-Server",
   "registry.unknownDuplicateField": "unbekanntes Feld eines Duplikats",
   "registry.unknownOrReadOnlyField": "unbekanntes oder schreibgeschütztes Feld eines Servers",
   "registry.unknownServerField": "unbekanntes Feld eines Servers",

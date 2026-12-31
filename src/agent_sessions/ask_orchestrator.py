@@ -69,6 +69,7 @@ from . import (
     ask_memory,
     ask_mission,
     ask_operations,
+    ask_pages,
     ask_screen,
     ask_settings,
     ask_shell,
@@ -5941,10 +5942,17 @@ async def _propose_secret(turn: _Turn, args: dict) -> tuple[dict, dict]:
     return await _stage(turn, staged["op"], staged["target"], staged["title"], staged["fields"])
 
 
+def _list_from(args: dict) -> int:
+    at = ask_pages.start(args)
+    if at is None:
+        raise _ToolRefused("refused: from is the next_from of the list before", "bad_arguments")
+    return at
+
+
 async def _list_mcp_servers(turn: _Turn, args: dict) -> tuple[dict, dict]:
     from . import ask_mcp
 
-    out, known, projects = await _library_read(turn, ask_mcp.list_mcp_servers)
+    out, known, projects = await _library_read(turn, ask_mcp.list_mcp_servers, _list_from(args))
     turn.mcp.update(known)
     turn.mcp_projects.update(projects)
     return out, {"count": len(out["servers"])}
@@ -6232,7 +6240,7 @@ async def _connector(fn, turn: _Turn, *args) -> tuple[dict, dict]:
 
 
 async def _list_connectors(turn: _Turn, args: dict) -> tuple[dict, dict]:
-    return await _connector(connector_hq.list_connectors, turn)
+    return await _connector(connector_hq.list_connectors, turn, _list_from(args))
 
 
 async def _list_recipients(turn: _Turn, args: dict) -> tuple[dict, dict]:
@@ -7430,7 +7438,7 @@ TOOLS: dict[str, Tool] = {
                 "Variables secret name only. Per project, enabled, source "
                 "(own/shared/missing/none_needed) and check (passed/failed/stale/not_run). "
                 "Includes project IDs/names for cards.",
-                {},
+                dict(ask_pages.FROM),
                 [],
             ),
             _list_mcp_servers,
@@ -7575,7 +7583,7 @@ TOOLS: dict[str, Tool] = {
                 "Call first for connector_index. Lists connected services by name, host, "
                 "category and supported searches, plus storage root and mail folder refs for "
                 "connector_list.",
-                {},
+                dict(ask_pages.FROM),
                 [],
             ),
             _list_connectors,

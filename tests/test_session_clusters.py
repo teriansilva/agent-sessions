@@ -106,13 +106,10 @@ def test_an_operator_cluster_is_kept_and_survives_empty():
     assert made["id"] in sc.read_checked()["clusters"]
 
 
-def test_a_project_takes_at_most_twelve_clusters():
-    for i in range(sc.MAX_CLUSTERS_PER_PROJECT):
+def test_the_operator_makes_any_number_of_clusters():
+    for i in range(40):
         sc.create(P, f"c{i}")
-    with pytest.raises(sc.ClustersError) as e:
-        sc.create(P, "one too many")
-    assert e.value.status == 409
-    sc.create(Q, "another project is not affected")
+    assert len(sc.read_checked()["clusters"]) == 40
 
 
 def test_placing_is_refused_across_projects_and_for_an_unknown_cluster():
@@ -381,22 +378,40 @@ def test_a_session_the_model_was_not_asked_about_keeps_its_cluster():
     assert set(sc.read_checked()["membership"]) == {S3, S4}
 
 
-def test_new_ai_clusters_beyond_the_cap_are_dropped_and_protected_ones_stay():
-    kept_ids = [sc.create(P, f"op{i}")["id"] for i in range(sc.MAX_CLUSTERS_PER_PROJECT - 1)]
-    keys = [f"claude:k{i}" for i in range(6)]
+def test_only_the_clusters_the_sweep_made_itself_count_and_are_dropped():
+    """#3008: with 12 or more of the operator's, the sweep still groups the rest, and none of the
+    operator's goes for it."""
+    mine = [sc.create(P, f"op{i}")["id"] for i in range(30)]
+    n = sc.MAX_AI_CLUSTERS_PER_PROJECT + 2
+    keys = [f"claude:k{i}" for i in range(2 * n)]
     plan = {
         "new": [
-            {"title": "First", "summary": "", "members": keys[0:2]},
-            {"title": "Second", "summary": "", "members": keys[2:4]},
-            {"title": "Third", "summary": "", "members": keys[4:6]},
+            {"title": f"AI {i}", "summary": "", "members": keys[2 * i : 2 * i + 2]}
+            for i in range(n)
         ]
     }
     assert _commit(plan, keys=keys) == "committed"
     doc = sc.read_checked()
-    assert len(doc["clusters"]) == sc.MAX_CLUSTERS_PER_PROJECT
-    assert set(kept_ids) <= set(doc["clusters"])
-    assert [c["ai_title"] for c in doc["clusters"].values() if c["source"] == "ai"] == ["First"]
-    assert set(doc["membership"]) == set(keys[0:2])
+    assert set(mine) <= set(doc["clusters"])
+    made = [c["ai_title"] for c in doc["clusters"].values() if c["source"] == "ai"]
+    assert sorted(made) == sorted(f"AI {i}" for i in range(sc.MAX_AI_CLUSTERS_PER_PROJECT))
+    assert set(doc["membership"]) == set(keys[: 2 * sc.MAX_AI_CLUSTERS_PER_PROJECT])
+
+
+def test_a_cluster_the_operator_took_over_no_longer_counts():
+    n = sc.MAX_AI_CLUSTERS_PER_PROJECT
+    keys = [f"claude:k{i}" for i in range(2 * n + 2)]
+    first = [
+        {"title": f"AI {i}", "summary": "", "members": keys[2 * i : 2 * i + 2]} for i in range(n)
+    ]
+    assert _commit({"new": first}, keys=keys[: 2 * n]) == "committed"
+    more = {"new": [{"title": "One more", "summary": "", "members": keys[2 * n :]}]}
+    titles = lambda: {c["ai_title"] for c in sc.read_checked()["clusters"].values()}  # noqa: E731
+    assert _commit(more, keys=keys[2 * n :], live=_live(*keys)) == "committed"
+    assert "One more" not in titles()
+    sc.rename(next(iter(sc.read_checked()["clusters"])), "Mine now")
+    assert _commit(more, keys=keys[2 * n :], live=_live(*keys)) == "committed"
+    assert "One more" in titles() and len(titles()) == n + 1
 
 
 def test_stored_titles_and_summaries_are_cleaned_and_cut_at_commit():

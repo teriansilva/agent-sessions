@@ -44,7 +44,7 @@ import re
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
-from .. import ask_store, connector_http, connector_imap, prompts, template_secrets
+from .. import ask_pages, ask_store, connector_http, connector_imap, prompts, template_secrets
 from . import manifest as manifest_mod
 from . import store
 from .adapters import common, for_kind
@@ -299,7 +299,7 @@ def _error(e: connector_http.ConnectorError) -> Refused:
 # ---- the tools -----------------------------------------------------------------------------------
 
 
-async def list_connectors(turn: TurnConnectors) -> tuple[dict, dict]:
+async def list_connectors(turn: TurnConnectors, at: int = 0) -> tuple[dict, dict]:
     def rows() -> list[dict]:
         doc = store.read()
         bundled = manifest_mod.bundled()
@@ -346,8 +346,8 @@ async def list_connectors(turn: TurnConnectors) -> tuple[dict, dict]:
     turn.minted = {n: count for n, count in turn.minted.items() if n in turn.refs}
     turn.recipients = {}
     turn.versions = {k: v for k, v in turn.versions.items() if k[0] in turn.refs}
-    out = []
-    for n, r in enumerate(listed):
+    part = ask_pages.Part(at, len(listed))
+    for n, r in enumerate(listed[at:], at):
         row = {"connector_index": n, "label": r["label"], "host": r["host"]}
         row["category"] = r["category"]
         row["search_kinds"] = list(CATEGORY_KINDS.get(r["category"], ()))
@@ -378,8 +378,9 @@ async def list_connectors(turn: TurnConnectors) -> tuple[dict, dict]:
                     f"email: the first line is the subject (at most {SUBJECT_MAX} characters), "
                     "the rest is the body"
                 )
-        out.append(row)
-    return {"connectors": out}, {"count": len(out)}
+        if not part.add(row):
+            break
+    return {"connectors": part.rows, **part.more()}, {"count": len(part.rows)}
 
 
 async def search(turn: TurnConnectors, args: dict) -> tuple[dict, dict]:

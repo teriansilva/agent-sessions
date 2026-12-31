@@ -1,4 +1,5 @@
 {
+  "store.storeFull": "the connector store is full",
   "http.answered": "{host} answered {status}",
   "http.answeredCompressed": "{host} answered compressed",
   "http.answeredRedirectWhichFollowed": "{host} answered with a redirect, which is not followed",
@@ -124,7 +125,6 @@
   "store.listedTwice": "{address} is listed twice",
   "store.mailOrigin": "{secure}:// or {plain}:// and a server name",
   "store.missionDeliveryProgressTry": "a mission delivery is in progress — try again",
-  "store.mostConnectors": "at most {instancesMax} connectors",
   "store.mostMessagesHourThrough": "at most {sendRateMax} messages an hour through one connector",
   "store.namesSourcesEachOnce": "only names 1 to 20 sources, each once",
   "store.notificationsGoPrivateChat": "notifications go only to a private chat with the bot, a room of just you and the bot, or your own address",

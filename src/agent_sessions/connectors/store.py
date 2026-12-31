@@ -56,7 +56,9 @@ from . import secrets as creds
 from .adapters.common import COLLECTION_RE, valid_path
 
 STORE_VERSION = 1
-INSTANCES_MAX = 32
+#: The store's file size: a reader takes no more, so a write past it is refused. There is no limit
+#: on how many connectors there are (#3008); this is room for tens of thousands.
+STORE_MAX_BYTES = 32 * 1024 * 1024
 AUDIT_MAX = 200
 LOGIN_MAX = 80
 #: A `basic` connector's account name (#1829): plain text, never secret, never a ':' (it is the
@@ -744,7 +746,7 @@ def _read(path: Path) -> dict:
         ) from None
     try:
         with os.fdopen(fd, "rb") as fh:
-            raw = fh.read(4 * 1024 * 1024 + 1)
+            raw = fh.read(STORE_MAX_BYTES + 1)
     except OSError as e:
         raise StoreUnreadable(
             said(
@@ -768,7 +770,6 @@ def _read(path: Path) -> dict:
         or doc["version"] != STORE_VERSION
         or not isinstance(doc["instances"], list)
         or not isinstance(doc["audit"], list)
-        or len(doc["instances"]) > INSTANCES_MAX
         or not all(_valid_instance(i) for i in doc["instances"])
         or not all(_valid_audit(r) for r in doc["audit"])
         or len({i["id"] for i in doc["instances"]}) != len(doc["instances"])
@@ -806,6 +807,10 @@ def _locked() -> Iterator[tuple[Path, dict]]:
 
 
 def _write(path: Path, doc: dict) -> None:
+    if len(json.dumps(doc, indent=2).encode()) > STORE_MAX_BYTES:  # as `atomic_write_json` does
+        raise Refused(
+            said("the connector store is full", "errorsConnectors.store.storeFull"), "too_large"
+        )
     atomicjson.atomic_write_json(path, doc, mode=0o600)
 
 
@@ -1350,15 +1355,6 @@ def add(manifest_id: str) -> dict:
         )
 
     def apply(doc: dict, now: float) -> dict:
-        if len(doc["instances"]) >= INSTANCES_MAX:
-            raise Refused(
-                said(
-                    f"at most {INSTANCES_MAX} connectors",
-                    "errorsConnectors.store.mostConnectors",
-                    instancesMax=INSTANCES_MAX,
-                ),
-                "too_many",
-            )
         inst = {
             "id": f"c_{_random.token_hex(6)}",
             "manifest_id": m.id,

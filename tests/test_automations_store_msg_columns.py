@@ -117,8 +117,8 @@ def v9() -> Path:
 def test_v10_only_adds_nullable_message_columns(v9):
     before = _contents(v9)
     assert store.get("a1")["paused_reason"] == "paused: the folder is gone"  # opens → migrates
-    assert _version(v9) == 10
-    assert _contents(v9) == before
+    assert _version(v9) == store.SCHEMA_VERSION
+    assert _contents(v9) == {**before, "automation_saves": []}  # v11's table (#3033), empty
     con = sqlite3.connect(v9)
     try:
         for table, column in store.MSG_COLUMNS:
@@ -143,7 +143,7 @@ def test_rollback_changes_only_the_version_and_an_old_build_runs_on_the_file(v9)
     before = _contents(v9)
     cols = _columns(v9)
 
-    assert store.rollback_schema(9) == {"from": 10, "to": 9}
+    assert store.rollback_schema(9) == {"from": store.SCHEMA_VERSION, "to": 9}
     assert _version(v9) == 9
     assert _contents(v9) == before and _columns(v9) == cols  # nothing dropped, nothing copied
     assert len(list(v9.parent.glob("automations.db.bak-v*"))) == 1
@@ -162,7 +162,7 @@ def test_rollback_changes_only_the_version_and_an_old_build_runs_on_the_file(v9)
     # This build again: the idempotent step converges, nothing is added twice.
     store.reset_schema_cache_for_test()
     assert store.get("a1")["id"] == "a1"
-    assert _version(v9) == 10 and _columns(v9) == cols
+    assert _version(v9) == store.SCHEMA_VERSION and _columns(v9) == cols
     run = store.get_run("r1")
     assert run["reason"] == "rewritten by the older build"
     assert [s["detail"] for s in run["steps"]][-1] == "written by the older build"
@@ -181,7 +181,7 @@ def test_rollback_refuses_what_it_cannot_do(v9):
 def test_the_cli_rolls_the_store_back(v9, capsys):
     store.get("a1")
     assert cli.main(["automations-schema", "rollback", "--to", "9"]) == 0
-    assert "schema 10 → 9" in capsys.readouterr().out
+    assert f"schema {store.SCHEMA_VERSION} → 9" in capsys.readouterr().out
     assert _version(v9) == 9
     assert cli.main(["automations-schema", "rollback", "--to", "3"]) == 2
 
@@ -193,7 +193,7 @@ def test_a_fresh_store_has_the_columns_an_upgraded_one_has(v9, tmp_path, monkeyp
     monkeypatch.setenv("AGENT_SESSIONS_AUTOMATIONS_DB", str(fresh))
     store.reset_schema_cache_for_test()
     assert store.list_all() == []
-    assert _version(fresh) == store.SCHEMA_VERSION == 10
+    assert _version(fresh) == store.SCHEMA_VERSION
     assert _columns(fresh) == upgraded
 
 

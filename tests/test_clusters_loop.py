@@ -248,6 +248,24 @@ def test_unknown_aliases_duplicates_oversize_titles_and_control_characters_are_d
     assert sorted(doc["membership"]) == [_key(1), _key(2)]
 
 
+def test_the_model_is_shown_a_bounded_part_and_a_long_reply_is_read(fleet, model, monkeypatch):
+    """#3008: any number of clusters. The ones that hold a session asked about are always shown."""
+    pid = DEFAULT
+    old = sc.create(pid, "Oldest, in use", now=1.0)["id"]
+    sc.place(_key(1), old, pid)
+    for i in range(clusters_loop.MAX_SHOWN_CLUSTERS + 20):
+        sc.create(pid, f"op{i:03d}", now=10.0 + i)
+    model.reply = lambda payload: {
+        "clusters": [{"ref": c["ref"], "title": "", "members": []} for c in payload["clusters"]]
+    }
+    report = _run(project_id=pid, force=True)
+    assert report["projects"][0]["status"] == "committed"
+    shown = [c["title"] for c in model.calls[-1]["clusters"]]
+    assert len(shown) == clusters_loop.MAX_SHOWN_CLUSTERS and shown[0] == "Oldest, in use"
+    assert shown[-1] == f"op{clusters_loop.MAX_SHOWN_CLUSTERS + 19:03d}" and "op000" not in shown
+    assert len(sc.read_checked()["clusters"]) == clusters_loop.MAX_SHOWN_CLUSTERS + 21
+
+
 def test_a_placed_member_moved_and_a_kept_title_changed_are_both_re_imposed(fleet, model):
     model.reply = _two_topics
     _run()

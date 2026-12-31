@@ -350,12 +350,12 @@ def test_one_source_that_cannot_be_read_costs_the_others_nothing(world, monkeypa
     assert after == {t: n for t, n in before.items() if n["source"] != broken}
 
 
-def test_a_source_is_bounded_and_the_rest_counted(monkeypatch):
+def test_every_part_of_a_source_is_listed(monkeypatch):
     many = [{"id": f"w{i}", "name": "x" * 400 + "\n\x1b[31m"} for i in range(700)]
     monkeypatch.setattr(webhooks, "pickable", lambda: many)
     by, sources = _read()
     mine = [n for n in by.values() if n["source"] == "webhook"]
-    assert len(mine) == flow_catalog.NODES_MAX and sources["webhook"]["total"] == 700
+    assert len(mine) == sources["webhook"]["total"] == 700
     assert {len(n["label"]) for n in mine} == {flow_catalog.LABEL_MAX}
 
 

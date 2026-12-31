@@ -346,6 +346,9 @@ such as listing a folder.
 
 ## Limits
 
+- **Any number of servers, at most 100 turned on in one project.** Claude Code gets a session's
+  servers in a single command-line argument, and Linux limits how long that may be: with more, no
+  session would start in the project. Servers for **All projects** count in each of them.
 - **Third-party code runs as your user.** A package server runs inside every session that gets it,
   with your permissions. A remote server receives your sessions' tool calls and the credentials
   you set for it. Only add servers you trust. Review is there to show what will run, not to vouch

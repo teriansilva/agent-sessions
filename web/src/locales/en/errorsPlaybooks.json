@@ -15,7 +15,6 @@
   "fleet.fleetOperationJournalDamaged": "the fleet operation journal is damaged",
   "fleet.suchFleetOperation": "no such fleet operation",
   "layout.badPositions": "the positions of the steps are not valid",
-  "layout.full": "no more workflow layouts can be stored",
   "layout.noWorkflow": "there is no such workflow",
   "layout.tooLarge": "request is too large",
   "layout.unavailable": "the stored layout can’t be read or saved right now",

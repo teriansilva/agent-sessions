@@ -55,8 +55,15 @@ file sizes instead of its texts, and the pages draw cards while you scroll. At t
 counts every list answers in under a second once each item has been read, and in up to 4 seconds the
 first time after a start.
 
+The counts on connectors (32), MCP servers (64, and 65 in a specialist's scope), website sign-ins (50),
+open workflow setups (100) and a project's clusters (12, now only for the ones HQ makes by itself) are
+gone as well. HQ's lists of them come in parts, so HQ reaches every one.
+
 | Limit | Value | Where | Reason | Checked in / read by | Test | Verdict |
 |---|---|---|---|---|---|---|
+| MCP servers turned on in one project | 100 | `mcp_registry.PROJECT_SERVERS_MAX` | Technical: Claude Code takes them in one argument, and Linux refuses one over 128 KiB; no agent would start | creating a server, changing its projects or its switch | `test_any_number_connections.py` | keep |
+| Clusters HQ makes by itself in a project | 12 | `session_clusters.MAX_AI_CLUSTERS_PER_PROJECT` | Its grouping should stay an overview; the operator's own don't count | the sweep's commit | `test_session_clusters.py` | keep |
+| Size of the connector store | 32 MiB | `connectors/store.STORE_MAX_BYTES` | Safeguard: a damaged file is not read into memory whole; room for tens of thousands of connectors | every read and write | `test_any_number_connections.py` | keep |
 | Variables bound to one project | 64 | `template_vars.PROJECT_VARIABLES_MAX` | Written: a playbook declares at most 32, with room for two | binding, and a playbook's apply | `test_secret_projects.py` | not decided; one item's contents |
 | Skills on one session without a specialist | 8 | `session_skills.MAX`, `ask_store.CARD_SKILLS_MAX` | None found | starting a session, HQ's card | `test_session_skills.py` | not decided; a specialist takes any number |
 
@@ -74,6 +81,14 @@ a session.
 
 Raising how often, how many at once, how many a day or how many failures keeps needing fresh consent
 ([`invariants/automations.md`](invariants/automations.md)). The minutes a run may take never needed it.
+
+The builder's palette listed at most 500 parts of each kind, so its search could not find the rest, and
+the canvas kept the layout of at most 500 workflows. Neither had a reason, and both are gone (#3033):
+every part is listed, and a layout is kept for every workflow that exists.
+
+A Save of the canvas that got no answer can be finished by the same request for 30 days
+(`automations_store.SAVES_KEEP_S`). After that its record is dropped except
+for its id, so a late repeat is refused and can't bring back what was deleted since. What it saved stays.
 
 ## Public links
 

@@ -29,7 +29,6 @@ from .atomicjson import atomic_write_json, json_write_lock
 from .error_text import said
 from .hq_web_settings import WebSettingsError
 
-SITES_MAX = 50
 ALSO_MAX = 10
 NAME_MAX, URL_MAX, ACCOUNT_MAX = 80, 500, 200
 #: A shorter one could not be told from ordinary words, so it could not be taken out again.
@@ -336,8 +335,6 @@ def save(body: object, sid: str = "") -> dict:
         old = next((r for r in rows if r["id"] == sid), None)
         if sid and old is None:
             raise _gone()
-        if old is None and len(rows) >= SITES_MAX:
-            raise _bad(f"at most {SITES_MAX} websites can be saved", "loginMany", max=SITES_MAX)
         if new["password"] is None and (old is None or origin(old["url"]) != at):
             raise _bad(
                 "type the password: it is only ever sent to the address it was saved for",

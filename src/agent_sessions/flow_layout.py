@@ -11,8 +11,8 @@ changes no revision and no digest and asks for no approval. Nothing reads it but
 
 * A write replaces ONE workflow's positions under the document's lock. Two workflows never
   overwrite each other; for one workflow the last write wins.
-* Only for a workflow that exists. At :data:`LAYOUTS_MAX` the entries of playbooks that are proved
-  gone make room; if none are, the write is refused and nothing is evicted.
+* Only for a workflow that exists, so the document is as large as the library. The first write
+  for a workflow drops the layouts of playbooks that are proved gone.
 * A document that is not one of ours is set aside beside the store on the next write, never
   rewritten. Until then every layout reads as "none", which the canvas answers by placing the steps
   itself.
@@ -36,7 +36,6 @@ from .playbooks import store as playbooks
 log = logging.getLogger(__name__)
 
 VERSION = 1
-LAYOUTS_MAX = 500
 COORD_MAX = 20_000
 BODY_MAX = 8 * 1024
 
@@ -126,10 +125,6 @@ def read(pid: str, fid: str) -> dict[str, list[float]]:
         return {}
 
 
-def _count(layouts: dict) -> int:
-    return sum(len(v) for v in layouts.values())
-
-
 def _drop_gone(layouts: dict) -> None:
     """Drop the layouts of playbooks that are proved gone. A library that can't be read proves
     nothing."""
@@ -159,10 +154,8 @@ def write(pid: str, fid: str, positions: object, *, now: float | None = None) ->
         if not placed:
             layouts.get(pid, {}).pop(fid, None)
         else:
-            if fid not in layouts.get(pid, {}) and _count(layouts) >= LAYOUTS_MAX:
+            if fid not in layouts.get(pid, {}):
                 _drop_gone(layouts)
-                if _count(layouts) >= LAYOUTS_MAX:
-                    raise LayoutError("full", 409)
             layouts.setdefault(pid, {})[fid] = {
                 "at": time.time() if now is None else now,
                 "positions": placed,
