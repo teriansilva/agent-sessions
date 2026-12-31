@@ -10,7 +10,10 @@ uv python install 3.11.15 --install-dir "$PWD/build/runtime" --no-bin
 # Keyword search only for this dev build. No vector database or models in the image.
 uv export --locked --no-dev --no-emit-project --prune lancedb-compat --prune lancedb \
     --prune pyarrow -o build/requirements.txt >/dev/null
+# Wheels only. atomicwrites (matrix-nio needs it) is published as source alone, so it is the one
+# package built here, from its locked hash and with the build tool pinned by hash too.
 uv pip install --python 3.11.15 --target build/deps --only-binary=:all: \
+    --no-binary=atomicwrites --build-constraints build-constraints.txt \
     --require-hashes -r build/requirements.txt
 # Debian 13 stable, digest from the signed trixie amd64 package index.
 mkdir -p build/packages

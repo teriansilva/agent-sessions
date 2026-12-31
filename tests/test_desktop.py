@@ -3,11 +3,13 @@
 import asyncio
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -912,3 +914,28 @@ def test_a_desktop_release_is_built_on_the_interpreter_the_image_ships(tmp_path)
     # A network install never looks there, and a desktop one without it falls back as before.
     assert resolved("0", sys.executable) != sys.executable or sys.executable.startswith("/usr")
     assert resolved("1", str(tmp_path / "absent"))
+
+
+def test_the_windows_image_can_install_every_locked_package():
+    """The image takes wheels only. A dependency published as source alone must be named in
+    prepare.sh, or the Windows build breaks on main after the pull request went green (#3017)."""
+    lock = tomllib.loads((ROOT / "uv.lock").read_text())
+    packages = {p["name"]: p for p in lock["package"]}
+    script = (ROOT / "desktop/runtime/prepare.sh").read_text()
+    seen = set(re.findall(r"--prune (\S+)", script))
+    image, todo = [], [{"name": "agent-sessions"}]
+    while todo:
+        want = todo.pop()
+        package = packages[want["name"]]
+        for extra in want.get("extra", []):
+            todo += [d for d in package["optional-dependencies"][extra] if d["name"] not in seen]
+        if want["name"] not in seen:
+            seen.add(want["name"])
+            image.append(package)
+            todo += [d for d in package.get("dependencies", []) if d["name"] not in seen]
+    assert len(image) > 40  # the walk really followed the lock
+    source_only = {p["name"] for p in image if "registry" in p["source"] and not p.get("wheels")}
+    assert "--only-binary=:all:" in script
+    assert set(re.findall(r"--no-binary=(\S+)", script)) == source_only
+    pins = (ROOT / "desktop/runtime/build-constraints.txt").read_text().splitlines()
+    assert pins and all(re.fullmatch(r"\S+==\S+ --hash=sha256:[0-9a-f]{64}", p) for p in pins)
