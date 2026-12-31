@@ -184,6 +184,9 @@ export function automationFlowPath(id: string, runId?: string): string {
   return runId ? `${base}?run=${encodeURIComponent(runId)}` : base;
 }
 
+/** The same page with its start and its action open for changes (#3033). */
+export const automationBoardPath = (id: string) => `${automationFlowPath(id)}?edit=1`;
+
 /** Library → Actions (#2248 P1): the gallery of the steps an automation can take. Read-only. */
 export const ACTIONS_PATH = "/library/actions";
 

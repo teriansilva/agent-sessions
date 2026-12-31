@@ -146,6 +146,22 @@
 .editor .toolbar p {
   margin: 0;
 }
+.board {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+/* Beside the parts there is nothing to open; without room for them this does. */
+.board .boardAdd {
+  display: none;
+}
+.board .stage {
+  overflow: auto;
+}
+.board .inspector p a {
+  color: var(--accent-text);
+}
 .toolbar p {
   font-size: var(--fs-meta);
 }
@@ -278,7 +294,8 @@
   .parts {
     display: none;
   }
-  .workflowBar .addStep {
+  .workflowBar .addStep,
+  .board .boardAdd {
     display: inline-flex;
   }
 }
@@ -416,6 +433,9 @@
   }
   .stage > :first-child {
     flex: 1;
+  }
+  .board .stage {
+    overflow: visible;
   }
   /* The page scrolls here, so the selection's actions stay at the bottom of the screen. */
   .foot {

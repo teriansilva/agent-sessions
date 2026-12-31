@@ -1,6 +1,6 @@
 /** Workflows → Automations → one automation → Flow (#2981 P1a): what starts it, what it does and,
  *  when it runs a playbook, the mission's steps. `?run=` shows that run instead of the plan.
- *  Nothing is edited or started here: every part links to the page where it is. A step's agent
+ *  `?edit=1` opens the same picture for changes (`AutomationBoard`); nothing is started here. A step's agent
  *  opens beside it, in a window or, where none fits, a sheet (#3004). */
 import { useCallback, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
@@ -8,6 +8,7 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import { StateWord } from "../components/automations/AutomationBits";
 import styles from "../components/automations/automations.module.css";
 import { useNowS } from "../components/automations/useAutomations";
+import { AutomationBoard } from "../components/flow/AutomationBoard";
 import { AgentSheet } from "../components/flow/AgentSheet";
 import { FlowCanvas } from "../components/flow/FlowCanvas";
 import { FlowHistory } from "../components/flow/FlowHistory";
@@ -24,13 +25,14 @@ import { formatTime, siteLocale } from "../lib/i18n/format";
 import { sessionPathFromKey } from "../lib/format";
 import { said } from "../lib/i18n/said";
 import { useT } from "../lib/i18n/useT";
-import { AUTOMATIONS_PATH, automationEditPath, automationPath } from "../lib/routes";
+import { AUTOMATIONS_PATH, automationBoardPath, automationPath } from "../lib/routes";
 import { useIsMobile } from "../lib/useIsMobile";
 
 /** Keyed by the automation: another one starts from a clean page. */
 export default function AutomationFlow() {
   const { id = "" } = useParams<{ id: string }>();
-  return <FlowPage key={id} id={id} />;
+  const [params] = useSearchParams();
+  return params.get("edit") === "1" ? <AutomationBoard key={id} id={id} /> : <FlowPage key={id} id={id} />;
 }
 
 function FlowPage({ id }: { id: string }) {
@@ -128,7 +130,7 @@ function FlowPage({ id }: { id: string }) {
             <Link className={styles.ghost} to={automationPath(id, run ?? undefined)}>
               {t("flow.runs")}
             </Link>
-            <Link className={styles.ghost} to={automationEditPath(id)}>
+            <Link className={styles.ghost} to={automationBoardPath(id)}>
               {t("automations.why.edit")}
             </Link>
           </div>

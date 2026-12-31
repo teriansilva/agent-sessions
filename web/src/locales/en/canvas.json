@@ -110,5 +110,20 @@
   "update.held": "The project still has the old steps. Until you update it, this starts nothing there: {names}.",
   "update.none": "The project still has the old steps. Update it to use the new ones there.",
   "update.open": "Open {name}",
-  "item.createHint": "It starts nothing until you turn it on. That is when you approve what it may do."
+  "item.createHint": "It starts nothing until you turn it on. That is when you approve what it may do.",
+  "notice.startReplaced": "Changed what starts it. Undo brings the old start back.",
+  "notice.actionReplaced": "Changed what it does. Undo brings the old action back.",
+  "notice.saved": "Saved.",
+  "board.title": "Edit flow",
+  "board.save": "Save automation",
+  "board.done": "Show the flow",
+  "board.replace": "Change start or action",
+  "board.stale": "This automation was changed somewhere else after you opened it.",
+  "board.steps": "These steps belong to the playbook. Change them on its canvas.",
+  "board.openPlaybook": "Open {name}",
+  "board.wizard": "Open it step by step instead",
+  "board.unsaved": "Unsaved changes",
+  "notice.actionToo": "Changed what starts it. It can’t start what was here, so it now starts a session. Undo brings both back.",
+  "notice.startToo": "Changed what it does. A webhook can’t start this, so it now runs on a schedule. Undo brings both back.",
+  "board.leave": "Leave without saving?"
 }

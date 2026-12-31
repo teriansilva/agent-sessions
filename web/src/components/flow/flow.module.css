@@ -80,6 +80,17 @@
 .canvas[data-windows] {
   height: clamp(480px, 72vh, 900px);
 }
+/* In an editor it takes the room there is. */
+.canvasSide[data-fill] {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.canvasSide[data-fill] .canvas {
+  flex: 1;
+  height: auto;
+  min-height: 320px;
+}
 .port {
   opacity: 0;
   pointer-events: none;

@@ -2,10 +2,20 @@
  *  what a phone opens with. */
 import { useT } from "../../lib/i18n/useT";
 import { FlowFacts, KindWord, type OpenAgent } from "./FlowFacts";
-import type { FlowNode, FlowPicture } from "./flowProjection";
+import { ACTION, START, type FlowNode, type FlowPicture } from "./flowProjection";
+import buttons from "../ui/actionButton.module.css";
 import styles from "./flow.module.css";
 
-export function FlowList({ picture, onOpenAgent }: { picture: FlowPicture; onOpenAgent: OpenAgent }) {
+export function FlowList({
+  picture,
+  onOpenAgent,
+  onEdit,
+}: {
+  picture: FlowPicture;
+  onOpenAgent: OpenAgent;
+  /** Opens a part's fields; its own links would leave the draft. */
+  onEdit?: (id: string) => void;
+}) {
   const t = useT();
   const byId = new Map(picture.nodes.map((n) => [n.id, n]));
   const row = (n: FlowNode) => {
@@ -16,7 +26,12 @@ export function FlowList({ picture, onOpenAgent }: { picture: FlowPicture; onOpe
         <KindWord kind={n.kind} />
         <h3 className={styles.rowTitle}>{n.title}</h3>
         {after.length > 0 && <p className={styles.after}>{t("flow.after", { names: after.join(", ") })}</p>}
-        <FlowFacts node={n} onOpenAgent={onOpenAgent} />
+        <FlowFacts node={onEdit ? { ...n, links: [] } : n} onOpenAgent={onOpenAgent} />
+        {onEdit && (n.id === START || n.id === ACTION) && (
+          <button type="button" className={buttons.ghost} onClick={() => onEdit(n.id)}>
+            {t("canvas.start.change")}
+          </button>
+        )}
         {back.map((e) => (
           <p key={e.id} className={styles.after}>
             {t("flow.backTo", { name: byId.get(e.to)!.title, rule: e.label })}

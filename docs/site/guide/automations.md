@@ -255,8 +255,16 @@ files. The mission keeps the session.
 - If the step goes on in a new round, the window stays on its session and offers the new one.
 - On a phone the agent opens over the whole screen, one at a time.
 
-You can't change the flow itself or start a run here. An automation that runs one of your playbooks can
-also be changed [on that playbook's canvas](/guide/playbooks#what-starts-it).
+**Edit** opens the same picture for changes:
+
+1. Pick another part under **What starts it** or **What it does**, or drag it onto the canvas. It takes
+   the place of the one there. On a phone, press **Change start or action**.
+2. Click the start or the action to fill in its fields. They are the same as in the step-by-step editor.
+3. Press **Save automation**. You see what changes before anything is saved. If the automation is on
+   and would be allowed more than you approved, you choose: allow it, or save it switched off.
+
+**Undo** and **Redo** work until you save. The steps of a playbook are changed on
+[that playbook's canvas](/guide/playbooks#what-starts-it), which can also change what starts it.
 
 ## Running and history
 

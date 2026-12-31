@@ -84,7 +84,7 @@ function Fields({ form, onForm, onAmend, saved, part, play, onNewWebhook, list }
     <div className={fields.root} data-testid="automation-fields">
       {part === "when" && (
         <>
-          <StepWhen {...steps} list={list} zones={zones} webhooks={webhooks} nowS={nowS} saved={saved} onNewWebhook={onNewWebhook} />
+          <StepWhen {...steps} inPanel list={list} zones={zones} webhooks={webhooks} nowS={nowS} saved={saved} onNewWebhook={onNewWebhook} />
           {/* A webhook's events can only be chosen once there is a webhook. */}
           {!eventsSkipped(form) && form.webhookId && (
             <section>
@@ -163,6 +163,7 @@ function What({
     <>
       <StepWhat
         {...steps}
+        inPanel
         list={list}
         actions={actions}
         stored={{

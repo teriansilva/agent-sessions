@@ -4,7 +4,7 @@ import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "r
 import { Link } from "react-router-dom";
 import { useT } from "../../lib/i18n/useT";
 import { ACTIONS_PATH, specialistPath } from "../../lib/routes";
-import { settingsPath } from "../../routes/settingsTabs";
+import { settingsPath, type SettingsSectionId } from "../../routes/settingsTabs";
 import type { FlowNode, FlowNodes } from "../../types/flowNodes";
 import { MAX_ROLE_SKILLS } from "../playbooks/playbookDraft";
 import buttons from "../ui/actionButton.module.css";
@@ -20,6 +20,13 @@ const isAction = (part: FlowNode) => part.now.includes("effect") && !!part.saves
 const fits = (part: FlowNode, use: PaletteUse) =>
   isStartPart(part) || (use === "playbook" ? !!part.step : isAction(part));
 const reasonOf = (part: FlowNode) => (part.step ? part.step.reason : part.reason);
+/** Where a reason is put right: the server names the page, and for an action its settings section. */
+const fixPath = (part: FlowNode) =>
+  part.fix?.page === "connector"
+    ? settingsPath("ai-hq", "hq-connectors")
+    : part.fix?.page === "settings"
+      ? settingsPath(part.fix.id as SettingsSectionId)
+      : ACTIONS_PATH;
 const kindOf = (part: FlowNode) =>
   isStartPart(part) ? "start" : part.step ? part.step.actor.kind : "action";
 /** The parts under one heading, in the order they are read: what starts it comes first. */
@@ -138,7 +145,7 @@ const Part = memo(function Part({
         {reason && !part.step && (
           // A new tab: the draft stays where it is.
           <Link
-            to={part.source === "connector" ? settingsPath("ai-hq", "hq-connectors") : ACTIONS_PATH}
+            to={fixPath(part)}
             target="_blank"
           >
             {t("canvas.reason.setUp")}

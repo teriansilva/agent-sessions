@@ -6,6 +6,7 @@ import {
   formProblems,
   formTrigger,
   triggerWords,
+  withAction,
   withTrigger,
   type EditorForm,
 } from "../../lib/automations";
@@ -37,7 +38,8 @@ export interface StartView {
 
 export const isStartPart = (part: FlowNode) => part.source === "start" || part.source === "webhook";
 
-const whenOf = (trigger: FlowStart["trigger"], parts: FlowNodes | null) => {
+/** What starts it, in words; a webhook by its name. */
+export const whenOf = (trigger: FlowStart["trigger"], parts: FlowNodes | null) => {
   const hook =
     trigger.kind === "webhook"
       ? parts?.nodes.find((n) => n.type === `webhook:${trigger.webhook_id}`)?.label
@@ -85,6 +87,14 @@ export function withStartPart(form: EditorForm, part: FlowNode): EditorForm {
     return { ...withTrigger(form, "webhook"), webhookId: part.type.slice("webhook:".length) };
   const kind = part.op as EditorForm["triggerKind"];
   return { ...withTrigger(form, kind), webhookId: "" };
+}
+
+/** What a part of "What it does" makes of a form. */
+export function withActionPart(form: EditorForm, part: FlowNode): EditorForm {
+  const to = withAction(form, part.saves_as!.action as EditorForm["actionKind"]);
+  const connector = part.saves_as!.inputs?.connector;
+  // Another service has its own recipients.
+  return connector && connector !== to.connector ? { ...to, connector, recipient: "" } : to;
 }
 
 export function newStart(

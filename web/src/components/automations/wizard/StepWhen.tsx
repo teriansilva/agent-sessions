@@ -52,7 +52,10 @@ export function StepWhen({
   nowS,
   saved,
   onNewWebhook,
+  inPanel = false,
 }: StepProps & {
+  /** Beside the canvas (#3033) there are no numbered steps to skip. */
+  inPanel?: boolean;
   list: AutomationList;
   zones: string[] | null;
   webhooks: { list: Webhook[] | null; error: string };
@@ -239,7 +242,7 @@ export function StepWhen({
                 product: brand.name,
               })}
       </p>
-      {when !== "webhook" && (
+      {!inPanel && when !== "webhook" && (
         <p className={styles.hint} data-testid="events-skipped-note">
           {when === "manual" ? t("automationWizard.when.skippedManual") : t("automationWizard.when.skippedSchedule")}
         </p>

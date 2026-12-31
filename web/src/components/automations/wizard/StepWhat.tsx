@@ -98,7 +98,10 @@ export function StepWhat({
   secretPanel,
   specialists,
   specialistsFailed,
+  inPanel = false,
 }: StepProps & {
+  /** Beside the canvas (#3033): its list of parts is where the action is chosen. */
+  inPanel?: boolean;
   /** The specialist read failed (not "there are none"). */
   specialistsFailed: boolean;
   /** "Run as a specialist" (#2222): the specialists an automation may start, or `null` while they
@@ -188,7 +191,7 @@ export function StepWhat({
           {t("automationWizard.action.actionsChecking")}
         </p>
       )}
-      {actions.gallery ? (
+      {inPanel ? null : actions.gallery ? (
         <ActionPicker
           gallery={actions.gallery}
           offered={offered}
@@ -203,14 +206,14 @@ export function StepWhat({
           </p>
         )
       )}
-      <p className={styles.hint} data-testid="action-why">
+      {!inPanel && <p className={styles.hint} data-testid="action-why">
         {hook
           ? t("automationWizard.action.whyWebhook")
           : t("automationWizard.action.whySchedule")}{" "}
         {/* The Actions page has no menu entry (#2626): this is its way in. A new tab, so the
             draft in this editor stays where it is. */}
         <AllActionsLink className={styles.link} />
-      </p>
+      </p>}
 
       {form.actionKind === "start_mission" && (
         <div className={styles.fields}>

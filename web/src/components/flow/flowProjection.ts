@@ -73,7 +73,7 @@ export interface FlowPicture {
 }
 
 export const START = "flow:start";
-const ACTION = "flow:action";
+export const ACTION = "flow:action";
 export const MISSION = "flow:mission";
 export const stepNode = (id: string) => `step:${id}`;
 

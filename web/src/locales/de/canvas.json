@@ -110,5 +110,20 @@
   "update.held": "Das Projekt hat noch die alten Schritte. Bis du es aktualisierst, startet dort nichts durch: {names}.",
   "update.none": "Das Projekt hat noch die alten Schritte. Aktualisiere es, um dort die neuen zu nutzen.",
   "update.open": "{name} öffnen",
-  "item.createHint": "Es startet nichts, bis du es einschaltest. Dann gibst du frei, was es darf."
+  "item.createHint": "Es startet nichts, bis du es einschaltest. Dann gibst du frei, was es darf.",
+  "notice.startReplaced": "Geändert, was es startet. Rückgängig holt den alten Start zurück.",
+  "notice.actionReplaced": "Geändert, was es tut. Rückgängig holt die alte Aktion zurück.",
+  "notice.saved": "Gespeichert.",
+  "board.title": "Flow bearbeiten",
+  "board.save": "Automation speichern",
+  "board.done": "Flow anzeigen",
+  "board.replace": "Start oder Aktion ändern",
+  "board.stale": "Diese Automation wurde woanders geändert, nachdem du sie geöffnet hast.",
+  "board.steps": "Diese Schritte gehören zum Playbook. Ändere sie auf dessen Canvas.",
+  "board.openPlaybook": "{name} öffnen",
+  "board.wizard": "Stattdessen Schritt für Schritt öffnen",
+  "board.unsaved": "Ungespeicherte Änderungen",
+  "notice.actionToo": "Geändert, was es startet. Das kann die bisherige Aktion nicht starten, deshalb startet es jetzt eine Sitzung. Rückgängig holt beides zurück.",
+  "notice.startToo": "Geändert, was es tut. Ein Webhook kann das nicht starten, deshalb läuft es jetzt nach Zeitplan. Rückgängig holt beides zurück.",
+  "board.leave": "Ohne Speichern verlassen?"
 }

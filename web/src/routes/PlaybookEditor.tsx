@@ -94,6 +94,7 @@ import {
 } from "../components/playbooks/stepOps";
 import { useFlowLayouts } from "../components/playbooks/useFlowLayouts";
 import { isNote } from "../components/playbooks/playbookGraph";
+import { typingIn } from "../lib/typingIn";
 import { useIsMobile } from "../lib/useIsMobile";
 import type { ChangesResult, SaveRequest } from "../types/flowChanges";
 import type { FlowNode, Positions } from "../types/flowNodes";
@@ -142,13 +143,6 @@ const withoutStarts = (h: History): History => {
   const bare = (b: History["present"]) => ({ ...b, starts: {} });
   return { ...h, past: h.past.map(bare), present: bare(h.present), future: h.future.map(bare) };
 };
-
-/** The text field being typed in, whose changes are one state. */
-function typingIn(): Element | null {
-  const el = document.activeElement;
-  if (el instanceof HTMLTextAreaElement) return el;
-  return el instanceof HTMLInputElement && !["checkbox", "radio"].includes(el.type) ? el : null;
-}
 
 export default function PlaybookEditor() {
   const t = useT();

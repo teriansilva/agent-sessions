@@ -136,6 +136,8 @@ interface Props {
   windows: FlowWindowsProps;
   picked: string | null;
   onPick: (id: string) => void;
+  /** Takes the height around it, as in an editor. */
+  fill?: boolean;
 }
 
 export function FlowCanvas(props: Props) {
@@ -146,7 +148,7 @@ export function FlowCanvas(props: Props) {
   );
 }
 
-function Canvas({ picture, picked, onPick, windows }: Props) {
+function Canvas({ picture, picked, onPick, windows, fill }: Props) {
   const t = useT();
   const rf = useReactFlow();
   const { theme } = useTheme();
@@ -260,7 +262,7 @@ function Canvas({ picture, picked, onPick, windows }: Props) {
   const { ws } = windows;
   const open = ws.windows.length > 0;
   return (
-    <div className={styles.canvasSide}>
+    <div className={styles.canvasSide} data-fill={fill || undefined}>
         <div className={styles.tools} role="group" aria-label={t("flow.zoom")}>
           <button type="button" className={buttons.ghost} aria-label={t("flow.zoomOut")} onClick={() => void rf.zoomOut()}>
             −
