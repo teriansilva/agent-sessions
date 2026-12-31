@@ -6,19 +6,20 @@ import { useT } from "../../lib/i18n/useT";
 import type { FlowNode } from "../../types/flowNodes";
 import { useModalDrawer } from "../pulse/useModalDrawer";
 import buttons from "../ui/actionButton.module.css";
-import { NodePalette, type PartsRead } from "./NodePalette";
+import { NodePalette, type PaletteUse, type PartsRead } from "./NodePalette";
 import styles from "./palette.module.css";
 
 interface Props {
   title: string;
   hint?: ReactNode;
   parts: PartsRead;
+  use?: PaletteUse;
   onPick: (part: FlowNode) => void;
   onClose: () => void;
 }
 
 /** Beside the point it was asked for, inside its positioned parent. */
-export function AddPartMenu({ at, title, hint, parts, onPick, onClose }: Props & { at: { left: number; top: number; maxHeight: number } }) {
+export function AddPartMenu({ at, title, hint, parts, use, onPick, onClose }: Props & { at: { left: number; top: number; maxHeight: number } }) {
   const root = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   useEffect(() => {
@@ -50,7 +51,7 @@ export function AddPartMenu({ at, title, hint, parts, onPick, onClose }: Props &
         <h2>{title}</h2>
       </div>
       {hint && <p>{hint}</p>}
-      <NodePalette parts={parts} onPick={onPick} autoFocus />
+      <NodePalette parts={parts} use={use} onPick={onPick} autoFocus />
     </div>
   );
 }
@@ -59,6 +60,7 @@ export function AddPartSheet({
   title,
   hint,
   parts,
+  use,
   onPick,
   onClose,
   openerRef,
@@ -80,7 +82,7 @@ export function AddPartSheet({
             {t("builder.close")}
           </button>
         </div>
-        <NodePalette parts={parts} onPick={onPick} />
+        <NodePalette parts={parts} use={use} onPick={onPick} />
       </div>
     </>,
     document.body,

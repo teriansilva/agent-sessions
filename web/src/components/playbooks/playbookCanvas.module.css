@@ -45,6 +45,44 @@
   --nj-edge: var(--accent);
   border-top-color: var(--accent);
 }
+/* What starts the workflow (#3033): the same panel with the edge of something that begins. */
+.start {
+  min-height: 112px;
+  border-top-color: var(--status-up);
+  cursor: pointer;
+}
+.startLine {
+  display: block;
+  margin: var(--sp-1) 0 var(--sp-2);
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+}
+.chip {
+  padding: 0 var(--sp-2);
+  border: 1px solid var(--line-strong);
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  line-height: 1.8;
+  color: var(--text-1);
+}
+.chip[data-on] {
+  border-color: var(--status-up);
+}
+.chip[data-mark] {
+  border-color: var(--status-draft);
+}
+.chip[data-problem] {
+  border-color: var(--status-degraded);
+}
+.root :global(.react-flow__handle).startPort {
+  opacity: 0;
+  pointer-events: none;
+}
 .node strong {
   display: block;
   font-family: var(--font-display);
@@ -118,6 +156,20 @@
   height: auto;
   min-height: 320px;
 }
+.lists {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.lists .list {
+  overflow: visible;
+}
+.lists h3 {
+  margin: var(--sp-3) 0 var(--sp-2);
+}
+.lists .starts {
+  padding-bottom: var(--sp-3);
+}
 .list {
   flex: 1;
   min-height: 0;
@@ -158,6 +210,9 @@
   flex: 1;
   min-width: 0;
   padding: 0 var(--sp-3) var(--sp-3) 0;
+}
+.startBody {
+  padding: var(--sp-1) var(--sp-3) var(--sp-3);
 }
 .rowBody p {
   margin: var(--sp-1) 0 0;

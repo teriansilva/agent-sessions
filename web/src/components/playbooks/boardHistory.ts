@@ -1,6 +1,7 @@
-/** The builder's one history (#3013): the draft and where its steps lie, undone together. In
- *  memory only. The draft's raw `files` are not part of it: they belong to the loaded revision. */
+/** The builder's one history (#3013): the draft, where its steps lie and what changed about its
+ *  starts (#3033), undone together. In memory only. The draft's raw `files` are not part of it: they belong to the loaded revision. */
 import type { Positions } from "../../types/flowNodes";
+import type { StartEdits } from "../flow/startEdits";
 import { MANIFEST, type Draft } from "./playbookDraft";
 
 export const HISTORY_MAX = 100;
@@ -9,6 +10,7 @@ export interface Board {
   draft: Draft;
   /** By workflow path. Missing: not read yet. Empty: placed automatically. */
   layouts: Record<string, Positions>;
+  starts: StartEdits;
   /** The workflow this state's change was made in, so an undo shows what it changed. */
   path: string;
 }
@@ -22,7 +24,9 @@ export interface History {
   path: string;
 }
 export type HistoryAction =
-  | { type: "commit"; draft?: Draft; layouts?: Board["layouts"]; path?: string; merge?: unknown }
+  | { type: "commit"; draft?: Draft; layouts?: Board["layouts"]; starts?: StartEdits; path?: string; merge?: unknown }
+  /** Something the last change brought with it, such as a team that was read after it. */
+  | { type: "amend"; starts: StartEdits }
   | { type: "undo" }
   | { type: "redo" }
   | { type: "view"; path: string }
@@ -30,8 +34,10 @@ export type HistoryAction =
   | { type: "settle" }
   /** A stored layout arrived: it was there all along, so it is no change. */
   | { type: "seed"; path: string; positions: Positions }
-  /** The server's copy after a save (`keep`), or another revision (which has no past here). */
-  | { type: "adopt"; draft: Draft; keep: boolean };
+  /** The server's copy after a save (`keep`), or another revision (which has no past here).
+   *  `starts`: what is left to save of them. A save that wrote starts begins a new history: an
+   *  earlier state has no words for what they were before. */
+  | { type: "adopt"; draft: Draft; keep: boolean; starts?: StartEdits };
 
 export const flowPaths = (draft: Draft) =>
   Object.keys(draft.documents).filter((p) => p !== MANIFEST && p.startsWith("flows/") && p.endsWith(".toml"));
@@ -50,7 +56,7 @@ function made(layouts: Board["layouts"], draft: Draft, before?: Draft): Board["l
 export function startHistory(draft: Draft, saved: boolean): History {
   const path = shown(draft);
   const layouts = saved ? {} : made({}, draft);
-  return { past: [], present: { draft, layouts, path }, future: [], merge: null, path };
+  return { past: [], present: { draft, layouts, starts: {}, path }, future: [], merge: null, path };
 }
 
 export function historyReducer(h: History, a: HistoryAction): History {
@@ -59,7 +65,7 @@ export function historyReducer(h: History, a: HistoryAction): History {
       const path = a.path ?? h.path;
       const draft = a.draft ?? h.present.draft;
       const layouts = made(a.layouts ?? h.present.layouts, draft, h.present.draft);
-      const present = { draft, layouts, path };
+      const present = { draft, layouts, starts: a.starts ?? h.present.starts, path };
       const merge = a.merge ?? null;
       const joins = merge !== null && merge === h.merge;
       return {
@@ -84,6 +90,8 @@ export function historyReducer(h: History, a: HistoryAction): History {
         path: back ? shown(draft, h.present.path, target.path) : shown(draft, target.path),
       };
     }
+    case "amend":
+      return { ...h, present: { ...h.present, starts: a.starts } };
     case "view":
       return { ...h, path: a.path, merge: null };
     case "settle":
@@ -95,8 +103,8 @@ export function historyReducer(h: History, a: HistoryAction): History {
     }
     case "adopt": {
       const path = shown(a.draft, h.path);
-      const present = { ...h.present, draft: a.draft, path };
-      return a.keep
+      const present = { ...h.present, draft: a.draft, starts: a.starts ?? h.present.starts, path };
+      return a.keep && !a.starts
         ? { ...h, present, merge: null, path }
         : { past: [], present, future: [], merge: null, path };
     }

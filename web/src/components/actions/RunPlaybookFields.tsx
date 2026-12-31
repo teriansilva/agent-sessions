@@ -6,7 +6,7 @@
  *  shown with the same lines the consent will show. The save checks all of it again and pins the
  *  plan. On a webhook from the list a run can be about one item: the delivery names it by a
  *  repository address (one of those written here) and a number, and never chooses anything else. */
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 
 import { useBrand } from "../../app/brand";
 import { api } from "../../lib/api";
@@ -43,13 +43,21 @@ export function RunPlaybookFields({
   listHook,
   shape,
   projects,
+  fixed,
 }: {
   form: EditorForm;
   update: Update;
   f: (name: string) => string;
   listHook: boolean;
   shape: ShapeField[];
-  projects: { id: string; name: string; default_folder?: string | null }[];
+  projects: { id: string; name: string; default_folder?: string | null; disabled?: boolean }[];
+  /** On a playbook's canvas (#3033): it runs that workflow, in a project of that playbook. */
+  fixed?: {
+    flow: string;
+    title: string;
+    /** The server's team for it, when the form holds none. No change of the operator's. */
+    onTeam: (team: EditorForm["playTeam"]) => void;
+  };
 }) {
   const t = useT();
   const brand = useBrand();
@@ -86,6 +94,11 @@ export function RunPlaybookFields({
   const listed = current.got?.procedures ?? [];
   const chosen = listed.find((p) => p.flow_id === form.playFlow) ?? null;
   const project = projects.find((p) => p.id === projectId);
+  const team = fixed && !Object.keys(form.playTeam).length ? chosen?.team : null;
+  const onTeam = useEffectEvent((found: EditorForm["playTeam"]) => fixed?.onTeam({ ...found }));
+  useEffect(() => {
+    if (team && Object.keys(team).length) onTeam(team);
+  }, [team]);
   const released = current.got?.unattended === true;
   const variables = Object.keys(chosen?.variables ?? {});
 
@@ -111,13 +124,13 @@ export function RunPlaybookFields({
           className={styles.control}
           value={projectId}
           onChange={(e) =>
-            update((x) => ({ ...x, projectId: e.target.value, playFlow: "", playTeam: {}, playVariable: "" }))
+            update((x) => ({ ...x, projectId: e.target.value, playFlow: fixed?.flow ?? "", playTeam: {}, playVariable: "" }))
           }
           data-testid="play-project"
         >
           <option value="">{t("actions.chooseProject")}</option>
           {projects.map((p) => (
-            <option key={p.id} value={p.id}>
+            <option key={p.id} value={p.id} disabled={p.disabled}>
               {p.name}
               {p.default_folder ? ` · ${p.default_folder}` : ""}
             </option>
@@ -126,6 +139,27 @@ export function RunPlaybookFields({
         </select>
       </div>
 
+      {fixed ? (
+        <div className={styles.field} data-testid="play-fixed">
+          {current.error ? (
+            <p className={styles.hint} role="alert">
+              {said(t, current.error)}
+            </p>
+          ) : projectId && !current.got ? (
+            <p className={styles.hint} role="status">
+              {t("actions.play.reading")}
+            </p>
+          ) : current.got && !chosen ? (
+            <p className={`${styles.notice} ${styles.noticeWarn}`} role="status">
+              {t("canvas.start.notInProject", { workflow: fixed.title, project: project?.name ?? projectId })}
+            </p>
+          ) : chosen && (!chosen.ready || chosen.team === null) ? (
+            <p className={`${styles.notice} ${styles.noticeWarn}`} role="status">
+              {chosen.ready ? chosen.team_reason : chosen.reason}
+            </p>
+          ) : null}
+        </div>
+      ) : (
       <div className={styles.field}>
         <label className={styles.label} htmlFor={f("play-flow")}>
           {t("actions.play.procedure")}
@@ -184,8 +218,9 @@ export function RunPlaybookFields({
             </p>
           ))}
       </div>
+      )}
 
-      {form.playFlow && (
+      {form.playFlow && (!fixed || chosen) && (
         <div className={`${styles.field} ${styles.full}`} data-testid="play-team">
           <span className={styles.label}>{t("actions.play.team")}</span>
           {teamRows.length ? (

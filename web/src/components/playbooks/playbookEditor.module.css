@@ -302,6 +302,14 @@
 }
 /* "Ask HQ" in the toolbar hint (#1611): a link-styled button (it opens the HQ panel, no route),
  * the toolbar link's accent, with the 44px touch target the hint's line can't give it. */
+.plain {
+  display: grid;
+  gap: var(--sp-3);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
 .linkButton {
   display: inline-flex;
   align-items: center;

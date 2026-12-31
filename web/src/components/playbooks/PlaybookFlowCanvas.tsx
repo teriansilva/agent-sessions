@@ -22,6 +22,7 @@ import "../hud/reactFlow.css";
 import { useIsMobile } from "../../lib/useIsMobile";
 import { useTheme } from "../../theme/themeStore";
 import type { Positions } from "../../types/flowNodes";
+import type { StartView } from "../flow/startEdits";
 import { PART_MIME, isPartDrag } from "../flow/partDrag";
 import type { Step } from "./playbookDraft";
 import { PlaybookActor } from "./PlaybookCard";
@@ -33,6 +34,13 @@ import buttons from "../ui/actionButton.module.css";
 import styles from "./playbookCanvas.module.css";
 
 type StepNode = Node<{ step: Step; index: number; editable: boolean }, "step">;
+type StartNode = Node<{ start: StartView; open: boolean }, "start">;
+type AnyNode = StepNode | StartNode;
+/** A start's node id. Step ids hold no colon. */
+const START = "start:";
+const startRef = (id?: string) => (id?.startsWith(START) ? id.slice(START.length) : undefined);
+const START_GAP = 96;
+const START_ROW = 132;
 /** Who does a step, as the playbook screens say it. */
 export function StepActor({ step }: { step: Step }) {
   return (
@@ -98,6 +106,53 @@ const FlowStep = memo(function FlowStep({ data, selected }: NodeProps<StepNode>)
   );
 });
 
+/** The words a start is drawn with, on the canvas and in the list. */
+export function StartWords({ start }: { start: StartView }) {
+  const t = useT();
+  const { saved, mark } = start;
+  return (
+    <>
+      <span className={styles.startLine}>{[start.when, start.project].filter(Boolean).join(" · ")}</span>
+      <span className={styles.chips}>
+        <span className={styles.chip} data-on={saved?.enabled || undefined}>
+          {mark === "new"
+            ? t("canvas.mark.staysOff")
+            : saved?.enabled
+              ? t("canvas.mark.on")
+              : t("canvas.mark.off")}
+        </span>
+        {mark && (
+          <span className={styles.chip} data-mark={mark}>
+            {mark === "new" ? t("canvas.mark.new") : t("canvas.mark.changed")}
+          </span>
+        )}
+        {start.problem ? (
+          <span className={styles.chip} data-problem>
+            {t("canvas.mark.unfinished")}
+          </span>
+        ) : (
+          (start.waits || saved?.reapproval_reason) && (
+            <span className={styles.chip} data-problem>
+              {start.waits ? t("canvas.mark.waits") : t("canvas.mark.approve")}
+            </span>
+          )
+        )}
+      </span>
+    </>
+  );
+}
+
+const FlowStart = memo(function FlowStart({ data }: NodeProps<StartNode>) {
+  const t = useT();
+  return (
+    <div className={`${styles.node} ${styles.start}`} data-selected={data.open}>
+      <strong>{data.start.name || t("canvas.start.unnamed")}</strong>
+      <StartWords start={data.start} />
+      <Handle type="source" id="starts" position={Position.Right} isConnectable={false} className={styles.startPort} />
+    </div>
+  );
+});
+
 function ReworkEdge({
   id,
   sourceX,
@@ -131,7 +186,7 @@ function ReworkEdge({
     </>
   );
 }
-const nodeTypes = { step: FlowStep };
+const nodeTypes = { step: FlowStep, start: FlowStart };
 const edgeTypes = { rework: ReworkEdge };
 type Props = {
   steps: Step[];
@@ -150,6 +205,10 @@ type Props = {
   /** An arrow was pulled from `source` into empty space. */
   onPull?: (source: string, at: [number, number], clientX: number, clientY: number) => void;
   tools?: ReactNode;
+  /** What starts this workflow: a fixed column left of the steps (#3033). */
+  starts?: StartView[];
+  openStart?: string | null;
+  onStart?: (ref: string) => void;
   /** Shown instead of the drawing, which stays mounted and keeps its view. */
   list?: ReactNode;
 };
@@ -163,6 +222,7 @@ export function PlaybookFlowCanvas(props: Props) {
 }
 
 const NOTHING: string[] = [];
+const NO_STARTS: StartView[] = [];
 const STEP_KEYS: Record<string, [number, number]> = {
   ArrowLeft: [-1, 0],
   ArrowRight: [1, 0],
@@ -184,10 +244,13 @@ function Canvas({
   onDropPart,
   onPull,
   tools,
+  starts = NO_STARTS,
+  openStart,
+  onStart,
   list,
 }: Props) {
   const t = useT();
-  const rf = useReactFlow<StepNode>();
+  const rf = useReactFlow<AnyNode>();
   const mobile = useIsMobile();
   const { theme } = useTheme(); // React Flow's colorMode follows the theme in force (#1531)
   const [navigationStep, setNavigationStep] = useState(steps[0]?.id ?? "");
@@ -215,7 +278,26 @@ function Canvas({
     () => steps.map((step, index) => ({ step, index, editable })),
     [steps, editable],
   );
-  const nodes: StepNode[] = steps.map((step, index) => {
+  const first = useMemo(() => steps.filter((s) => !isNote(s) && !s.after?.length), [steps]);
+  /** The column ends left of the leftmost step and is centred on the steps it starts. */
+  const column = useMemo(() => {
+    const at = Object.values(placed);
+    const x = Math.min(...(at.length ? at.map((p) => p[0]) : [0])) - NODE_W - START_GAP;
+    const ys = first.map((s) => placed[s.id][1]);
+    const middle = ys.length ? (Math.min(...ys) + Math.max(...ys) + NODE_H) / 2 : NODE_H / 2;
+    return { x, y: middle - (starts.length * START_ROW) / 2 };
+  }, [placed, first, starts.length]);
+  const startNodes: StartNode[] = starts.map((start, i) => ({
+    id: START + start.ref,
+    type: "start",
+    data: { start, open: start.ref === openStart },
+    position: { x: column.x, y: column.y + i * START_ROW },
+    measured: sizes[START + start.ref],
+    draggable: false,
+    selectable: false,
+    ariaLabel: t("canvas.start.label", { name: start.name || t("canvas.start.unnamed") }),
+  }));
+  const stepNodes: StepNode[] = steps.map((step, index) => {
     const [x, y] = moving?.[step.id] ?? placed[step.id];
     return {
       id: step.id,
@@ -227,6 +309,7 @@ function Canvas({
       ariaLabel: t("playbooks.canvas.stepLabel", { title: step.title }),
     };
   });
+  const nodes: AnyNode[] = [...startNodes, ...stepNodes];
   function settle(moves: Positions, merge?: string) {
     setMoving(null);
     const next = { ...placed };
@@ -251,7 +334,35 @@ function Canvas({
     const frame = requestAnimationFrame(() => refit());
     return () => cancelAnimationFrame(frame);
   }, [fitKey]);
+  /** An opened start that lies outside the view, as a new one does, is brought into it. */
+  const root = useRef<HTMLDivElement>(null);
+  const reveal = useEffectEvent((ref: string) => {
+    const box = root.current?.getBoundingClientRect();
+    const at = root.current?.querySelector(`.react-flow__node[data-id="${CSS.escape(START + ref)}"]`)?.getBoundingClientRect();
+    if (!box?.width || !at) return;
+    if (at.left < box.left || at.right > box.right || at.top < box.top || at.bottom > box.bottom) fit();
+  });
+  useEffect(() => {
+    if (!openStart) return;
+    const frame = requestAnimationFrame(() => reveal(openStart));
+    return () => cancelAnimationFrame(frame);
+  }, [openStart]);
   const ids = new Set(steps.map((s) => s.id));
+  const startEdges: Edge[] = starts.flatMap((start) =>
+    first.map((step) => ({
+      id: `starts:${start.ref}:${step.id}`,
+      source: START + start.ref,
+      target: step.id,
+      sourceHandle: "starts",
+      targetHandle: "after",
+      type: "smoothstep",
+      selectable: false,
+      focusable: false,
+      ariaLabel: t("canvas.start.edge", { start: start.name, step: step.title }),
+      markerEnd: { type: MarkerType.ArrowClosed, color: "var(--status-up)" },
+      style: { stroke: "var(--status-up)", strokeWidth: 1.5 },
+    })),
+  );
   const edges: Edge[] = steps.flatMap((step) => [
     ...(step.after ?? [])
       .filter((id) => ids.has(id))
@@ -348,6 +459,14 @@ function Canvas({
     }
     if (!onSelection) return;
     const id = node?.dataset.id;
+    const start = startRef(id);
+    if (start !== undefined) {
+      if (event.key === "Enter" || event.key === " ") {
+        handled();
+        onStart?.(start);
+      }
+      return;
+    }
     if (id && (event.key === "Enter" || event.key === " ")) {
       handled();
       setNavigationStep(id);
@@ -438,25 +557,33 @@ function Canvas({
       </div>
       {list}
       <div
+        ref={root}
         hidden={!!list}
         className={styles.canvas}
         aria-label={t("playbooks.canvas.label")}
         data-testid="playbook-flowchart"
       >
-        {steps.length || onDropPart ? (
-          <ReactFlow<StepNode>
+        {steps.length || starts.length || onDropPart ? (
+          <ReactFlow<AnyNode>
             colorMode={theme}
             nodes={nodes}
-            edges={edges}
+            edges={[...startEdges, ...edges]}
             nodeTypes={nodeTypes}
             edgeTypes={edgeTypes}
             onNodeClick={(e, n) => {
+              const start = startRef(n.id);
+              if (start !== undefined) {
+                setEdgeId("");
+                onStart?.(start);
+                return;
+              }
               setNavigationStep(n.id);
               setEdgeId("");
               if (!e.shiftKey && !e.ctrlKey && !e.metaKey) onSelection?.([n.id], "pointer");
             }}
             onEdgeClick={(_, e) => {
-              if (e.type === "rework") onSelection?.([e.source], "pointer");
+              if (e.id.startsWith("starts:")) onStart?.(startRef(e.source)!);
+              else if (e.type === "rework") onSelection?.([e.source], "pointer");
               else setEdgeId(e.id);
             }}
             onPaneClick={() => {
@@ -535,7 +662,7 @@ function Canvas({
                 ?.closest<HTMLElement>(".react-flow__node");
               if (over) {
                 // Let go on a step, beside its handle: that is the step that was meant.
-                if (over.dataset.id !== from) connect(from, over.dataset.id!);
+                if (over.dataset.id !== from && startRef(over.dataset.id) === undefined) connect(from, over.dataset.id!);
                 return;
               }
               const at = rf.screenToFlowPosition({ x: p.clientX, y: p.clientY });

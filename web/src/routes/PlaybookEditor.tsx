@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useReducer,
   useRef,
   useState,
@@ -16,7 +17,7 @@ import {
   useParams,
 } from "react-router-dom";
 import { ApiError, api } from "../lib/api";
-import { PLAYBOOKS_PATH, playbookEditPath } from "../lib/routes";
+import { PLAYBOOKS_PATH, WEBHOOK_NEW_PATH, playbookEditPath, playbookPath } from "../lib/routes";
 import { useAskPanel } from "../components/ask/askPanel";
 import { PlaybookValidation } from "../components/playbooks/playbookValidation";
 import { PlaybookDialog } from "../components/playbooks/PlaybookDialog";
@@ -60,10 +61,25 @@ import type { PlaybookDetail, PlaybookWriteResult } from "../types/playbooks";
 import buttons from "../components/ui/actionButton.module.css";
 import styles from "../components/playbooks/playbookEditor.module.css";
 import { PlaybookFlowCanvas } from "../components/playbooks/PlaybookFlowCanvas";
-import { PlaybookStepList } from "../components/playbooks/PlaybookStepList";
+import { PlaybookStartList, PlaybookStepList } from "../components/playbooks/PlaybookStepList";
 import { UpgradeRoles } from "../components/playbooks/PlaybookRole";
 import { NodePalette } from "../components/flow/NodePalette";
 import { AddPartMenu, AddPartSheet } from "../components/flow/AddPart";
+import { ChangesDialog } from "../components/flow/ChangesDialog";
+import { StartPanel } from "../components/flow/StartPanel";
+import {
+  leftAfter,
+  changesOf,
+  isStartPart,
+  newStart,
+  startsOf,
+  without,
+  type StartEdit,
+  type StartEdits,
+} from "../components/flow/startEdits";
+import { useCanvasSave, type PendingSave } from "../components/flow/useCanvasSave";
+import { useAutomationList } from "../components/automations/useAutomationList";
+import canvasStyles from "../components/playbooks/playbookCanvas.module.css";
 import { flowPaths, historyReducer, startHistory, type History } from "../components/playbooks/boardHistory";
 import {
   copySteps,
@@ -79,6 +95,7 @@ import {
 import { useFlowLayouts } from "../components/playbooks/useFlowLayouts";
 import { isNote } from "../components/playbooks/playbookGraph";
 import { useIsMobile } from "../lib/useIsMobile";
+import type { ChangesResult, SaveRequest } from "../types/flowChanges";
 import type { FlowNode, Positions } from "../types/flowNodes";
 
 /** A notice a save hands to the page it navigates to: a kept message (#2614), or text from an
@@ -94,6 +111,37 @@ function savedNoticeOf(state: unknown): Said {
 /** The history of a draft that was just saved under a new id: its editor starts anew there, and
  *  saving must not clear Undo or lose where the steps lie. Taken once. */
 const carried = new Map<string, History>();
+
+/** A draft left for a page that settles something a start needs (a webhook, a project), by
+ *  playbook. In memory only, like the draft itself. Taken once. */
+interface Kept {
+  history: History;
+  baseline: Draft;
+  revision: string | null;
+  openStart: string | null;
+  /** A save that got no answer: it is finished before anything else is saved. */
+  pending: PendingSave | null;
+  /** The start a new webhook is made for, with what was entered. */
+  webhookFor?: { ref: string; edit: StartEdit };
+}
+const keptDrafts = new Map<string, Kept>();
+
+/** The kept draft as it is taken up again, with the webhook that was made meanwhile. */
+function takenUp(kept: Kept, state: unknown): History {
+  const pick = (state as { webhookPick?: { id?: unknown } } | null)?.webhookPick;
+  const to = kept.webhookFor;
+  if (!to || to.edit.op === "remove" || typeof pick?.id !== "string" || !pick.id) return kept.history;
+  const edit = { ...to.edit, form: { ...to.edit.form, webhookId: pick.id } };
+  return historyReducer(kept.history, {
+    type: "commit",
+    starts: { ...kept.history.present.starts, [to.ref]: edit },
+  });
+}
+/** Another playbook's steps: the starts stay with the one they start. */
+const withoutStarts = (h: History): History => {
+  const bare = (b: History["present"]) => ({ ...b, starts: {} });
+  return { ...h, past: h.past.map(bare), present: bare(h.present), future: h.future.map(bare) };
+};
 
 /** The text field being typed in, whose changes are one state. */
 function typingIn(): Element | null {
@@ -159,10 +207,12 @@ function Editor({
   const navigate = useNavigate();
   const location = useLocation();
   const ask = useAskPanel();
-  const [baseline, setBaseline] = useState<Draft>(() =>
-    original ? fromDetail(original) : newDraft(),
+  const [kept] = useState(() => (original ? keptDrafts.get(original.id) : undefined));
+  const [baseline, setBaseline] = useState<Draft>(
+    () => kept?.baseline ?? (original ? fromDetail(original) : newDraft()),
   );
   const [history, dispatch] = useReducer(historyReducer, null, () => {
+    if (kept) return takenUp(kept, location.state);
     const from = original && carried.get(original.id);
     const draft = structuredClone(baseline);
     return from
@@ -170,11 +220,13 @@ function Editor({
       : startHistory(draft, !!original);
   });
   useEffect(() => {
-    if (original) carried.delete(original.id);
+    if (!original) return;
+    carried.delete(original.id);
+    keptDrafts.delete(original.id);
   }, [original]);
-  const { draft, layouts } = history.present;
+  const { draft, layouts, starts: startEdits } = history.present;
   const path = history.path;
-  const [revision, setRevision] = useState(original?.revision ?? null);
+  const [revision, setRevision] = useState(kept ? kept.revision : (original?.revision ?? null));
   const [selection, setSelection] = useState<string[]>([]);
   /** The one selected step's properties are shown. */
   const [open, setOpen] = useState(false);
@@ -193,11 +245,24 @@ function Editor({
   const opener = useRef<HTMLElement | null>(null);
   const [loads, setLoads] = useState(0);
   const parts = usePlaybookRead(useCallback(() => api.flowNodes(), []));
+  const originalId = original?.id;
+  const startsRead = usePlaybookRead(
+    useCallback(() => (originalId ? api.flowStarts(originalId) : Promise.resolve(null)), [originalId]),
+  );
+  const rereadStarts = startsRead.reload;
+  useEffect(() => {
+    // A project or an automation is often settled in another tab.
+    const again = () => void rereadStarts();
+    window.addEventListener("focus", again);
+    return () => window.removeEventListener("focus", again);
+  }, [rereadStarts]);
+  const automationList = useAutomationList();
+  const [openStart, setOpenStart] = useState<string | null>(kept?.openStart ?? null);
   const workspace = useRef<HTMLDivElement>(null);
   const lastNode = useRef("");
   const [selectionEpoch, setSelectionEpoch] = useState(0);
   const [focusRequest, setFocusRequest] = useState<{
-    target: "graph" | "workflow" | "step";
+    target: "graph" | "workflow" | "step" | "start";
   } | null>(null);
   useLayoutEffect(() => {
     if (!focusRequest) return;
@@ -210,6 +275,8 @@ function Editor({
     const selector =
       focusRequest.target === "step"
         ? '[data-panel="step"] h2'
+        : focusRequest.target === "start"
+          ? '[data-panel="start"] h2'
         : focusRequest.target === "workflow"
           ? '[data-panel="workflow"] h2'
           : '[data-panel="graph"] h2';
@@ -247,7 +314,9 @@ function Editor({
   const allowLeave = useRef(false);
   const [error, setError] = useState<Said>("");
   const [errorField, setErrorField] = useState("");
-  const [notice, setNotice] = useState<Said>(() => savedNoticeOf(location.state));
+  const [notice, setNotice] = useState<Said>(() =>
+    kept ? keep("canvas.notice.draftBack") : savedNoticeOf(location.state),
+  );
   const [conflict, setConflict] = useState(false);
   const [compared, setCompared] = useState<PlaybookDetail | null>(null);
   const [remove, setRemove] = useState<{
@@ -265,7 +334,7 @@ function Editor({
     };
   }, []);
   // `files` belong to the loaded revision and never change here.
-  const dirty = !same(
+  const stepsDirty = !same(
     [draft.documents, draft.readme],
     [baseline.documents, baseline.readme],
   );
@@ -281,22 +350,6 @@ function Editor({
     path,
     onLoaded,
   });
-  const blocker = useBlocker(
-    ({ currentLocation, nextLocation }) =>
-      !allowLeave.current &&
-      (dirty || busyRef.current) &&
-      currentLocation.pathname !== nextLocation.pathname,
-  );
-  useEffect(() => {
-    const before = (e: BeforeUnloadEvent) => {
-      if (!allowLeave.current && (dirty || busyRef.current)) {
-        e.preventDefault();
-        e.returnValue = "";
-      }
-    };
-    window.addEventListener("beforeunload", before);
-    return () => window.removeEventListener("beforeunload", before);
-  }, [dirty]);
   const manifest = draft.documents[MANIFEST] as Manifest;
   const paths = flowPaths(draft);
   const flow = draft.documents[path] as Flow | undefined;
@@ -304,6 +357,11 @@ function Editor({
   const chosen = selection.filter((id) => steps.some((s) => s.id === id));
   const selectedStep =
     open && chosen.length === 1 ? steps.find((s) => s.id === chosen[0]) : undefined;
+  const starts = useMemo(
+    () => startsOf(startsRead.data, startEdits, flowId(path), parts.data),
+    [startsRead.data, startEdits, path, parts.data],
+  );
+  const shownStart = starts.find((s) => s.ref === openStart);
   const title = (id?: string) => steps.find((s) => s.id === id)?.title ?? "";
   /** The step a part goes after: the one selected, unless nothing can follow it. */
   const source =
@@ -321,6 +379,7 @@ function Editor({
     if (ids.length === 1) lastNode.current = ids[0];
     setSelection(ids);
     setOpen(openIt);
+    setOpenStart(null);
     if (ids.length) {
       setUpgrading(false);
       setDetails(false);
@@ -334,6 +393,14 @@ function Editor({
   function selectStep(id: string) {
     show([id]);
     setFocusRequest({ target: "step" });
+  }
+  function showStart(ref: string) {
+    show([]);
+    setUpgrading(false);
+    setDetails(false);
+    lastNode.current = `start:${ref}`;
+    setOpenStart(ref);
+    setFocusRequest({ target: "start" });
   }
   function viewWorkflow(next: string) {
     dispatch({ type: "view", path: next });
@@ -357,6 +424,60 @@ function Editor({
       positions && { layouts: { ...layouts, [path]: positions } },
     );
   }
+  function changeStarts(next: StartEdits, merge: unknown = null) {
+    dispatch({ type: "commit", starts: next, merge });
+    setNotice("");
+    setError("");
+    setErrorField("");
+    setNote(null);
+  }
+  function addStart(part: FlowNode) {
+    if (part.reason) return;
+    if (!original) {
+      setNote({ text: keep("canvas.start.saveFirst") });
+      return;
+    }
+    const taken = new Set(starts.map((s) => s.name));
+    let name = flow!.title;
+    for (let n = 2; taken.has(name); n++) name = `${flow!.title} ${n}`;
+    const ref = crypto.randomUUID();
+    const tz =
+      automationList.list?.limits.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+    const edit = newStart(part, name, flowId(path), tz, startsRead.data?.projects ?? []);
+    changeStarts({ ...startEdits, [ref]: edit });
+    showStart(ref);
+    setNote({ text: keep("canvas.notice.startAdded", { name }) });
+  }
+  function removeStart(ref: string) {
+    const start = starts.find((s) => s.ref === ref);
+    if (!start) return;
+    const saved = start.saved;
+    const edit = startEdits[ref];
+    const revision = edit?.op === "change" ? edit.revision : saved?.revision;
+    changeStarts(
+      saved
+        ? { ...startEdits, [ref]: { op: "remove", revision: revision!, flow: saved.flow_id, name: saved.name } }
+        : without(startEdits, [ref]),
+    );
+    lastNode.current = "";
+    show([]);
+    if (mobile) setFocusRequest({ target: "graph" });
+    setNote({
+      text: saved
+        ? keep("canvas.notice.startRemoved", { name: start.name })
+        : keep("canvas.notice.startDropped", { name: start.name }),
+    });
+    keepFocus();
+  }
+  /** Leaves for a page that settles what a start needs; the draft is taken up again on return. */
+  function leaveTo(to: string, state?: unknown, webhookFor?: Kept["webhookFor"]) {
+    if (!original || busyRef.current) return;
+    const { pending } = canvasSave;
+    if (dirty || webhookFor)
+      keptDrafts.set(original.id, { history, baseline, revision, openStart, pending, webhookFor });
+    allowLeave.current = true;
+    navigate(to, { state });
+  }
   const placed = () => placeSteps(steps, layouts[path]);
   function move(positions: Positions, merge?: string) {
     // The read failed, so an undo has nothing to go back to but automatic places.
@@ -370,6 +491,7 @@ function Editor({
   }
   function addPart(part: FlowNode, where: { after?: string; at?: [number, number] } = {}) {
     setAdding(null);
+    if (flow && isStartPart(part)) return addStart(part);
     if (!flow || !part.step || part.step.reason) return;
     if (part.step.actor.kind === "agent" && flow.format < ROLE_FORMAT) {
       show([]);
@@ -440,12 +562,18 @@ function Editor({
     if (busy || target.closest('input:not([type="checkbox"]),textarea,select,[role=dialog]')) return;
     const mod = e.ctrlKey || e.metaKey;
     const key = e.key.toLowerCase();
-    const focused = target.closest<HTMLElement>(".react-flow__node")?.dataset.id;
+    const at = target.closest<HTMLElement>(".react-flow__node")?.dataset.id;
+    const onStart = at?.startsWith("start:") ? at.slice("start:".length) : undefined;
+    const focused = onStart === undefined ? at : undefined;
     const ids = chosen.length ? chosen : focused ? [focused] : [];
     const run = !mod
-      ? (key === "delete" || key === "backspace") && ids.length
-        ? () => removeAll(ids)
-        : null
+      ? key !== "delete" && key !== "backspace"
+        ? null
+        : onStart !== undefined
+          ? () => removeStart(onStart)
+          : ids.length
+            ? () => removeAll(ids)
+            : null
       : key === "z"
         ? () => step(e.shiftKey ? "redo" : "undo")
         : key === "y"
@@ -503,9 +631,9 @@ function Editor({
     }
   }
   /** The server's copy. After a save (`keep`) the history stays; another revision has none. */
-  function adopt(pb: PlaybookDetail, keep: boolean) {
+  function adopt(pb: PlaybookDetail, keep: boolean, starts?: StartEdits) {
     const next = fromDetail(pb);
-    dispatch({ type: "adopt", draft: next, keep });
+    dispatch({ type: "adopt", draft: next, keep, starts });
     setBaseline(next);
     setRevision(pb.revision);
     setRevertible(!!pb.revertible);
@@ -518,6 +646,107 @@ function Editor({
     show([]);
     lastNode.current = "";
   }
+  /** What one confirmed save did: the page takes it over, the rest stays a change. */
+  async function tookOver(result: ChangesResult, request: SaveRequest): Promise<boolean> {
+    const done = result.items.filter((i) => i.state === "saved");
+    const automations = done.filter((i) => i.kind === "automation");
+    const steps = done.find((i) => i.kind === "playbook");
+    const pb = steps ? await api.playbook(original!.id) : null;
+    const read = await rereadStarts();
+    if (!live.current) return true;
+    const left = automations.length ? leftAfter(startEdits, automations, request.automations, read) : undefined;
+    const sent = JSON.stringify(request.playbook?.files);
+    if (pb && JSON.stringify(draftFiles(draft, baseline)) === sent) adopt(pb, true, left);
+    else {
+      // Steps edited since then stay, over what is saved now.
+      if (pb) {
+        setBaseline(fromDetail(pb));
+        setRevision(pb.revision);
+      }
+      if (left) dispatch({ type: "adopt", draft, keep: true, starts: left });
+    }
+    // A new start goes on under the id it was saved with, so it can be turned on right there.
+    const made = automations.filter((i) => i.op === "create" && left?.[i.id ?? ""]?.op !== "remove");
+    const now = made.find((i) => i.ref === openStart) ?? (made.length === 1 ? made[0] : undefined);
+    const stays = automations.some((i) => i.ref === openStart && i.op === "change") ? openStart : null;
+    setOpenStart(now?.id ?? stays);
+    setNote(null);
+    if (done.length)
+      setNotice(
+        done.some((i) => i.durable === false)
+          ? keep("playbookEditor.notice.savedNotDurable")
+          : made.length
+            ? keep("canvas.notice.savedOff", { count: made.length, n: String(made.length) })
+            : keep("playbookEditor.notice.saved"),
+      );
+    return (
+      result.saved &&
+      !(steps && result.projects.some((p) => !p.ready)) &&
+      !done.some((i) => i.destination_secret)
+    );
+  }
+  const canvasSave = useCanvasSave(tookOver, kept?.pending);
+  // A save without an answer may have changed something, even when nothing is edited any more.
+  const dirty = stepsDirty || Object.keys(startEdits).length > 0 || !!canvasSave.pending;
+  const blocker = useBlocker(
+    ({ currentLocation, nextLocation }) =>
+      !allowLeave.current &&
+      (dirty || busyRef.current) &&
+      currentLocation.pathname !== nextLocation.pathname,
+  );
+  useEffect(() => {
+    const before = (e: BeforeUnloadEvent) => {
+      if (!allowLeave.current && (dirty || busyRef.current)) {
+        e.preventDefault();
+        e.returnValue = "";
+      }
+    };
+    window.addEventListener("beforeunload", before);
+    return () => window.removeEventListener("beforeunload", before);
+  }, [dirty]);
+  function closeSave() {
+    const at = canvasSave.phase;
+    const items = at?.at === "review" ? at.review.items : at?.at === "result" ? at.result.items : [];
+    // Someone else changed the steps: the page's own comparison settles that.
+    if (items.some((i) => i.kind === "playbook" && i.state === "changed")) {
+      setConflict(true);
+      setCompared(null);
+    }
+    if (canvasSave.pending) {
+      // Not a note of the graph: a phone hides that behind an open start.
+      setNotice(keep("canvas.lost.later"));
+      // What was sent may be saved, so Undo no longer goes back before it: a start undone here would
+      // come back when the save is finished.
+      if (canvasSave.pending.request.automations.length)
+        dispatch({ type: "adopt", draft, keep: true, starts: startEdits });
+    }
+    canvasSave.close();
+  }
+  /** Shows what the save would change. False: there is nothing to decide, so it is saved at once. */
+  async function reviewed(): Promise<boolean> {
+    if (canvasSave.pending) {
+      canvasSave.resume();
+      return true;
+    }
+    const { automations, unfinished } = changesOf(startEdits);
+    const edits = Object.keys(startEdits).length > 0;
+    if (!edits && startsRead.data && !startsRead.data.starts.some((s) => s.enabled)) return false;
+    const playbook = stepsDirty
+      ? { id: original!.id, revision: compared?.revision ?? revision!, files: draftFiles(draft, baseline) }
+      : null;
+    if (!playbook && !automations.length) {
+      if (unfinished.length)
+        setNote({ text: keep("canvas.unfinished.only", { name: unfinished[0].name, why: unfinished[0].why }) });
+      return unfinished.length > 0;
+    }
+    try {
+      return await canvasSave.open({ playbook, automations }, unfinished);
+    } catch (e) {
+      // Only steps change: their own save says what is wrong, and where.
+      if (!edits) return false;
+      throw e;
+    }
+  }
   async function save(copy = false) {
     if (busyRef.current || (!copy && conflict && !compared)) return;
     busyRef.current = true;
@@ -525,6 +754,7 @@ function Editor({
     setError("");
     setErrorField("");
     try {
+      if (!copy && original && (await reviewed())) return;
       const files = draftFiles(draft, baseline);
       const pb = copy
         ? await api.copyPlaybookDraft(files)
@@ -537,14 +767,16 @@ function Editor({
           : await api.createPlaybook(files);
       if (!live.current) return;
       // Its new page starts from here; its layouts are saved there.
-      if (copy || !original) carried.set(pb.id, history);
+      if (copy || !original) carried.set(pb.id, withoutStarts(history));
       else adopt(pb, true);
       const result: PlaybookWriteResult = pb;
       const warning =
         result.durable === false || result.recovery_durable === false;
       const savedNotice = warning
         ? keep("playbookEditor.notice.savedNotDurable")
-        : keep("playbookEditor.notice.saved");
+        : copy && Object.keys(startEdits).length
+          ? keep("canvas.notice.copyStarts")
+          : keep("playbookEditor.notice.saved");
       setNotice(savedNotice);
       if (copy || !original) {
         allowLeave.current = true;
@@ -593,7 +825,8 @@ function Editor({
       if (!pb.ok || !pb.editable || !pb.revision)
         throw new KeptError(keep("playbookEditor.notice.currentNotEditable"));
       if (discard) {
-        adopt(pb, false);
+        adopt(pb, false, {});
+        void rereadStarts();
         setNotice(keep("playbookEditor.notice.loadedCurrent"));
       } else {
         setCompared(pb);
@@ -636,11 +869,18 @@ function Editor({
       }
     });
   }
-  const catalog = {
-    data: parts.data,
-    failed: !!parts.error,
-    reload: () => void parts.reload(),
-  };
+  const { data: partsData, reload: rereadParts } = parts;
+  const partsFailed = !!parts.error;
+  const catalog = useMemo(
+    () => ({ data: partsData, failed: partsFailed, reload: () => void rereadParts() }),
+    [partsData, partsFailed, rereadParts],
+  );
+  // The parts are many and none of them changes with the draft: only the latest act is read here.
+  const pickPart = useRef<(part: FlowNode) => void>(() => {});
+  useLayoutEffect(() => {
+    pickPart.current = (part) => addPart(part, { after: source });
+  });
+  const onPickPart = useCallback((part: FlowNode) => pickPart.current(part), []);
   return (
     <>
       <div className={styles.toolbar}>
@@ -883,12 +1123,12 @@ function Editor({
             }}
           >
             <aside className={styles.parts} aria-label={t("builder.parts")}>
-              <NodePalette parts={catalog} drag onPick={(part) => addPart(part, { after: source })} />
+              <NodePalette parts={catalog} drag onPick={onPickPart} />
             </aside>
             <section
               aria-label={t("playbookEditor.graph.label")}
               data-panel="graph"
-              className={`${styles.graph} ${selectedStep || upgrading ? styles.mobileGraphHidden : ""}`}
+              className={`${styles.graph} ${selectedStep || upgrading || shownStart ? styles.mobileGraphHidden : ""}`}
             >
               <h2 tabIndex={-1} data-field="steps">
                 {t("playbookEditor.graph.heading")}
@@ -909,11 +1149,14 @@ function Editor({
                     onChange={busy ? undefined : (next) => change(next)}
                     positions={layouts[path]}
                     onLayout={move}
-                    fitKey={String(loads)}
+                    fitKey={`${loads}:${startsRead.data ? 1 : 0}`}
                     onDropPart={(type, at) => {
                       const part = parts.data?.nodes.find((n) => n.type === type);
                       if (part && !busy) addPart(part, { at });
                     }}
+                    starts={starts}
+                    openStart={openStart}
+                    onStart={showStart}
                     onPull={(after, at, x, y) => {
                       opener.current = stage.current;
                       askFor({ after, at }, x, y);
@@ -936,6 +1179,19 @@ function Editor({
                     }
                     list={
                       view === "list" ? (
+                        <div className={canvasStyles.lists}>
+                          {starts.length > 0 && (
+                            <>
+                              <h3>{t("canvas.start.heading")}</h3>
+                              <PlaybookStartList
+                                starts={starts}
+                                open={openStart}
+                                onOpen={showStart}
+                                onRemove={removeStart}
+                              />
+                              <h3>{t("builder.source.step")}</h3>
+                            </>
+                          )}
                         <PlaybookStepList
                           steps={steps}
                           selection={chosen}
@@ -946,6 +1202,7 @@ function Editor({
                           onDuplicate={(id) => paste(copySteps(steps, [id], placed()))}
                           onRemove={(id) => removeAll([id])}
                         />
+                        </div>
                       ) : undefined
                     }
                   />
@@ -1013,6 +1270,19 @@ function Editor({
                         )}
                       </div>
                     )}
+                    {(startsRead.error || !!startsRead.data?.unreadable) && (
+                      <div role="status" className={styles.note} data-problem>
+                        {startsRead.error
+                          ? t("canvas.start.readFailed")
+                          : t("canvas.start.unreadable", {
+                              count: startsRead.data!.unreadable,
+                              n: String(startsRead.data!.unreadable),
+                            })}
+                        <button type="button" className={buttons.ghost} onClick={() => void rereadStarts()}>
+                          {t("playbookEditor.page.retry")}
+                        </button>
+                      </div>
+                    )}
                     {(layout.saveFailed || layout.loadFailed) && (
                       <div role="alert" className={styles.note} data-problem>
                         {layout.saveFailed
@@ -1066,6 +1336,36 @@ function Editor({
                 onCopy={() => copy([selectedStep.id])}
                 onDuplicate={() => paste(copySteps(steps, [selectedStep.id], placed()))}
                 onRemove={() => removeAll([selectedStep.id])}
+              />
+            ) : flow && shownStart ? (
+              <StartPanel
+                key={shownStart.ref}
+                start={shownStart}
+                edit={startEdits[shownStart.ref]}
+                read={startsRead.data}
+                list={automationList}
+                play={{ flow: flowId(path), title: flow.title }}
+                addTo={playbookPath(original!.id)}
+                sent={!!canvasSave.pending?.request.automations.some((a) => a.op === "change" && a.id === shownStart.ref)}
+                onChange={(to) =>
+                  changeStarts(
+                    to ? { ...startEdits, [shownStart.ref]: to } : without(startEdits, [shownStart.ref]),
+                    typingIn(),
+                  )
+                }
+                onAmend={(to) => dispatch({ type: "amend", starts: { ...startEdits, [shownStart.ref]: to } })}
+                onRemove={() => removeStart(shownStart.ref)}
+                onBack={() => selectWorkflow("graph")}
+                onNewWebhook={(edit) => {
+                  if (edit.op === "remove") return;
+                  leaveTo(
+                    WEBHOOK_NEW_PATH,
+                    { webhookHandoff: { returnTo: playbookEditPath(original!.id), draft: edit.form } },
+                    { ref: shownStart.ref, edit },
+                  );
+                }}
+                onLeaveTo={leaveTo}
+                onSaved={() => void rereadStarts()}
               />
             ) : upgrading ? (
               <section
@@ -1263,6 +1563,7 @@ function Editor({
           onClose={() => setAdding(null)}
         />
       )}
+      <ChangesDialog save={{ ...canvasSave, close: closeSave }} word="start" />
       {reverting && (
         <PlaybookDialog
           tag={t("playbookEditor.dialog.tag")}

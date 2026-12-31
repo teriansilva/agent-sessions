@@ -237,6 +237,11 @@
   max-height: 50dvh;
   overflow: auto;
 }
+.dialogNote {
+  margin: var(--sp-3) 0 0;
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+}
 .dialog h2 {
   margin: 0 0 var(--sp-2);
   font-family: var(--font-display);

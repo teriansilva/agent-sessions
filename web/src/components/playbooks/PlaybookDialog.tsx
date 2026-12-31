@@ -11,6 +11,8 @@ export function PlaybookDialog({
   title,
   children,
   confirmLabel,
+  cancelLabel,
+  note,
   busy = false,
   confirmDisabled = false,
   danger = false,
@@ -21,12 +23,16 @@ export function PlaybookDialog({
   tag: string;
   title: string;
   children: ReactNode;
-  confirmLabel: string;
+  /** Without one there is only the way out. */
+  confirmLabel?: string;
+  cancelLabel?: string;
+  /** Said beside the buttons, such as why there is nothing to confirm yet. */
+  note?: ReactNode;
   busy?: boolean;
   confirmDisabled?: boolean;
   danger?: boolean;
   onCancel: () => void;
-  onConfirm: () => void;
+  onConfirm?: () => void;
   returnFocusTo?: HTMLElement | null;
 }) {
   const t = useT();
@@ -65,6 +71,11 @@ export function PlaybookDialog({
       </div>
       <h2 id={titleId}>{title}</h2>
       <div className={styles.dialogBody}>{children}</div>
+      {note && (
+        <p role="status" className={styles.dialogNote}>
+          {note}
+        </p>
+      )}
       <div className={hud.actions}>
         <button
           ref={cancel}
@@ -72,15 +83,15 @@ export function PlaybookDialog({
           disabled={busy}
           onClick={onCancel}
         >
-          {t("playbooks.dialog.cancel")}
+          {cancelLabel ?? t("playbooks.dialog.cancel")}
         </button>
-        <button
+        {confirmLabel && <button
           className={danger ? buttons.dangerFilled : buttons.primary}
           disabled={busy || confirmDisabled}
           onClick={onConfirm}
         >
           {confirmLabel}
-        </button>
+        </button>}
       </div>
     </dialog>,
     document.body,

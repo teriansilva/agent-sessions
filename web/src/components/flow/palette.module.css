@@ -53,6 +53,10 @@
 .part[data-kind="agent"] {
   --kind: var(--status-draft);
 }
+.part[data-kind="start"] {
+  --kind: var(--status-up);
+}
+.part[data-kind="action"],
 .part[data-kind="operator"] {
   --kind: var(--accent);
 }

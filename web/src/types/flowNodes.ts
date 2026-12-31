@@ -11,6 +11,10 @@ export interface FlowNode {
   later: string[];
   ready: boolean;
   reason: string | null;
+  /** Where the reason is put right. */
+  fix?: { page: string; id: string } | null;
+  /** The part of an automation it stands for. */
+  saves_as?: { action?: string; inputs?: Record<string, string> } | null;
   /** What a playbook would hold for it (#3013); null when it can't be a playbook's step yet. */
   step: {
     actor: { kind: string };

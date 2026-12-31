@@ -255,7 +255,8 @@ files. The mission keeps the session.
 - If the step goes on in a new round, the window stays on its session and offers the new one.
 - On a phone the agent opens over the whole screen, one at a time.
 
-You can't change the flow itself or start a run here.
+You can't change the flow itself or start a run here. An automation that runs one of your playbooks can
+also be changed [on that playbook's canvas](/guide/playbooks#what-starts-it).
 
 ## Running and history
 

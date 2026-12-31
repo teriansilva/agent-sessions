@@ -32,6 +32,7 @@ import { FolderPickerModal } from "../components/FolderPickerModal";
 import { ConsentDialog } from "../components/automations/ConsentDialog";
 import { useNowS, useProjects } from "../components/automations/useAutomations";
 import { useEnableFlow } from "../components/automations/useEnableFlow";
+import { useWizardReads } from "../components/automations/useWizardReads";
 import { useSwitchFlow } from "../components/automations/useSwitchFlow";
 import { errorSaid } from "../components/automations/errorSaid";
 import { StepEvents } from "../components/automations/wizard/StepEvents";
@@ -69,9 +70,6 @@ import {
   type WizardStepId,
 } from "../lib/automations";
 import { AUTOMATIONS_PATH, WEBHOOK_NEW_PATH, automationEditPath, automationPath } from "../lib/routes";
-import type { Session, Template, TemplateVariable } from "../types/api";
-import type { Specialist } from "../types/specialists";
-import type { ConnectorCatalog } from "../lib/connectors";
 import type { Automation, AutomationList, ConsentRequired } from "../types/automations";
 import type { NewWebhookHandoff } from "./WebhookNew";
 import styles from "../components/automations/automations.module.css";
@@ -135,15 +133,7 @@ function Editor({ routeId }: { routeId?: string }) {
   const [pristine, setPristine] = useState<string>("");
   const [loadError, setLoadError] = useState<Said | null>(null);
   const [missing, setMissing] = useState(false);
-  const [templates, setTemplates] = useState<Template[] | null>(null);
-  const [variables, setVariables] = useState<TemplateVariable[]>([]);
-  const [sessions, setSessions] = useState<Session[] | null>(null);
-  /** The specialist pool, for "Run as a specialist" (#2222). `null` until read; `[]` if it can't be. */
-  const [specialists, setSpecialists] = useState<Specialist[] | null>(null);
-  /** The specialist read failed: "Run as a specialist" says so instead of "none on this agent". */
-  const [specialistsFailed, setSpecialistsFailed] = useState(false);
-  // The messengers a "Send a message" action may use (#2248 P2), from Settings → HQ connectors.
-  const [connectors, setConnectors] = useState<ConnectorCatalog | null>(null);
+  const { templates, variables, sessions, connectors, specialists, specialistsFailed } = useWizardReads();
   // "Call a webhook" (#2248 P2): the signing secret from the ONE answer that made it. Component
   // state only: never stored, never put in router state, gone on Done or when the page goes.
   const [newSecret, setNewSecret] = useState<string | null>(() => takeCreatedSecret(routeId));
@@ -233,37 +223,6 @@ function Editor({ routeId }: { routeId?: string }) {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void load();
   }, [load]);
-  useEffect(() => {
-    let live = true;
-    api
-      .templates()
-      .then((r) => live && setTemplates(r.templates))
-      .catch(() => live && setTemplates([]));
-    api
-      .templateVariables()
-      .then((r) => live && setVariables(r.variables))
-      .catch(() => undefined);
-    api
-      .sessions({ limit: 100 })
-      .then((r) => live && setSessions(r.sessions))
-      .catch(() => live && setSessions([]));
-    Promise.resolve()
-      .then(() => api.connectors())
-      .then((r) => live && setConnectors(r))
-      .catch(() => live && setConnectors({ catalog: [], instances: [], disclosure: "" }));
-    Promise.resolve()
-      .then(() => api.specialists())
-      .then((r) => live && setSpecialists(Array.isArray(r?.specialists) ? r.specialists : []))
-      .catch(() => {
-        if (!live) return;
-        setSpecialists([]);
-        setSpecialistsFailed(true);
-      });
-    return () => {
-      live = false;
-    };
-  }, []);
-
   // The picked webhook's last delivery: its shape and the presets recognised from it (step 2, and
   // step 3's fields from the delivery). Only a webhook from the list has one.
   const hookId = form && form.triggerKind === "webhook" ? form.webhookId : "";

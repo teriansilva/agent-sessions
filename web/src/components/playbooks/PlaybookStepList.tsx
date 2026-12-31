@@ -2,10 +2,48 @@
  *  screen, a keyboard or a screen reader. */
 import { useT } from "../../lib/i18n/useT";
 import buttons from "../ui/actionButton.module.css";
-import { StepActor } from "./PlaybookFlowCanvas";
+import type { StartView } from "../flow/startEdits";
+import { StartWords, StepActor } from "./PlaybookFlowCanvas";
 import type { Step } from "./playbookDraft";
 import { isNote } from "./playbookGraph";
 import styles from "./playbookCanvas.module.css";
+
+/** What starts the workflow (#3033), above its steps. */
+export function PlaybookStartList({
+  starts,
+  open,
+  onOpen,
+  onRemove,
+}: {
+  starts: StartView[];
+  open: string | null;
+  onOpen: (ref: string) => void;
+  onRemove: (ref: string) => void;
+}) {
+  const t = useT();
+  return (
+    <ul className={`${styles.list} ${styles.starts}`} aria-label={t("canvas.start.heading")} data-testid="start-list">
+      {starts.map((s) => (
+        <li key={s.ref} className={styles.row} data-selected={s.ref === open} data-start={s.ref}>
+          <div className={`${styles.rowBody} ${styles.startBody}`}>
+            <button type="button" className={styles.rowTitle} onClick={() => onOpen(s.ref)}>
+              {s.name || t("canvas.start.unnamed")}
+            </button>
+            <StartWords start={s} />
+            <div className={styles.rowActions}>
+              <button type="button" className={buttons.ghost} onClick={() => onOpen(s.ref)}>
+                {t("canvas.start.change")}
+              </button>
+              <button type="button" className={buttons.ghost} onClick={() => onRemove(s.ref)}>
+                {t("builder.remove")}
+              </button>
+            </div>
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 export function PlaybookStepList({
   steps,

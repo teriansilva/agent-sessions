@@ -1,4 +1,5 @@
 import type { AutomationFlow } from "../types/automationFlow";
+import type { CanvasDraft, ChangesResult, ChangesReview, FlowStarts, SaveRequest } from "../types/flowChanges";
 import type { FlowNodes, Positions } from "../types/flowNodes";
 import type { MissionApproval } from "../types/missionApproval";
 import type { MissionBudget, MissionSteps, StepRun } from "../types/missionSteps";
@@ -4871,7 +4872,6 @@ export const api = {
     getJsonWithDetail<{ runs: AutomationRun[]; total: number }>(
       `${autoPath(id)}/runs?limit=${limit}&offset=${offset}`,
     ),
-  /** One automation as a flow (#2981): what a run would do now, or what `run` did. */
   /** Every part a flow can be built from (#3010). */
   flowNodes: () => getJsonWithDetail<FlowNodes>("/api/flows/nodes"),
   /** Where a workflow's steps lie (#3013): a picture, never part of the playbook. */
@@ -4879,6 +4879,16 @@ export const api = {
     getJsonWithDetail<{ positions: Positions }>(flowLayoutPath(playbook, flow)),
   saveFlowLayout: (playbook: string, flow: string, positions: Positions) =>
     mutateJsonWithToken<{ ok: true }>("PUT", flowLayoutPath(playbook, flow), { positions }),
+  /** The automations that start a playbook, and the projects it is applied to (#3033). */
+  flowStarts: (playbook: string) =>
+    getJsonWithDetail<FlowStarts>(`/api/flows/starts/${encodeURIComponent(playbook)}`),
+  /** What one Save of the canvas would change. Writes nothing. */
+  reviewChanges: (draft: CanvasDraft) =>
+    mutateJsonWithToken<ChangesReview>("POST", "/api/flows/changes/review", draft),
+  /** That Save. The same request again finishes one that got no answer. */
+  saveChanges: (request: SaveRequest) =>
+    mutateJsonWithToken<ChangesResult>("POST", "/api/flows/changes", request),
+  /** One automation as a flow (#2981): what a run would do now, or what `run` did. */
   automationFlow: (id: string, run?: string | null) =>
     getJsonWithDetail<AutomationFlow>(
       `${autoPath(id)}/flow${run ? `?run=${encodeURIComponent(run)}` : ""}`,

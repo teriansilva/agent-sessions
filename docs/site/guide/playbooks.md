@@ -63,6 +63,7 @@ reviewer confirmation and deployment approval when adapting it.
 
 Choose **New playbook**, name it and build its workflow on the canvas. The parts are on the left:
 
+- **What starts it**: a time, a schedule, a webhook, or you. See [What starts it](#what-starts-it).
 - **Steps**: an agent, you, someone else, or a note.
 - **Specialists**: the ones in your library. A playbook stores the skills the step needs, not the
   specialist, so any specialist with those skills can do it. A specialist that can't be used says why.
@@ -89,6 +90,24 @@ Steps stay where you put them. Moving a step doesn't
 change the playbook. **Auto-layout** arranges them again. **List** shows the same steps as rows with the
 same actions. On a phone, **Add step** opens the parts.
 
+### What starts it
+
+A start is an [automation](/guide/automations) that runs this workflow in one of your projects. The canvas
+shows every start of the workflow left of its steps: when it starts, in which project, and whether it is
+on. Add one from **What starts it** and set it up in the panel beside the canvas. The project needs this
+playbook, in its current version.
+
+- **Save playbook** first shows what changes: steps, starts, and what each start may do. Nothing is
+  saved until you confirm. If only steps change and no start is on, it saves at once.
+- **A new start is off.** Open it and choose **Enable…** to approve what it may do.
+- **A start that is on and would be allowed more** asks you: allow it, or save it switched off.
+- **When you change the steps**, starts in a project with the old steps start nothing until you update
+  that project and approve them again. The page names them and links to the project.
+- **A start that isn't finished** stays on the canvas and is not saved. The page says what is missing.
+- **If no answer comes back**, choose **Finish the save**. It never does anything twice.
+- Your changes are kept while you make a webhook or add the playbook to a project from here. They are
+  lost if you close or reload the page.
+
 **Playbook details** holds the name, summary and README. **Workflow properties** names the workflow and
 defines its inputs. Select a step to open its **Properties**:
 
@@ -108,7 +127,7 @@ Use Tab and Enter/Space to select a graph node. **Back to flowchart** or Escape 
 workflow and restores node focus, including on phones. Clicking the background shows workflow
 properties. Advanced groups hold technical IDs, outputs and independence constraints.
 
-Saving writes a local bundle; it does not modify projects pinned to an earlier revision or start
+Saving writes a local bundle; it does not modify projects pinned to an earlier revision or run
 a workflow. API profile setup and AI creation are not yet available in this editor.
 
 ## Add prompts directly to a step

@@ -26,15 +26,32 @@ const specialist = (id: string, label: string, reason: string | null): FlowNode 
   step: { actor: { kind: "agent" }, role: { skills: ["code-review"] }, reason },
 });
 
+/** Something that starts a flow: a way to start, or a webhook. */
+const start = (type: string, label: string, reason: string | null = null): FlowNode => ({
+  ...step("none"),
+  type,
+  source: type.split(":")[0],
+  group: "starts",
+  label,
+  op: type.startsWith("start:") ? type.slice("start:".length) : null,
+  now: ["start"],
+  step: null,
+  ready: reason === null,
+  reason,
+});
+
 export const PARTS: FlowNodes = {
   project_id: null,
   sources: [
     { id: "step", ok: true, reason: null, total: 4 },
+    { id: "start", ok: true, reason: null, total: 2 },
     { id: "specialist", ok: true, reason: null, total: 2 },
     { id: "connector", ok: true, reason: null, total: 1 },
   ],
   nodes: [
     ...["agent", "operator", "external", "none"].map(step),
+    start("start:schedule", "Schedule"),
+    start("start:manual", "By hand"),
     specialist("reviewer", "Reviewer", null),
     specialist("tester", "Tester", "skills_missing"),
     {
@@ -65,6 +82,10 @@ export async function mockFlowParts(page: Page, stored: Record<string, Positions
   const down = { status: 503, json: { detail: "unavailable", code: "unavailable" } };
   await page.route("**/api/flows/nodes**", (r) =>
     api.fail.parts ? r.fulfill(down) : r.fulfill({ json: PARTS }),
+  );
+  // No starts unless a spec registers its own after this.
+  await page.route("**/api/flows/starts/**", (r) =>
+    r.fulfill({ json: { starts: [], projects: [], unreadable: 0 } }),
   );
   await page.route("**/api/flows/layout/**", async (r) => {
     const id = new URL(r.request().url()).pathname.split("/layout/")[1];
