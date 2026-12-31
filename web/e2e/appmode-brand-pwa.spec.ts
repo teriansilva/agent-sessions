@@ -59,23 +59,49 @@ async function signIn(page: Page, base: string): Promise<void> {
   await page.waitForURL((u) => !u.pathname.startsWith("/login"));
 }
 
-/** Installed: the worker is active and controls this page (a reload after its first claim). */
+/** How long to wait for the worker before the page is loaded again. A load doesn't stop a worker
+ *  that is still installing, so a short wait costs a slow one nothing. */
+const WORKER_MS = 5_000;
+
+/** Installed: the worker is active and controls this page (a reload after its first claim).
+ *
+ *  Asked again when it didn't work: on the CI host a container another job starts makes Chromium
+ *  drop the requests in flight (see `networkChange.ts`). A lost chunk reloads the page under the
+ *  read, and a worker that lost one of its files never becomes ready, until the next load
+ *  registers it anew. The worker's own requests don't show on the page, so this can't go by
+ *  `loadDespiteNetworkChange`. */
 async function install(page: Page): Promise<void> {
-  await page.evaluate(() => navigator.serviceWorker.ready.then(() => undefined));
-  await page.reload();
-  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  await expect(async () => {
+    await page
+      .evaluate(
+        (ms) =>
+          Promise.race([
+            navigator.serviceWorker.ready.then(() => undefined),
+            new Promise<void>((resolve) => setTimeout(resolve, ms)),
+          ]),
+        WORKER_MS,
+      )
+      .catch(() => undefined); // cut short by a reload: the next line and the check below decide
+    await page.reload();
+    expect(await page.evaluate(() => !!navigator.serviceWorker.controller), "controlled by its worker").toBe(true);
+  }).toPass({ timeout: 100_000 });
 }
 
-/** Save the in-app brand, as Settings → Brand does (`PUT /api/brand`, CSRF + the page's Origin). */
+/** Save the in-app brand, as Settings → Brand does (`PUT /api/brand`, CSRF + the page's Origin).
+ *  Sent again when the request was dropped (see `install`): saving the same brand twice is one
+ *  brand. A refusal is an answer and fails the test at once. */
 async function saveBrand(page: Page, doc: Record<string, unknown>): Promise<string> {
-  const res = await page.evaluate(async (d) => {
-    const cfg = (await (await fetch("/api/config", { cache: "no-store" })).json()) as { csrf: string };
-    const form = new FormData();
-    form.append("document", JSON.stringify(d));
-    const r = await fetch("/api/brand", { method: "PUT", body: form, headers: { "X-CSRF-Token": cfg.csrf } });
-    const after = (await (await fetch("/api/config", { cache: "no-store" })).json()) as { brand: { hash: string } };
-    return { status: r.status, text: await r.text(), hash: after.brand.hash };
-  }, doc);
+  let res = { status: 0, text: "", hash: "" };
+  await expect(async () => {
+    res = await page.evaluate(async (d) => {
+      const cfg = (await (await fetch("/api/config", { cache: "no-store" })).json()) as { csrf: string };
+      const form = new FormData();
+      form.append("document", JSON.stringify(d));
+      const r = await fetch("/api/brand", { method: "PUT", body: form, headers: { "X-CSRF-Token": cfg.csrf } });
+      const after = (await (await fetch("/api/config", { cache: "no-store" })).json()) as { brand: { hash: string } };
+      return { status: r.status, text: await r.text(), hash: after.brand.hash };
+    }, doc);
+  }).toPass({ timeout: 45_000 });
   expect(res.status, res.text).toBe(200);
   return res.hash;
 }
