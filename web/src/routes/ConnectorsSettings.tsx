@@ -690,9 +690,7 @@ export function ConnectorCard({
           {ready && inst.folders && (
             <ConnectorFolders inst={inst} busy={busy !== null} onChanged={onChanged} />
           )}
-          {ready && inst.collections && (
-            <ConnectorCollections inst={inst} busy={busy !== null} onChanged={onChanged} />
-          )}
+          {ready && manifest?.category === "calendar" && <ConnectorCollections inst={inst} />}
 
           {(manifest?.capabilities.read.length ?? 1) > 0 && (
             <div className={styles.read}>

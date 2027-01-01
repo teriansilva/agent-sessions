@@ -330,9 +330,9 @@ link, `/settings/appearance#hq-contact`, also redirects here.
   [HQ may sign in to](/guide/hq#website-logins), empty at first.
 - **Connectors** — the services [HQ uses](/guide/hq#connectors), including Forgejo, GitHub,
   Nextcloud, Calendar and contacts, Mailbox, Telegram, Matrix and Email. Each keeps its address, write-only credentials,
-  test, read permission, recipient selection and messaging opt-in. A Mailbox also has the folders
-  [HQ may read](/guide/hq#mailbox), and Calendar and contacts the
-  [calendars and address books](/guide/hq#calendar). None is chosen at first. Into a
+  test, read permission, recipient selection and messaging opt-in. A Mailbox lists its folders, where you can let
+  [new mail wake HQ](/guide/hq#mailbox), and Calendar and contacts names the
+  [calendars and address books](/guide/hq#calendar) HQ uses. Into a
   connected Nextcloud [HQ also files](/guide/hq#nextcloud-filing), and on a
   connected Forgejo or GitHub it [opens issues and comments](/guide/hq#forge-writing). Changing the address requires the
   token again; changing the bot's identity revokes the messaging opt-in.

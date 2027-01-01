@@ -40,6 +40,10 @@ class FakeIMAP:
         self.boxes: dict[str, dict[int, bytes]] = {"INBOX": {}}
         self.validity: dict[str, int] = {}
         self.noselect: set[str] = set()
+        self.uses: dict[str, str] = {}  # {folder: the server's own mark, as "\\Junk"}
+        self.extended = True  # marks are said only when they are asked for
+        self.closed: set[str] = set()  # listed, and refused when opened
+        self.silent: set[str] = set()  # listed, and never answered for
         self.hang: str | None = None
         self.raw: dict[str, bytes] = {}
         self.commands: list[str] = []
@@ -87,6 +91,8 @@ class FakeIMAP:
 
     def _session(self, sock: socket.socket) -> None:
         sock.settimeout(30)
+        # Two small writes per answer: without this, each waits 40 ms for the client's ACK.
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         tls = self.mode == "imaps"
         if tls:
             sock = self.ctx.wrap_socket(sock, server_side=True)
@@ -120,6 +126,8 @@ class FakeIMAP:
 
             if verb == "CAPABILITY":
                 caps = ["IMAP4rev1"]
+                if self.auths and self.uses and self.extended:
+                    caps += ["SPECIAL-USE", "LIST-EXTENDED"]
                 if self.mode == "starttls" and not tls and self.offer_starttls:
                     caps.append("STARTTLS")
                 if not self.login:
@@ -145,11 +153,16 @@ class FakeIMAP:
             elif verb == "LIST":
                 for name in self.boxes:
                     flag = b"\\Noselect" if name in self.noselect else b"\\HasNoChildren"
+                    if name in self.uses and (not self.extended or "SPECIAL-USE" in text):
+                        flag += b" " + self.uses[name].encode()
                     sock.sendall(b"* LIST (" + flag + b') "/" "' + name.encode() + b'"\r\n')
                 ok()
             elif verb == "EXAMINE":
                 box = re.fullmatch(r'EXAMINE "(.*)"', text).group(1)
-                if box not in self.boxes:
+                if box in self.silent:
+                    self.release.wait(120)
+                    return
+                if box not in self.boxes or box in self.closed:
                     no()
                     continue
                 sock.sendall(

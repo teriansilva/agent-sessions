@@ -35,7 +35,7 @@ from typing import TYPE_CHECKING
 from . import asgi_call, ask_storage, ask_store, card_text, connector_http, pim_text, prompts
 from .ask_storage import Refused, _connection, _gate, _instance, _NotAdmitted, _settle
 from .connectors import hq as connector_hq
-from .connectors import hq_calendar, kinds, store
+from .connectors import hq_calendar, inventory, kinds, store
 from .connectors.adapters import caldav
 
 if TYPE_CHECKING:
@@ -236,6 +236,29 @@ async def _now(turn, idx: int, listed: dict, ref: str, path: str) -> tuple[dict,
     return got, root, name
 
 
+async def _changeable(listed: dict, root: str) -> str:
+    """The name of a calendar or address book the server lets this account change; refused when it
+    doesn't. A no is asked for once more: the right may have been given a moment ago."""
+    try:
+        bound = await asyncio.to_thread(connector_hq._bound_now, listed)
+        row = None
+        for fresh in (False, True):
+            rows = (await inventory.collections(bound, fresh=fresh))["rows"]
+            row = next((r for r in rows if r["path"] == root), None)
+            if row is not None and row["write"]:
+                secrets = await asyncio.to_thread(connector_hq._secrets)
+                # The words of the card. A name the store would withhold is left out, not the step.
+                return row["name"] if connector_hq._clean(row["name"], secrets) else ""
+    except connector_http.ConnectorError as e:
+        raise connector_hq._error(e) from None
+    if row is None:
+        raise Refused("refused: that calendar or address book isn't there now", "not_available")
+    raise Refused(
+        "refused: the server lets this account only read that calendar or address book",
+        "read_only",
+    )
+
+
 async def _alone(listed: dict, root: str) -> bool:
     try:
         bound = await asyncio.to_thread(connector_hq._bound_now, listed)
@@ -336,17 +359,7 @@ async def _prepared(turn, args: dict, limited: bool, op_id: str) -> dict:
                     raise Refused("refused: name what changes: title, time, place or notes")
         _edit(op_id, fields, now)(got["raw"])
 
-    def allowed() -> bool:
-        return root in {r["path"] for r in hq_calendar.open_now(listed["id"], write=True)}
-
-    if not await asyncio.to_thread(allowed):
-        raise Refused(
-            prompts.for_model(
-                "refused: {user} lets HQ read that, not change it (you_may_change_it in "
-                "list_connectors). He chooses in Settings"
-            ),
-            "not_chosen",
-        )
+    fields["calendar"] = await _changeable(listed, root)
     title = pim_text.clean(title, pim_text.TITLE_MAX) or "(no title)"
     return {
         "op": op_id,
@@ -371,14 +384,14 @@ def _act_of(cid: str, pid: str) -> dict | None:
     return row if isinstance(row.get("made"), dict) else None
 
 
-def _place(inst: dict, path: str) -> dict:
-    row = next((r for r in inst.get("collections") or [] if r["path"] == path), None)
+def _place(inst: dict, fields: dict, path: str) -> dict:
     return {
         "account": store.account_shown(inst),
         "host": connector_hq._host(inst["origin"]),
         "connection": _connection(inst),
         "picked": store.collection_open(inst, path, write=True),
-        "calendar": (row or {}).get("name", ""),
+        # Its name when the step was staged; a step from before #3039 has only the server's own.
+        "calendar": fields.get("calendar") or path.partition("/")[2],
     }
 
 
@@ -389,12 +402,12 @@ async def facts(op: Operation, target: str, fields: dict, *, cid: str) -> dict |
     def read() -> dict | None:
         if op.id != UNDO:
             inst = _instance(target)
-            return None if inst is None else _place(inst, fields["path"])
+            return None if inst is None else _place(inst, fields, fields["path"])
         act = _act_of(cid, target)
         inst = _instance(act["target"]) if act is not None else None
         if inst is None or _connection(inst) != act["made"]["connection"]:
             return None
-        return _place(inst, act["made"]["path"])
+        return _place(inst, act.get("fields") or {}, act["made"]["path"])
 
     return await asyncio.to_thread(read)
 

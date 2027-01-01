@@ -1,5 +1,5 @@
-# The bundled calendar and contacts connector (#2881): the calendars and address books the Commander
-# picks, over CalDAV and CardDAV, in a Nextcloud. Offered only while `kinds.CALENDAR_APPROVED`.
+# The bundled calendar and contacts connector (#2881): the calendars and address books of the
+# account, over CalDAV and CardDAV, in a Nextcloud. Offered only while `kinds.CALENDAR_APPROVED`.
 # Every value is a member of a set in connectors/kinds.py; an unknown field anywhere refuses it.
 contract = 1
 
@@ -25,4 +25,4 @@ scopes = ["app-password"]
 read = ["appointments", "contacts"]
 
 [docs]
-setup = "Create an app password in your Nextcloud under Personal settings → Security → Devices & sessions, named for BattleLab, so you can revoke it on its own. Sign in with your own account: a helper account has its own calendars. The password opens the whole account, so BattleLab uses only the calendars and address books you pick. Best: a calendar of its own for what HQ adds."
+setup = "Create an app password in your Nextcloud under Personal settings → Security → Devices & sessions, named for BattleLab, so you can revoke it on its own. HQ uses every calendar and address book of that account, as far as the server lets it. To give it less, connect an account that only some of them are shared with."

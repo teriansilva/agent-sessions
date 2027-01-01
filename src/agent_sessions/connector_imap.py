@@ -20,8 +20,9 @@ the server) and a message is fetched with ``BODY.PEEK`` (it stays unread). There
   right before use, and only while reading is enabled (`store.token_for`);
 * errors are short codes with a content-free detail: never the password, never a server's words.
 
-**Whose folders.** `_credential` is the one gate: a read names only folders that are ticked on the
-instance NOW, else ``folder_off``. It runs before a connection is made.
+**Whose folders.** Every folder of the connected mailbox (#3039); the Commander limits it with the
+account he connects. `_credential` is the one gate: the connector reads NOW, which is its main
+switch, asked before a connection is made.
 
 **A message is ``(folder, UIDVALIDITY, UID)``.** A folder whose UIDVALIDITY moved answers
 ``gone``, so an old name never reads another message.
@@ -39,10 +40,11 @@ import re
 import socket
 import ssl
 import sys
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import connector_smtp, error_text, mail_parse, prompts
+from . import connector_smtp, error_text, mail_parse
 from .connector_http import Bound, ConnectorError
 from .error_text import said
 
@@ -59,9 +61,14 @@ MESSAGE_MAX = 16 * 1024 * 1024
 SESSION_BYTES = MESSAGE_MAX + 4 * 1024 * 1024
 LINE_MAX = 1024 * 1024
 NEST_MAX = 20
-FOLDERS_MAX = 300
+#: Folders a list names. A search looks through the ones past it too.
+FOLDERS_MAX = 10_000
 FOLDER_NAME_MAX = 200
 LIST_MAX = 20
+#: A search: how long it may take in all once signed in, how many matches it shows of one folder
+#: among several, and how many in all.
+SEARCH_S = 20.0
+SEARCH_EACH, SEARCH_ROWS = 5, 60
 HEADERS_MAX = 64 * 1024
 TOO_LONG_BLOCK = f"Subject: {mail_parse.TOO_LONG}\r\n\r\n".encode()
 QUERY_MAX = 200
@@ -83,21 +90,22 @@ _DETAILS = {
     "refused": "the server refused that",
     "bad_reply": "the server gave an answer that can't be read",
     "too_large": "that message is too large to read here",
-    "folder_off": "that folder is not one {user} lets HQ read",
     "gone": "that message is no longer there; list the folder again",
     "unreadable": "that message can't be read here",
 }
 #: The same words as the operator's page reads them (#2614 L2 F): a test's or a folder list's
-#: refusal. ``folder_off`` is HQ's alone (`prompts.for_model`), so it stays out.
-_WORDS = error_text.Words(
-    "errorsConnectorAdapters.imap.", {k: v for k, v in _DETAILS.items() if k != "folder_off"}
-)
+#: refusal.
+_WORDS = error_text.Words("errorsConnectorAdapters.imap.", _DETAILS)
 
 
 class _Fail(Exception):
     def __init__(self, code: str):
         super().__init__(code)
         self.code = code
+
+
+class _NoValidity(_Fail):
+    """A folder whose messages have no name that lasts: it can't be read, the session goes on."""
 
 
 # ---- folder names --------------------------------------------------------------------------------
@@ -153,10 +161,24 @@ class _Client:
         self.left = SESSION_BYTES
         self.caps: set[str] = set()
         self.n = 0
+        #: When everything asked of the server has to be done, by ``clock``; None: no such time.
+        self.until: float | None = None
+        self.clock = time.monotonic
+
+    def _in_time(self) -> None:
+        """Before every read and write: what is left until ``until`` is all it may take, so an
+        answer that comes in drops ends then too."""
+        if self.until is None:
+            return
+        left = self.until - self.clock()
+        if left <= 0:
+            raise TimeoutError
+        self.sock.settimeout(min(COMMAND_TIMEOUT_S, left))
 
     # reading
 
     def _more(self) -> None:
+        self._in_time()
         data = self.sock.recv(65536)
         if not data:
             raise _Fail("unreachable")
@@ -210,12 +232,14 @@ class _Client:
         out = tag + b" " + verb.encode()
         for a in args:
             if isinstance(a, _Literal):
+                self._in_time()
                 self.sock.sendall(out + b" {%d}\r\n" % len(a))
                 if self._until_ready(tag) is not None:
                     raise _Fail("refused")
                 out = bytes(a)
             else:
                 out += b" " + a
+        self._in_time()
         self.sock.sendall(out + b"\r\n")
         got: list[list] = []
         while True:
@@ -401,8 +425,8 @@ def _run(target, address: str, account: str, password: str, work):
     raise ConnectorError(code, _WORDS[code] if code in _WORDS else _DETAILS[code]) from None
 
 
-def _credential(bound: Bound, *, for_read: bool, folders: tuple[str, ...]) -> tuple[str, str]:
-    """``(account, password)`` at THIS generation, and the folder gate with it."""
+def _credential(bound: Bound, *, for_read: bool) -> tuple[str, str]:
+    """``(account, password)`` at THIS generation, and only while reading is on (``for_read``)."""
     from .connectors import store
 
     try:
@@ -423,9 +447,6 @@ def _credential(bound: Bound, *, for_read: bool, folders: tuple[str, ...]) -> tu
                 "errorsConnectors.http.connectorChangedSinceAsked",
             ),
         )
-    if not set(folders) <= {f["name"] for f in inst["folders"]}:
-        # Said to HQ, which asked for the folder: the server's words, rendered (#2662).
-        raise ConnectorError("folder_off", prompts.for_model(_DETAILS["folder_off"]))
     if not inst.get("account"):
         raise ConnectorError(
             "needs_account",
@@ -442,29 +463,42 @@ async def _session(bound: Bound, work, *, for_read: bool = True, folders: tuple[
         raise ConnectorError(
             "refused", said("not a mailbox connector", "errorsConnectorAdapters.imap.notMailbox")
         )
+    if not all(map(valid_folder, folders)):
+        raise ConnectorError("refused", "not a folder name")
     target = _target(bound.origin)
     address = await connector_smtp._vet(target[1], target[2])
-    account, password = await asyncio.to_thread(
-        _credential, bound, for_read=for_read, folders=folders
-    )
+    account, password = await asyncio.to_thread(_credential, bound, for_read=for_read)
     return await asyncio.to_thread(_run, target, address, account, password, work)
 
 
 # ---- what it reads -------------------------------------------------------------------------------
 
 
-def _list_folders(c: _Client) -> list[dict]:
+#: The server's own marks for a folder (RFC 6154). Never guessed from a name.
+_USES = {b"\\junk": "junk", b"\\trash": "trash", b"\\all": "all"}
+
+
+def _every_folder(c: _Client) -> list[dict]:
+    """``[{name, label, use}]``, Inbox first."""
+    c.capability()  # what a server can do is often only said in full after the sign-in
+    marks = (b"RETURN (SPECIAL-USE)",) if {"SPECIAL-USE", "LIST-EXTENDED"} <= c.caps else ()
     out: dict[str, dict] = {}
-    for r in c.command("LIST", b'""', b'"*"'):
-        if len(r) != 4 or r[0] != b"LIST" or not isinstance(r[1], list) or not _atom(r[3]):
+    for r in c.command("LIST", b'""', b'"*"', *marks):
+        if len(r) < 4 or r[0] != b"LIST" or not isinstance(r[1], list) or not _atom(r[3]):
             continue
         flags = {f.lower() for f in r[1] if _atom(f)}
         name = r[3].decode("ascii", "replace")
         if b"\\noselect" in flags or b"\\nonexistent" in flags or not valid_folder(name):
             continue
-        out[name] = {"name": name, "label": folder_shown(name)}
-    rows = sorted(out.values(), key=lambda f: (f["name"].upper() != "INBOX", f["label"].lower()))
-    return rows[:FOLDERS_MAX]
+        use = next((u for f, u in _USES.items() if f in flags), "")
+        out[name] = {"name": name, "label": folder_shown(name), "use": use}
+    return sorted(out.values(), key=lambda f: (f["name"].upper() != "INBOX", f["label"].lower()))
+
+
+def _list_folders(c: _Client) -> dict:
+    """``{folders: [{name, label, use}], cut}``: the first `FOLDERS_MAX`."""
+    rows = _every_folder(c)
+    return {"folders": rows[:FOLDERS_MAX], "cut": len(rows) > FOLDERS_MAX}
 
 
 def _examine(c: _Client, folder: str) -> tuple[int, int]:
@@ -477,7 +511,7 @@ def _examine(c: _Client, folder: str) -> tuple[int, int]:
             digits = r[2].rstrip(b"]")
             validity = int(digits) if digits.isdigit() and len(digits) <= 10 else 0
     if not validity:
-        raise _Fail("bad_reply")  # without it a message has no name that lasts
+        raise _NoValidity("bad_reply")
     return validity, exists
 
 
@@ -571,22 +605,62 @@ def _page(c: _Client, folder: str, before: tuple[int, int] | None) -> dict:
     }
 
 
-def _matches(c: _Client, folders: tuple[str, ...], query: str) -> dict:
-    """The newest matches of each folder: a page shared between them."""
-    each = max(3, LIST_MAX // max(1, len(folders)))
+def _places(c: _Client) -> list[list[str]]:
+    """The folders a search looks through, in order, as groups: when the server has ONE folder
+    that holds all mail, only that; the others when that one can't be opened. Junk and Trash
+    are left out. Every folder counts here, also those a list doesn't name (`FOLDERS_MAX`)."""
+    folders = _every_folder(c)
+    whole = [f["name"] for f in folders if f["use"] == "all"]
+    rest = [f["name"] for f in folders if not f["use"]]
+    return [whole, rest] if len(whole) == 1 else [rest]
+
+
+def _matches(c: _Client, only: str | None, query: str, clock=time.monotonic) -> dict:
+    """The newest matches of each folder, or of ``only`` one, within `SEARCH_S` for all
+    of it, the list of folders included. What was not looked through is counted, never passed over:
+    ``unsearched``. A folder that was still being read when the time was up counts as that."""
+    c.clock, c.until = clock, clock() + SEARCH_S
+    each = LIST_MAX if only is not None else SEARCH_EACH
     rows: list[dict] = []
-    complete = True
-    for folder in folders:
-        validity, exists = _examine(c, folder)
-        if not exists:
-            continue
-        if query.isascii():
-            found = _search(c, b"TEXT", _quoted(query))
-        else:
-            found = _search(c, b"CHARSET UTF-8 TEXT", _Literal(query.encode()))
-        complete = complete and len(found) <= each
-        rows += [{**r, "validity": validity} for r in _rows(c, folder, found[-each:])]
-    return {"rows": rows, "complete": complete}
+    complete, searched, unsearched, late = True, 0, 0, False
+    for group in [[only]] if only is not None else _places(c):
+        unsearched = 0
+        for n, folder in enumerate(group):
+            if late or c.until <= clock():
+                late = True
+                unsearched += len(group) - n
+                break
+            try:
+                validity, exists = _examine(c, folder)
+                found = _find(c, query) if exists else []
+                room = min(each, SEARCH_ROWS - len(rows))
+                complete = complete and len(found) <= room
+                shown = found[-room:] if room > 0 else []
+                rows += [{**r, "validity": validity} for r in _rows(c, folder, shown)]
+            except TimeoutError:
+                late = True
+                unsearched += 1
+                continue
+            except _Fail as e:
+                if only is not None or not (e.code == "refused" or isinstance(e, _NoValidity)):
+                    raise
+                unsearched += 1
+                continue
+            searched += 1
+        if searched or late:
+            break
+    c.until = clock() + 1.0  # nothing more is asked of it but the goodbye
+    if late and not searched:
+        raise _Fail("timeout")
+    if unsearched and not searched:
+        raise _Fail("refused")
+    return {"rows": rows, "complete": complete, "searched": searched, "unsearched": unsearched}
+
+
+def _find(c: _Client, query: str) -> list[int]:
+    if query.isascii():
+        return _search(c, b"TEXT", _quoted(query))
+    return _search(c, b"CHARSET UTF-8 TEXT", _Literal(query.encode()))
 
 
 def _whole(c: _Client, folder: str, validity: int, uid: int) -> bytes:
@@ -640,16 +714,17 @@ async def _parsed(raw: bytes, *argv: str) -> bytes:
 async def probe(bound: Bound) -> dict:
     """Save and test: connect, TLS, sign in, count the folders. No mail is read."""
     found = await _session(bound, _list_folders, for_read=False)
-    return {"login": (await asyncio.to_thread(_account, bound)), "repos": len(found)}
+    return {"login": await asyncio.to_thread(_account, bound), "repos": len(found["folders"])}
 
 
 def _account(bound: Bound) -> str:
-    return _credential(bound, for_read=False, folders=())[0]
+    return _credential(bound, for_read=False)[0]
 
 
-async def folders(bound: Bound) -> list[dict]:
-    """Every folder's name, for the Commander's ticks in Settings. Never for HQ."""
-    return await _session(bound, _list_folders, for_read=False)
+async def folders(bound: Bound) -> dict:
+    """``{folders: [{name, label, use}], cut}``: every folder's name, Inbox first; ``cut`` when
+    there are more than `FOLDERS_MAX`. For HQ only while reading is on (``bound.for_read``)."""
+    return await _session(bound, _list_folders, for_read=bound.for_read)
 
 
 async def _with_headers(rows: list[dict]) -> list[dict]:
@@ -662,7 +737,7 @@ async def _with_headers(rows: list[dict]) -> list[dict]:
 
 
 async def messages(bound: Bound, folder: str, before: tuple[int, int] | None = None) -> dict:
-    """The newest `LIST_MAX` messages of a ticked folder, or of those before
+    """The newest `LIST_MAX` messages of a folder, or of those before
     ``(uidvalidity, uid)``. ``more_before``: the uid the next page is asked with, or None."""
     if not valid_folder(folder):
         raise ConnectorError("refused", "not a folder name")
@@ -671,14 +746,15 @@ async def messages(bound: Bound, folder: str, before: tuple[int, int] | None = N
     return {**got, "messages": [{**r, "validity": got["validity"]} for r in rows]}
 
 
-async def search(bound: Bound, folders: tuple[str, ...], query: str) -> dict:
-    """Messages that hold ``query``, newest first per folder, in ticked folders only."""
-    if not all(map(valid_folder, folders)) or not 0 < len(query) <= QUERY_MAX:
-        raise ConnectorError("refused", "not a folder and a search this connector can use")
-    if not query.isprintable():
+async def search(bound: Bound, folder: str | None, query: str) -> dict:
+    """Messages that hold ``query``, newest first per folder: in ``folder``, or in every one but
+    Junk and Trash. ``unsearched``: how many folders there was no time for or the server refused."""
+    if not 0 < len(query) <= QUERY_MAX or not query.isprintable():
         raise ConnectorError("refused", "not a search this connector can use")
-    got = await _session(bound, lambda c: _matches(c, folders, query), folders=folders)
-    return {"messages": await _with_headers(got["rows"]), "complete": got["complete"]}
+    named = () if folder is None else (folder,)
+    got = await _session(bound, lambda c: _matches(c, folder, query), folders=named)
+    rows = got.pop("rows")
+    return {**got, "messages": await _with_headers(rows)}
 
 
 def _news(c: _Client, folders: dict[str, tuple[int, int] | None]) -> dict[str, dict]:
@@ -703,7 +779,7 @@ def _news(c: _Client, folders: dict[str, tuple[int, int] | None]) -> dict[str, d
 
 
 async def news(bound: Bound, folders: dict[str, tuple[int, int] | None]) -> dict[str, dict]:
-    """``{folder: {validity, last, new}}`` for ticked folders: the uids above the place named,
+    """``{folder: {validity, last, new}}`` for folders: the uids above the place named,
     ``(uidvalidity, uid)``. None, or a place that no longer holds: only the newest uid. What the
     new-mail check asks (`hq_mail_watch`)."""
     if not folders or not all(map(valid_folder, folders)):

@@ -314,7 +314,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
     @app.get(PREFIX + "/instances/{iid}/folders")
     async def mail_folders(iid: str, _user: str = Depends(logged_in)):
         """Every folder of a mailbox (#2869), names only, read from its server now."""
-        return _json({"folders": await _asked(service.mail_folders(iid))})
+        return _json(await _asked(service.mail_folders(iid)))
 
     @app.put(PREFIX + "/instances/{iid}/folders")
     async def put_mail_folders(
@@ -323,63 +323,31 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         _user: str = Depends(logged_in),
         _csrf: None = Depends(csrf_guard),
     ):
-        """Which folders HQ may read (#2869): ``{folders: [{name, wake}], generation}``. A folder
-        that isn't ticked yet must be in the mailbox now. Only the Commander's own request: HQ
-        can never widen what it reads."""
+        """Which folders' new mail may wake HQ (#2869): ``{wake: [name], generation}``. A new one
+        must be in the mailbox now; taking one away works while its server is down. Only the
+        Commander's own request: HQ can never decide what starts it."""
         if asgi_call.in_process(request.scope):
             raise _BadRequest("only you can change this, in Settings", 403, "locked_from_hq")
         body = await _body(request)
-        if set(body) != {"folders", "generation"}:
+        if set(body) != {"wake", "generation"}:
             raise _BadRequest(
                 said(
-                    "send exactly {folders: [{name, wake}], generation}",
-                    "errorsConnectors.route.sendExactlyFoldersName",
+                    "send exactly {wake: [folder name], generation}",
+                    "errorsConnectors.route.sendExactlyWake",
                 )
             )
         inst = await _run(_instance, iid)
-        rows, listed = body["folders"], set()
-        ticked = [f["name"] for f in inst.get("folders") or []]
-        if isinstance(rows, list) and any(
-            not isinstance(r, dict) or r.get("name") not in ticked for r in rows
-        ):
-            listed = {f["name"] for f in await _asked(service.mail_folders(iid))}
-        out = await _run(store.set_folders, iid, rows, body["generation"], listed)
+        names, listed = body["wake"], set()
+        had = [f["name"] for f in inst.get("folders") or []]
+        if isinstance(names, list) and any(n not in had for n in names):
+            listed = {f["name"] for f in (await _asked(service.mail_folders(iid)))["folders"]}
+        out = await _run(store.set_wake, iid, names, body["generation"], listed)
         return _json(await asyncio.to_thread(_public_one, out))
 
     @app.get(PREFIX + "/instances/{iid}/collections")
     async def collections(iid: str, _user: str = Depends(logged_in)):
         """Every calendar and address book of the account (#2881), read from its server now."""
         return _json({"collections": await _asked(service.collections(iid))})
-
-    @app.put(PREFIX + "/instances/{iid}/collections")
-    async def put_collections(
-        iid: str,
-        request: Request,
-        _user: str = Depends(logged_in),
-        _csrf: None = Depends(csrf_guard),
-    ):
-        """Which of them HQ reads and changes (#2881): ``{collections: [{path, write}],
-        generation}``. One that is new, or newly for changes, must be in the account now. Only
-        the Commander's own request."""
-        if asgi_call.in_process(request.scope):
-            raise _BadRequest("only you can change this, in Settings", 403, "locked_from_hq")
-        body = await _body(request)
-        if set(body) != {"collections", "generation"}:
-            raise _BadRequest(
-                said(
-                    "send exactly {collections: [{path, write}], generation}",
-                    "errorsConnectors.route.sendExactlyCollectionsPath",
-                )
-            )
-        inst = await _run(_instance, iid)
-        rows, listed = body["collections"], {}
-        had = [{"path": r["path"], "write": r["write"]} for r in inst.get("collections") or []]
-        less = [{**r, "write": False} for r in had]
-        # Taking something back needs no server: it must work while that one is down.
-        if isinstance(rows, list) and any(r not in had and r not in less for r in rows):
-            listed = {c["path"]: c for c in await _asked(service.collections(iid))}
-        out = await _run(store.set_collections, iid, rows, body["generation"], listed)
-        return _json(await asyncio.to_thread(_public_one, out))
 
     @app.put(PREFIX + "/instances/{iid}/recipients")
     async def put_recipients(

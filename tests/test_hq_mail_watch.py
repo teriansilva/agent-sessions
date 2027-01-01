@@ -1,8 +1,9 @@
 # ruff: noqa: F811 — the shared fixtures are used by name
 """New mail wakes HQ (#2869): the check behind it, against the fake server. Pinned here: a first
-look only records the place, also after an edit, a new tick, a renumbered folder or a new consent;
-one event per watcher and folder, however many came; the place is on disk before the event is
-handed on; nothing but numbers is asked; the bounds and the wait after a failure; a turn of its own
+look only records the place, also after an edit, a folder chosen again, a renumbered
+folder or a new consent; one event per watcher and folder, however many came; the place is on
+disk before the event is handed on; nothing but numbers is asked; the bounds and the wait
+after a failure; a turn of its own
 for the proactive mode; and the limits on what a mail trigger may name."""
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ from agent_sessions import (
     prompts,
 )
 from agent_sessions.connectors import kinds, store
-from test_connector_imap import connect, imap, mail  # noqa: F401
+from test_connector_imap import connect, imap, mail, wake  # noqa: F401
 from test_connectors_messengers import run
 from test_hq_initiative_turns import _instruction, _loop, _on, begun, pw  # noqa: F401
 
@@ -40,7 +41,7 @@ def no_grant_left():
 def box(imap):
     fake = imap()
     fake.boxes = {"INBOX": {1: mail("Private")}, "HQ": {4: mail("Old"), 5: mail("Older")}}
-    fake.inst = connect(fake, "HQ")  # type: ignore[attr-defined]
+    fake.inst = connect(fake)  # type: ignore[attr-defined]
     return fake
 
 
@@ -113,7 +114,7 @@ def test_a_renumbered_folder_and_a_watcher_seen_gone_start_again(box, watch):
     assert watch.look(s) == []
     box.boxes["HQ"][3] = b"x"
     assert watch.look(s) == [("w1", "HQ", 1)]
-    assert watch.look(later=1) == [], "unticked: its place goes"
+    assert watch.look(later=1) == [], "no longer watched: its place goes"
     box.boxes["HQ"][4] = b"x"
     assert watch.look(s) == []
 
@@ -160,9 +161,6 @@ def test_a_failure_waits_longer_each_time_and_loses_nothing(box, watch):
 def test_one_check_is_bounded_and_the_rest_comes_next(box, watch, monkeypatch):
     monkeypatch.setattr(hq_mail_watch, "FOLDERS_MAX", 1)
     box.boxes["B"] = {1: b"x"}
-    from test_connector_imap import tick
-
-    tick(box.inst, "HQ", "B")
     both = [spot(box), spot(box, folder="B")]
     watch.look(*both)
     assert len(hq_mail_watch._read()) == 1
@@ -175,14 +173,11 @@ def test_one_check_is_bounded_and_the_rest_comes_next(box, watch, monkeypatch):
     assert len(box.commands) == asked
 
 
-def test_nothing_is_asked_once_the_folder_is_not_ticked_or_reading_is_off(box, watch):
-    from test_connector_imap import tick
-
+def test_nothing_is_asked_once_reading_is_off(box, watch):
     doc = {"instructions": [], "settings": {"consent": None}}
     assert hq_mail_watch.spots(doc, "") == []
     assert hq_mail_watch.spots(doc, "proactive:1") == [], "no folder may wake HQ"
-    rows = [{"name": "HQ", "wake": True}]
-    store.set_folders(box.inst["id"], rows, box.inst["generation"], set())
+    wake(box.inst, "HQ")
     assert hq_mail_watch.spots(doc, "p") == [spot(box, "p")]
     # A folder an instruction watches is that instruction's: one mail starts one turn, not two.
     trigger = {"kind": "mail", "connector": box.inst["id"], "folder": "HQ"}
@@ -194,9 +189,14 @@ def test_nothing_is_asked_once_the_folder_is_not_ticked_or_reading_is_off(box, w
     store.set_capability(box.inst["id"], False)
     assert hq_mail_watch.spots(doc, "p") == []
     store.set_capability(box.inst["id"], True)
-    # The tick goes between the pass's read and the connection.
+    # Any folder an instruction names is watched; only the chosen ones wake the proactive mode.
+    other = {**doc, "instructions": [{**row, "triggers": [{**trigger, "folder": "INBOX"}]}]}
+    assert [(s[0], s[3]) for s in hq_mail_watch.spots(other, "p")] == [
+        ("in_1:1:None", "INBOX"), ("p", "HQ"),
+    ]  # fmt: skip
+    # It is switched off between the pass's read and the connection.
     watch.look(spot(box))
-    tick(box.inst)
+    store.set_capability(box.inst["id"], False)
     asked = len(box.commands)
     assert watch.look(spot(box)) == [] and len(box.commands) == asked
 
@@ -208,21 +208,21 @@ def _mail_trigger(box, folder="HQ") -> dict:
     return {"kind": "mail", "connector": box.inst["id"], "folder": folder}
 
 
-def test_a_mail_trigger_names_a_ticked_folder(box, pw):
+def test_a_mail_trigger_names_a_folder_of_a_mailbox_hq_reads(box, pw):
     for bad in (
         {"kind": "mail"},
         {**_mail_trigger(box), "x": 1},
         {**_mail_trigger(box), "connector": "../x"},
         {**_mail_trigger(box), "folder": "a\r\nb"},
-        _mail_trigger(box, "INBOX"),  # there, but not ticked
+        {**_mail_trigger(box), "connector": "c_0123456789ab"},  # no such mailbox
     ):
         with pytest.raises(hq_initiative.InitiativeError) as e:
             _instruction(triggers=[bad])
         assert e.value.status == 422
     row = _instruction(triggers=[_mail_trigger(box)])
     assert hq_initiative.load()["instructions"][0]["triggers"] == [_mail_trigger(box)]
-    # Unticked since: the instruction can still be paused or edited.
-    store.set_folders(box.inst["id"], [], box.inst["generation"], set())
+    # Switched off since: the instruction can still be paused or edited.
+    store.set_capability(box.inst["id"], False)
     body = {k: row[k] for k in ("title", "text", "triggers", "projects", "revision")}
     hq_initiative.update(row["id"], {**body, "paused": True}, known=lambda: {"p1"})
 
@@ -266,8 +266,7 @@ def test_new_mail_starts_the_instructions_turn_naming_the_folder_and_the_count(b
 
 
 def test_the_proactive_mode_takes_new_mail_in_a_conversation_of_its_own(box, pw, begun):
-    rows = [{"name": "HQ", "wake": True}]
-    store.set_folders(box.inst["id"], rows, box.inst["generation"], set())
+    wake(box.inst, "HQ")
     hq_proactive.update({"revision": 0, "enabled": True, "settle_min": 1})
     loop = _loop(time.time())
     clock = loop.mail.clock = Clock()

@@ -1,7 +1,8 @@
 """Calendars and contacts over CalDAV/CardDAV (#2881), against a fake Nextcloud with its own rules
-for versions: off in code nothing is offered, read or written; only a picked calendar or address
-book is reached; incomplete is never called complete; a write never replaces a version nobody read,
-never carries guests, is checked and never repeated; and what others can see is told apart."""
+for versions: off in code nothing is offered, read or written; every calendar and address
+book of the account is reached; incomplete is never called complete; a write never replaces a
+version nobody read, never carries guests, is checked and never repeated; and what others can see
+is told apart."""
 
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ import pytest
 
 from agent_sessions import connector_http, pim_text
 from agent_sessions.connector_http import ConnectorError
-from agent_sessions.connectors import kinds, manifest, service, store
+from agent_sessions.connectors import inventory, kinds, manifest, service, store
 from agent_sessions.connectors.adapters import caldav
 from test_connectors_nextcloud import HOST_IP, ORIGIN, PASSWORD, UID
 from test_pim_text import CARD, FULL, event
@@ -171,12 +172,10 @@ def pim(monkeypatch):
     return fake
 
 
-def pick(inst: dict, **rows: bool) -> dict:
-    """``cal=True`` picks the calendar for changes, ``cal=False`` for reading."""
-    paths = {"cal": CAL, "book": BOOK, "office": "calendars/office"}
-    listed = {paths[k]: {"path": paths[k], "name": k, "write": True} for k in rows}
-    body = [{"path": paths[k], "write": w} for k, w in rows.items()]
-    return store.set_collections(inst["id"], body, inst["generation"], listed)
+def read_only(pim: Pim, *paths: str) -> None:
+    """What the server says from now on: this account may only read these."""
+    for path in paths:
+        pim.props[path] = pim.props[path].replace(RIGHTS, READS)
 
 
 @pytest.fixture
@@ -186,7 +185,7 @@ def ready(pim, approved) -> dict:
     out = run(service.run_test(inst["id"]))
     assert (out["status"], out["login"], out["repos"]) == ("ok", UID, 3), out
     store.set_capability(inst["id"], True)
-    return pick(inst_now(inst), cal=True, book=True)
+    return inst_now(inst)
 
 
 def inst_now(inst: dict) -> dict:
@@ -209,11 +208,12 @@ def refused(coro, code: str) -> ConnectorError:
 # ---- the grants ---------------------------------------------------------------------------------
 
 
-def test_both_are_the_commanders_grant_and_a_new_connector_has_nothing_picked(pim):
+def test_both_are_the_commanders_grant_and_a_new_connector_reads_nothing_until_it_is_on(pim):
     """On since his own comment on #2881 (171085)."""
     assert (kinds.CALENDAR_APPROVED, kinds.CALENDAR_WRITE_APPROVED) == (True, True)
     assert "calendar" in manifest.bundled()
-    assert not store.add("calendar").get("collections")
+    inst = store.add("calendar")
+    assert not store.collection_open(inst, CAL, write=False)
 
 
 def test_switched_off_it_can_not_be_added(pim, monkeypatch):
@@ -233,46 +233,113 @@ def test_reading_alone_refuses_every_write_an_undo_included(ready, pim, monkeypa
         caldav.change(bound(ready), "a.ics", lambda r: r, etag=tag),
         caldav.remove(bound(ready), "a.ics", etag=tag),
     ):
-        refused(work, "not_picked")
+        refused(work, "change_disabled")
     assert pim.writes == []
-    with pytest.raises(store.Refused, match="not available"):
-        pick(ready, cal=True)
     held, before = bound(ready), len(pim.requests)  # bound while the connector was on
     monkeypatch.setattr(kinds, "CALENDAR_APPROVED", False)
-    refused(caldav.read_entry(held, "a.ics"), "not_picked")
+    refused(caldav.read_entry(held, "a.ics"), "connector_disabled")
     assert len(pim.requests) == before
 
 
-def test_only_what_is_picked_and_as_it_is_picked_now(ready, pim):
-    refused(caldav.read_entry(bound(ready, "calendars/office"), "a.ics"), "not_picked")
-    pick(ready, cal=False)
-    assert run(caldav.read_entry(bound(ready), "a.ics"))
-    refused(caldav.remove(bound(ready), "a.ics", etag='"v1"'), "not_picked")
-    refused(caldav.find_contacts(bound(ready, BOOK), "anna"), "not_picked")
-    pick(ready, cal=True)
-    store.set_capability(ready["id"], False)  # the main switch: no reading, no changes, no Undo
-    refused(caldav.read_entry(bound(ready), "a.ics"), "not_picked")
-    refused(caldav.add(bound(ready), "n.ics", FULL), "not_picked")
+def test_every_calendar_is_open_and_the_main_switch_closes_all_of_them(ready, pim):
+    pim.put("calendars/office/o.ics", FULL)
+    for path, name in ((CAL, "a.ics"), ("calendars/office", "o.ics"), (BOOK, "c1.vcf")):
+        assert run(caldav.read_entry(bound(ready, path), name))
+    held, seen = bound(ready), len(pim.requests)
+    store.set_capability(ready["id"], False)  # no reading, no changes, no Undo
+    refused(caldav.read_entry(held, "a.ics"), "connector_disabled")
+    refused(caldav.add(held, "n.ics", FULL), "change_disabled")
+    refused(caldav.remove(held, "a.ics", etag='"v1"'), "change_disabled")
+    assert len(pim.requests) == seen
 
 
-def test_what_can_be_picked(ready):
-    with pytest.raises(store.Refused, match="only read"):
-        store.set_collections(ready["id"], [{"path": CAL, "write": True}], ready["generation"],
-                              {CAL: {"path": CAL, "name": "x", "write": False}})  # fmt: skip
-    for rows in (
-        "x",
-        [{"path": CAL}],
-        [{"path": CAL, "write": True}] * 2,
-        [{"path": 1, "write": True}],
-    ):  # noqa: E501
-        with pytest.raises(store.Refused):
-            store.set_collections(ready["id"], rows, ready["generation"], {})
-    with pytest.raises(store.Refused, match="isn't in the account"):
-        store.set_collections(
-            ready["id"], [{"path": "calendars/x", "write": False}], ready["generation"], {}
-        )  # noqa: E501
+def test_an_old_store_with_picked_calendars_is_read_and_its_picks_say_nothing(ready, pim):
+    rows = [{"path": BOOK, "name": "Contacts", "write": False}]
+    store._mutate(lambda doc, now: doc["instances"][0].update(collections=rows))
+    inst = inst_now(ready)
+    assert inst["collections"] == rows, "still a store an older version can open"
+    assert store.collection_open(inst, CAL, write=True)
+    assert store.collection_open(inst, BOOK, write=True)
+    assert not store.collection_open(inst, "calendars/../x", write=False)
+    assert "collections" not in store.public(inst, manifest.bundled())
     moved = store.patch(ready["id"], {"account": "bob", "token": PASSWORD})
-    assert moved["collections"] == [], "another account's calendar of the same name is no consent"
+    assert moved["collections"] == [] and not store.collection_open(moved, CAL, write=False)
+
+
+# ---- which there are ----------------------------------------------------------------------------
+
+
+def reader(inst: dict) -> connector_http.Bound:
+    return bound(inst, "")
+
+
+def names(got: dict) -> list[str]:
+    return [r["path"] for r in got["rows"]]
+
+
+def test_the_servers_list_is_kept_for_a_minute_and_per_account(ready, pim, monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(inventory.time, "monotonic", lambda: now[0])
+
+    async def look():
+        first = await inventory.collections(reader(ready))
+        assert set(names(first)) == {CAL, "calendars/office", BOOK}
+        seen = len(pim.requests)
+        pim.props["calendars/new"] = pim.props[CAL]
+        assert await inventory.collections(reader(ready)) is first and len(pim.requests) == seen
+        assert "calendars/new" in names(await inventory.collections(reader(ready), fresh=True))
+        pim.props["calendars/newer"] = pim.props[CAL]
+        now[0] += inventory.KEEP_S
+        assert "calendars/newer" in names(await inventory.collections(reader(ready)))
+        seen = len(pim.requests)
+        await inventory.collections(replace(reader(ready), principal=UID, generation=99))
+
+    with pytest.raises(ConnectorError) as e:  # another generation is another question
+        run(look())
+    assert e.value.code == "stale"
+
+
+def test_a_kind_that_does_not_answer_is_said_and_asked_again(ready, pim):
+    real, books = pim.handler, [503]
+
+    def half(request):
+        if books and "addressbooks" in request.url.path:
+            return httpx.Response(books[0])
+        return real(request)
+
+    connector_http._TRANSPORT = httpx.MockTransport(half)
+    got = run(inventory.collections(reader(ready)))
+    assert set(names(got)) == {CAL, "calendars/office"} and list(got["missing"]) == ["books"]
+    with pytest.raises(ConnectorError):
+        run(caldav.collections(reader(ready)))
+    books[0] = 404  # a Nextcloud without its Contacts app has none, and that is an answer
+    got = run(inventory.collections(reader(ready)))
+    assert not got["missing"] and BOOK not in names(got)
+    books.clear()
+    inventory.forget(reader(ready))
+    assert BOOK in names(run(inventory.collections(reader(ready))))
+
+
+def test_a_slow_server_is_not_waited_for_and_its_answer_is_there_later(ready, monkeypatch):
+    go = asyncio.Event()
+    asked = []
+
+    async def slow(_bound):
+        asked.append(1)
+        await go.wait()
+        return [], {}
+
+    monkeypatch.setattr(caldav, "account", slow)
+
+    async def look():
+        with pytest.raises(ConnectorError) as e:
+            await inventory.collections(reader(ready), within=0.01)
+        assert e.value.code == "timeout"
+        go.set()
+        assert (await inventory.collections(reader(ready)))["rows"] == []
+
+    run(look())
+    assert len(asked) == 1, "one question, however many wait for it"
 
 
 def test_no_request_outside_the_binding_and_no_open_question(ready, pim):

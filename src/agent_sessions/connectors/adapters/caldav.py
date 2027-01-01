@@ -202,16 +202,34 @@ async def _listed(bound: Bound, kind: str) -> dict:
     return out
 
 
-async def collections(bound: Bound) -> list[dict]:
-    """``[{path, name, write, shared}]``: the account's calendars, then its address books."""
-    out = []
+async def account(bound: Bound) -> tuple[list[dict], dict[str, ConnectorError]]:
+    """``([{path, name, write, shared}], {kind: why it is missing})``: the account's calendars, then
+    its address books. Raises when the server answered for neither. A server that has no such place
+    (Nextcloud without its Contacts app) has none of that kind, once it answered for the other."""
+    out: list[dict] = []
+    missing: dict[str, ConnectorError] = {}
     for kind in ("calendars", "books"):
-        for path, response in (await _listed(bound, kind)).items():
+        try:
+            found = await _listed(bound, kind)
+        except ConnectorError as e:
+            missing[kind] = e
+            continue
+        for path, response in found.items():
             if response is not None:
                 row = _collection(response, bound, kind, path.partition("/")[2])
                 if row:
                     out.append(row)
-    return out
+    if len(missing) == 2:
+        raise missing["calendars"]
+    return out, {k: e for k, e in missing.items() if e.code != "not_found"}
+
+
+async def collections(bound: Bound) -> list[dict]:
+    """`account`'s rows, whole or not at all: for the connection test and the Commander's page."""
+    rows, missing = await account(bound)
+    if missing:
+        raise next(iter(missing.values()))
+    return rows
 
 
 async def private(bound: Bound) -> bool:

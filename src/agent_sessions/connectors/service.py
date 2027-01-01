@@ -167,9 +167,9 @@ async def run_test(iid: str, auth: dict | None = None) -> dict:
     return out
 
 
-async def mail_folders(iid: str) -> list[dict]:
-    """Every folder of a tested mailbox (#2869), ``[{name, label}]``, read now without the store
-    lock. For the Commander's page; HQ is only ever shown ticked ones."""
+async def mail_folders(iid: str) -> dict:
+    """Every folder of a tested mailbox (#2869), ``{folders: [{name, label}], cut}``, read now
+    without the store lock. For the Commander's page (`inventory` for HQ)."""
     inst = await asyncio.to_thread(lambda: store._find(store.read(), iid))
     if "folders" not in inst or inst["manifest_id"] not in manifest_mod.bundled():
         raise store.Refused(
@@ -184,7 +184,9 @@ async def mail_folders(iid: str) -> list[dict]:
             said("test this connector first", "errorsConnectors.service.testConnectorFirst"),
             "needs_test",
         )
-    return await ADAPTERS["imap"].folders(_bound(inst))
+    got = await ADAPTERS["imap"].folders(_bound(inst))
+    rows = [{"name": f["name"], "label": f["label"]} for f in got["folders"]]
+    return {"folders": rows, "cut": got["cut"]}
 
 
 async def collections(iid: str) -> list[dict]:

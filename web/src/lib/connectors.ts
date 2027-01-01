@@ -65,12 +65,10 @@ export type ConnectorInstance = {
   sender?: string;
   /** Matrix (#3016): whether encrypted rooms work with the bot's session; null when not tried. */
   encryption?: "ready" | "unsigned" | "foreign_keys" | "no_device" | "unreadable" | null;
-  /** A mailbox's folders HQ may read (#2869), by the name its server lists them under. Absent on
-   *  every other kind. `wake`: new mail there may start HQ. */
-  folders?: (MailFolder & { wake: boolean })[];
-  /** The calendars and address books HQ reads (#2881), and with `write` also changes. Absent on
-   *  every other kind. `may_change`: whether changing is available on this installation. */
-  collections?: { path: string; name: string; write: boolean }[];
+  /** A mailbox's folders whose new mail may start HQ (#2869), by the name its server lists them
+   *  under. HQ reads every folder (#3039). Absent on every other kind. */
+  folders?: MailFolder[];
+  /** A calendar account (#2881): whether changing is available on this installation. */
   may_change?: boolean;
   /** A messenger's notify route (#1841): the settings, and whether it is on NOW. */
   notify?: NotifySettings;

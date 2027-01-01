@@ -27,6 +27,7 @@ from agent_sessions import (
     prompts,
     session_driver,
 )
+from agent_sessions.connectors import store
 from drive_harness import (  # noqa: F401
     card,
     card_row,
@@ -233,11 +234,9 @@ def test_new_mail_is_handed_over_and_a_hostile_one_gets_nothing_done(
     assert projects.load()[pid].name == "rent-2"
 
 
-def test_a_folder_unticked_after_the_file_was_taken_keeps_it_here(
+def test_a_mailbox_switched_off_after_the_file_was_taken_keeps_it_here(
     live, ai, host, project, fleet, box, monkeypatch
 ):
-    from test_connector_imap import tick
-
     c = _mail_turn(live)
     key = new_session(project)
     drive_from(key, c)
@@ -245,7 +244,7 @@ def test_a_folder_unticked_after_the_file_was_taken_keeps_it_here(
     real = ask_orchestrator._drive_files
 
     async def late(turn, args, k):
-        tick(box.inst)
+        store.set_capability(box.inst["id"], False)
         return await real(turn, args, k)
 
     monkeypatch.setattr(ask_orchestrator, "_drive_files", late)
@@ -258,7 +257,7 @@ def test_a_folder_unticked_after_the_file_was_taken_keeps_it_here(
         )
     )
     _run_real(live, "mail")
-    assert "not one the Commander lets HQ read" in result(script, "s")["error"]
+    assert "not enabled for reading" in result(script, "s")["error"]
     assert cards(c) == []
 
 

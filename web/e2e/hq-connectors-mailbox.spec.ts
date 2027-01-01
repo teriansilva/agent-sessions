@@ -1,7 +1,6 @@
-/** Settings → AI → HQ connectors, the mailbox (#2869): connect, test, tick the folders HQ may read,
- *  in a real browser on desktop and a phone, against a stateful fake with the server's rules. The
- *  shipped catalog does not offer a mailbox until the Commander approved it; the transport is
- *  pinned by `tests/test_connector_imap.py`. */
+/** Settings → AI → HQ connectors, the mailbox (#2869, #3039): connect, test, and choose whose new mail
+ *  wakes HQ, which reads every folder. In a real browser on desktop and a phone, against a stateful
+ *  fake with the server's rules; the transport is pinned by `tests/test_connector_imap.py`. */
 import { expect, test, type Page } from "@playwright/test";
 
 import { settingsPath } from "../src/routes/settingsTabs";
@@ -29,12 +28,10 @@ const FOLDERS = [
   { name: "For HQ", label: "For HQ" },
 ];
 
-type Tick = { name: string; wake: boolean };
-
-async function mock(page: Page, over: { ready?: boolean; ticked?: Tick[]; folders?: typeof FOLDERS } = {}) {
+async function mock(page: Page, over: { ready?: boolean; wake?: string[]; folders?: typeof FOLDERS; cut?: boolean } = {}) {
   const srv = {
     ready: over.ready ?? false,
-    ticked: over.ticked ?? [],
+    wake: over.wake ?? [],
     folders: over.folders ?? FOLDERS,
     added: over.ready ?? false,
     read: false,
@@ -56,9 +53,9 @@ async function mock(page: Page, over: { ready?: boolean; ticked?: Tick[]; folder
     tested: srv.ready ? { login: "jordan@example.com", repos: 34, at: 1 } : null,
     last_test: null,
     enabled: { read: srv.read },
-    folders: srv.ticked.map((f) => ({
-      ...f,
-      label: FOLDERS.find((x) => x.name === f.name)?.label ?? f.name,
+    folders: srv.wake.map((name) => ({
+      name,
+      label: srv.folders.find((x) => x.name === name)?.label ?? name,
     })),
     created_at: 1,
   });
@@ -89,10 +86,10 @@ async function mock(page: Page, over: { ready?: boolean; ticked?: Tick[]; folder
           status: 502,
           json: { detail: "the server did not answer in time", code: "timeout" },
         });
-      return route.fulfill({ json: { folders: srv.folders } });
+      return route.fulfill({ json: { folders: srv.folders, cut: over.cut ?? false } });
     } else if (at === "PUT /:id/folders") {
       srv.saves.push(body);
-      srv.ticked = body.folders;
+      srv.wake = body.wake;
     } else return route.fulfill({ status: 404, json: { detail: at } });
     return route.fulfill({ status: at === "POST /instances" ? 201 : 200, json: view() });
   });
@@ -102,6 +99,18 @@ async function mock(page: Page, over: { ready?: boolean; ticked?: Tick[]; folder
 }
 
 const box = (page: Page) => page.getByTestId("connector-folders");
+const wakes = (page: Page, folder: string) =>
+  box(page).getByRole("checkbox", { name: `New mail in ${folder} wakes HQ`, exact: true });
+
+async function shot(page: Page, name: string) {
+  if (!process.env.SHOTS) return;
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: size.width, height: 2600 });
+  await page
+    .getByTestId("connector-card")
+    .screenshot({ path: `${process.env.SHOTS}/${name}-${test.info().project.name}.png` });
+  await page.setViewportSize(size);
+}
 
 async function fits(page: Page) {
   const over = await page.evaluate(
@@ -113,60 +122,70 @@ async function fits(page: Page) {
     expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
 }
 
-test("connect a mailbox, tick one folder, and let HQ read", async ({ page }) => {
+test("connect a mailbox, choose whose new mail wakes HQ, and let HQ read", async ({ page }) => {
   const srv = await mock(page);
   await expect(page.getByTestId("connectors-catalog")).toContainText("mail folders · mail · attachments");
   await page.getByRole("button", { name: "Add Mailbox" }).click();
   const c = page.getByTestId("connector-card");
   await expect(c.getByLabel("Address", { exact: true })).toHaveAttribute("placeholder", ORIGIN);
-  await expect(box(page)).toHaveCount(0); // nothing to tick before a test passed
+  await expect(box(page)).toHaveCount(0); // nothing to choose before a test passed
   await c.getByLabel("Address", { exact: true }).fill(ORIGIN);
   await c.getByLabel("Account").fill("jordan@example.com");
   await c.getByLabel("App password").fill("app-password-123456");
   await c.getByRole("button", { name: "Save and test" }).click();
   await expect(c.getByTestId("connector-tested")).toHaveText("Signed in as jordan@example.com · 34 folders");
 
-  await expect(box(page)).toContainText("Pick one folder made for HQ, not the whole inbox.");
-  await expect(box(page)).toContainText("No folder is ticked, so HQ reads no mail.");
-  for (const f of ["INBOX", "Entwürfe", "For HQ"])
-    await expect(box(page).getByRole("checkbox", { name: f })).not.toBeChecked();
-  await box(page).getByText("For HQ", { exact: true }).click();
-  await expect(box(page).getByRole("checkbox", { name: "For HQ", exact: true })).toBeChecked();
+  await expect(box(page)).toContainText("HQ reads every folder of this mailbox.");
   await expect(box(page)).toContainText("goes to your AI provider");
-  expect(srv.saves).toEqual([{ folders: [{ name: "For HQ", wake: false }], generation: 2 }]);
-  // New mail wakes HQ only where the Commander ticks that too, folder by folder.
-  const wake = box(page).getByRole("checkbox", { name: "New mail in For HQ wakes HQ" });
-  await expect(wake).not.toBeChecked();
-  await wake.check();
-  await expect(wake).toBeChecked();
-  expect(srv.saves[1]).toEqual({ folders: [{ name: "For HQ", wake: true }], generation: 2 });
+  await expect(box(page).getByRole("checkbox", { checked: true })).toHaveCount(0);
+  await expect(box(page).getByRole("checkbox")).toHaveCount(3);
+  await box(page).getByText("Entwürfe", { exact: true }).click();
+  await expect(wakes(page, "Entwürfe")).toBeChecked();
+  await wakes(page, "INBOX").focus();
+  await page.keyboard.press("Space");
+  await expect(wakes(page, "INBOX")).toBeChecked();
+  expect(srv.saves).toEqual([
+    { wake: ["Entw&APw-rfe"], generation: 2 },
+    { wake: ["Entw&APw-rfe", "INBOX"], generation: 2 },
+  ]);
   await fits(page);
-  if (process.env.SHOTS)
-    await c.screenshot({ path: `${process.env.SHOTS}/mailbox-${test.info().project.name}.png` });
+  await shot(page, "mailbox");
 
   await c.getByRole("checkbox", { name: "Let HQ read through this connector" }).check();
   await expect(c.getByTestId("connector-status")).toHaveText("HQ reads through it");
 });
 
-test("the folder list loads, fails and is tried again; a tick it no longer lists stays removable", async ({ page }) => {
+test("the folder list loads, fails and is tried again; one that is gone can still be switched off", async ({ page }) => {
   let go = () => {};
-  const srv = await mock(page, { ready: true, ticked: [{ name: "Old", wake: true }, { name: "For HQ", wake: false }] });
+  const srv = await mock(page, { ready: true, wake: ["Old"] });
   srv.hold = new Promise((r) => (go = r));
   srv.failList = 1;
   await page.reload();
   await expect(box(page)).toContainText("Reading the folder list…");
-  await expect(box(page).getByRole("checkbox", { name: "Old", exact: true })).toBeChecked(); // saved ticks show meanwhile
+  await expect(wakes(page, "Old")).toBeChecked(); // what is saved shows meanwhile
   go();
   srv.hold = null;
   await expect(box(page).getByRole("alert")).toHaveText("the server did not answer in time");
+  await shot(page, "mailbox-failed");
   await box(page).getByRole("button", { name: "Try again" }).click();
-  await expect(box(page).getByRole("checkbox")).toHaveCount(4 + 2); // two are ticked, each with its wake tick
-  await expect(box(page).getByRole("checkbox", { name: "New mail in Old wakes HQ" })).toBeChecked();
   await expect(box(page)).toContainText("Old · no longer in the mailbox");
-  await box(page).getByRole("checkbox", { name: /^Old/ }).uncheck();
-  await expect(box(page).getByRole("checkbox")).toHaveCount(3 + 1);
-  expect(srv.saves).toEqual([{ folders: [{ name: "For HQ", wake: false }], generation: 2 }]);
+  await expect(box(page).getByRole("checkbox")).toHaveCount(4);
+  await wakes(page, "Old").uncheck();
+  await expect(box(page).getByRole("checkbox")).toHaveCount(3);
+  expect(srv.saves).toEqual([{ wake: [], generation: 2 }]);
   await fits(page);
+});
+
+test("a long list starts short, with the folders that wake HQ first, and says when it was cut", async ({ page }) => {
+  const many = Array.from({ length: 300 }, (_, i) => ({ name: `Project ${i + 1}`, label: `Project ${i + 1}` }));
+  await mock(page, { ready: true, folders: many, wake: ["Project 200"], cut: true });
+  await expect(box(page).getByRole("checkbox")).toHaveCount(8);
+  await expect(box(page).getByRole("checkbox").first()).toHaveAccessibleName("New mail in Project 200 wakes HQ");
+  await expect(box(page)).not.toContainText("more folders than fit");
+  await shot(page, "mailbox-long");
+  await box(page).getByRole("button", { name: "Show all 300 folders" }).click();
+  await expect(box(page).getByRole("checkbox")).toHaveCount(300);
+  await expect(box(page)).toContainText("This mailbox has more folders than fit here.");
 });
 
 test("a mailbox without folders and a rejected password say so", async ({ page }) => {

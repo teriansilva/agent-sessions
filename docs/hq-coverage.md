@@ -172,8 +172,8 @@ fails on an entry here that no longer exists. So a new capability can't skip the
 | Connectors: a mailbox's folders (#2869) | GET, PUT …/folders | **never** (which mail HQ may read is the Commander's consent; the PUT refuses in-process calls) |
 | File into the connected Nextcloud: upload, make a folder, move or rename, save over, delete (#2875) | none (`connector_http._write_once`) | have (`propose_storage`; an upload or move never overwrites, one line with Undo; saving over and deleting are *destructive*, one file each, bound to the version HQ saw, no Undo) |
 | Open an issue, comment on an issue or a pull request, on the connected Forgejo or GitHub (#2998) | none (`connector_http._forge_write`) | have (`propose_forge`; *external*, as the connector's own account; never repeated; not on a turn HQ started itself; no Undo) |
-| Read the picked calendars and address books; add, change or cancel an appointment; add or change a contact (#2881) | none (`connector_http`) | have (`calendar_events`, `connector_search`, `connector_read`, `propose_calendar`; no guests, no delete; one line with Undo) |
-| Read mail in the ticked folders, and hand an attachment to a session (#2869) | none (the store) | have (`connector_list`, `connector_search`, `connector_read`, `connector_take_file`; read-only; after it, a turn HQ started itself runs only `hq_mail_limit`'s list) |
+| Read every calendar and address book of the connected account (#3039); add, change or cancel an appointment; add or change a contact (#2881) | none (`connector_http`) | have (`calendar_events`, `connector_search`, `connector_read`, `propose_calendar`; no guests, no delete; one line with Undo) |
+| Read mail in every folder of the connected mailbox (#3039), and hand an attachment to a session (#2869) | none (the store) | have (`connector_list`, `connector_search`, `connector_read`, `connector_take_file`; read-only; after it, a turn HQ started itself runs only `hq_mail_limit`'s list) |
 | Open, read and use a public website, and keep a document from it (#2909) | none (a contained browser, `hq_browser`) | have (`web_open`, `web_act`, `web_save`; offered only while the Commander's switch *Websites* is on; signs in to the websites the Commander saved with `web_site`, `web_fill_login`, in his own turns only; after a website, a turn HQ started itself runs only `hq_mail_limit`'s list) |
 | Connectors: a messenger's saved recipients and its send switch (#1832) | GET …/recipients/candidates, PUT …/recipients, POST …/capabilities `{send}` | **never** (the switch, and whom automations and notifications may write to, are the Commander's) |
 | Connectors: a messenger's notify route, and its recent deliveries (#1841) | POST …/notify, GET …/deliveries | **never** to set it (where notifications go is the Commander's consent); P2 to read the deliveries |
@@ -534,10 +534,9 @@ DELETE /api/connectors/instances/{iid}                                          
 PATCH  /api/connectors/instances/{iid}                                            never
 POST   /api/connectors/instances/{iid}/capabilities                               never
 GET    /api/connectors/instances/{iid}/deliveries                                 P2  # read: what a notify route sent (#1841)
-GET    /api/connectors/instances/{iid}/folders                                   never  # which mail HQ may read is the Commander's consent (#2869)
+GET    /api/connectors/instances/{iid}/folders                                   never  # the page's own list; HQ has list_connectors (#3039)
 PUT    /api/connectors/instances/{iid}/folders                                   never  # locked: the route refuses in-process calls (#2869)
-GET    /api/connectors/instances/{iid}/collections                               never  # which calendars HQ sees is the Commander's consent (#2881)
-PUT    /api/connectors/instances/{iid}/collections                               never  # locked: the route refuses in-process calls (#2881)
+GET    /api/connectors/instances/{iid}/collections                               never  # the page's own list; HQ has list_connectors (#3039)
 GET    /api/connectors/instances/{iid}/hq-inbound                                 n/a  # HQ itself: whether it reads this chat (#2739)
 POST   /api/connectors/instances/{iid}/hq-inbound                                 never  # locked: the switch that lets a chat talk to HQ; the route refuses in-process calls (#2739)
 GET    /api/connectors/instances/{iid}/hq-rooms                                  never  # whom HQ answers in a room, and their guardrails, are the Commander's (#2991)

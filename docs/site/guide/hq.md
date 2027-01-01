@@ -752,9 +752,8 @@ on PR 42 that we'll look on Monday". There is nothing else to switch on.
 text file (Markdown, plain text, JSON, YAML and the like, up to 256 KiB; images and other binary
 files are never read). Enter your Nextcloud's address, your **account** (the name you sign in
 with) and an **app password**: create one in Nextcloud under *Personal settings → Security →
-Devices & sessions*, named for BattleLab, so you can revoke it on its own. Nextcloud app passwords
-can't be limited to reading or to a folder, so what HQ may change is BattleLab's own limit: nothing,
-until you choose a folder ([below](#nextcloud-filing)). A changed account, like a changed address, needs the app password again. A Nextcloud installed
+Devices & sessions*, named for BattleLab, so you can revoke it on its own. HQ also
+[files into it](#nextcloud-filing). A changed account, like a changed address, needs the app password again. A Nextcloud installed
 under a sub-path (`https://host/nextcloud/`) isn't supported yet.
 
 Then ask HQ something that needs it: "what's the CI status of PR 42?", "find open issues about
@@ -805,24 +804,25 @@ once and shows one line with the account, the folder and **Undo**.
 
 ### Let HQ read your mail {#mailbox}
 
-The **Mailbox** connector lets HQ read mail in the folders you tick, over IMAP. It never marks,
+The **Mailbox** connector lets HQ read your mail over IMAP, in every folder of the mailbox. It never marks,
 moves, deletes or answers anything in the mailbox. (To let HQ *send* mail, see
 [Email](#email).)
 
-**Use one folder made for HQ, not the whole inbox.** An inbox also holds sign-in codes and password
-reset links, and BattleLab doesn't recognise those as secrets. In your mail program, make a folder
-such as "For HQ" and a rule that moves the right mail there.
+**HQ sees the whole mailbox.** An inbox also holds sign-in codes and password reset links, and
+BattleLab doesn't recognise those as secrets. To give HQ less, connect a mailbox of its own and
+forward the right mail there.
 
 1. **Add Mailbox** in **Settings → AI → HQ → Connectors**. Enter the server (`imaps://mail.example.com`,
    or `imap://` for port 143 with STARTTLS), your account, and an **app password** made for BattleLab,
-   so you can revoke it on its own. The password opens the whole mailbox; the folder limit is
-   BattleLab's own. Google and Microsoft accounts that only allow their own sign-in don't work yet.
+   so you can revoke it on its own. Google and Microsoft accounts that only allow their own sign-in don't work yet.
 2. **Save and test**, then tick **Let HQ read through this connector**.
-3. Under **Folders HQ may read**, tick the folder. None is ticked at first, and unticking counts at
-   once.
 
 Then ask: "what came in today?", "find the mail about the meter reading", "give the invoice to the
 bookkeeping session".
+
+A search looks through every folder except junk and trash, at most 20 seconds. If some folders were
+left over, HQ says so. Ask for a folder by name to search only that one, junk and trash included.
+Unticking **Let HQ read through this connector** stops all of it at once.
 
 **What leaves your computer.** Mail HQ lists or opens goes to your AI provider: sender, recipients,
 subject, date, text, attachment names, and the start of a text attachment it takes. Mail and files it
@@ -832,7 +832,7 @@ sender's name is only what the mail claims, and HQ is told so.
 **New mail can wake HQ**, in two ways, both off until you set them up:
 
 - a [standing instruction](#on-its-own) with **New mail** as its trigger, for one folder;
-- **New mail wakes HQ** next to a ticked folder, while
+- **New mail wakes HQ** next to a folder, while
   [HQ looks for ways to help](#looks-for-ways-to-help) is on. HQ then looks at every new mail there
   by itself, in a conversation of its own called **New mail**.
 
@@ -844,22 +844,22 @@ mail could tell HQ to do something. So once HQ has read mail in a conversation, 
 itself there may only read, tell you, file sessions, hand work to a session that asks before it acts,
 keep follow-ups, and put a file it took from a mail into your Nextcloud. For anything
 else it asks you. There is no setting for this. It doesn't apply to what you ask yourself: "read my
-mail and deal with it" lets HQ act as usual, so look at what is in the folder first.
+mail and deal with it" lets HQ act as usual, so look at what came in first.
 
 ### Let HQ use your calendar and contacts {#calendar}
 
 The **Calendar and contacts** connector lets HQ look up appointments and people in your Nextcloud,
-and add or change them, only in the calendars and address books you choose. None is chosen at first.
+and add or change them, in every calendar and address book your account has there. One you make later
+is there too.
 
 1. **Add Calendar and contacts** in **Settings → AI → HQ → Connectors**. Enter your Nextcloud's
-   address, your account and an **app password** made for BattleLab. Use your own account: a helper
-   account has its own calendars, which you don't see.
+   address, your account and an **app password** made for BattleLab.
 2. **Save and test**, then tick **Let HQ read through this connector**.
-3. Under **Calendars** and **Address books**, tick **HQ reads** for those HQ may look at, and
-   **HQ changes** for those it may add to and change.
 
-A calendar made for HQ is the safest start: tick **HQ changes** for that one, and **HQ reads** for
-the others.
+The connector then names the calendars and address books it found. There is nothing to choose: your
+Nextcloud decides what the account may read and change. To give HQ less, make an account for it in
+Nextcloud, share only some calendars and address books with it, with or without **Can edit**, and
+connect that account.
 
 Then ask: "what is on tomorrow?", "put the viewing at Elm Street 4 in the calendar, Tuesday 15:00 to
 15:30", "change Anna's number to …". HQ does it at once and shows one line with the weekday, date,
@@ -872,8 +872,8 @@ time, time zone, calendar and account, and **Undo**.
 - **It doesn't change** repeating or private appointments. Of a private one it sees only the time.
 - **When it can't see everything** (a calendar didn't answer, an entry it can't read, too many
   entries), HQ says so and doesn't call you free.
-- **Shared calendars** are marked *shared: others see what HQ adds*. One your account may only read
-  is marked *read-only on the server*.
+- **Shared calendars** are marked in Settings, because others see what HQ adds. One your account may
+  only read stays unchanged.
 
 **What leaves your computer.** The appointments and contacts HQ looks up go to your AI provider,
 with their notes. HQ can only search an address

@@ -2,21 +2,21 @@
 
 The loop of the turns HQ starts itself (`hq_initiative_turns.Loop`) is the only caller, in its one
 owner process. It names its **watchers**: a revision of a standing instruction with a ``mail``
-trigger, and the proactive mode for the folders whose ``wake`` the Commander ticked. This module
+trigger, and the proactive mode for the folders the Commander lets wake HQ. This module
 asks the mail server for message NUMBERS only (`connector_imap.news`): no mail text is read, and
 nothing goes to a model. What it hands back is one event per watcher and folder: how many came.
 
 **A place per watcher.** ``<ask store>/mail-watch.json`` keeps ``(UIDVALIDITY, last uid)`` for each
 watcher and folder. The first look only records it, so mail from before never wakes HQ. A changed
 UIDVALIDITY, another server or account (the connector's generation), an edited instruction, a
-folder ticked again and a consent given again are each a new first look: a place whose watcher or
+folder chosen again and a consent given again are each a new first look: a place whose watcher or
 folder is gone is dropped in the pass that sees it gone (:func:`sync`). The places are WRITTEN
 before their events are handed back, so a crash can lose an event and never repeats one.
 
 **Bounds.** A mailbox is asked every `EVERY_S` (at once for a new watcher's first look), at most
 `FOLDERS_MAX` folders in one check, the longest unasked first, and `BUDGET_S` in all; what is left
-waits for the next check. A mailbox that failed waits `BACKOFF_S`, longer each time. The tick is
-read again right before each connection (`connector_imap._credential`).
+waits for the next check. A mailbox that failed waits `BACKOFF_S`, longer each time. Whether HQ may
+read it is asked again right before each connection (`connector_imap._credential`).
 """
 
 from __future__ import annotations
@@ -87,10 +87,9 @@ def mailboxes() -> dict[str, dict]:
         return {}
 
 
-def ticked(iid: str, folder: str) -> bool:
-    """Whether HQ may read ``folder`` of mailbox ``iid`` now. Blocking."""
-    inst = mailboxes().get(iid)
-    return inst is not None and any(f["name"] == folder for f in inst["folders"])
+def reads(iid: str) -> bool:
+    """Whether HQ may read mailbox ``iid`` now: any folder of it (#3039). Blocking."""
+    return iid in mailboxes()
 
 
 def watcher(doc: dict, row: dict) -> str:
@@ -102,9 +101,9 @@ def watcher(doc: dict, row: dict) -> str:
 
 def spots(doc: dict, proactive: str) -> list[Spot]:
     """What is watched now: each live instruction's ``mail`` triggers and, while the proactive mode
-    is on (``proactive``: its watcher's name), the folders ticked to wake HQ, except one an
-    instruction already watches: one mail is handed on once. Only ticked folders of a mailbox HQ
-    may read. Blocking."""
+    is on (``proactive``: its watcher's name), the folders chosen to wake HQ, except one an
+    instruction already watches: one mail is handed on once. Only in a mailbox HQ may read.
+    Blocking."""
     wants = [
         (watcher(doc, row), t["connector"], t["folder"])
         for row in doc["instructions"]
@@ -126,7 +125,7 @@ def spots(doc: dict, proactive: str) -> list[Spot]:
     return [
         (who, iid, int(boxes[iid]["generation"]), folder)
         for who, iid, folder in wants
-        if iid in boxes and any(f["name"] == folder for f in boxes[iid]["folders"])
+        if iid in boxes
     ]
 
 

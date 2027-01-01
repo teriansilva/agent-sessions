@@ -2152,14 +2152,10 @@ export const api = {
     }),
   // A mailbox's folders (#2869): every one its server names, and the ones HQ may read.
   connectorFolders: (id: string) =>
-    getJsonWithDetail<{ folders: MailFolder[] }>(`/api/connectors/instances/${enc(id)}/folders`),
-  setConnectorFolders: (
-    id: string,
-    folders: { name: string; wake: boolean }[],
-    generation: number,
-  ) =>
+    getJsonWithDetail<{ folders: MailFolder[]; cut?: boolean }>(`/api/connectors/instances/${enc(id)}/folders`),
+  setConnectorWake: (id: string, wake: string[], generation: number) =>
     mutateJson<ConnectorInstance>("PUT", `/api/connectors/instances/${enc(id)}/folders`, {
-      folders,
+      wake,
       generation,
     }),
   // The calendars and address books HQ reads and changes (#2881): the account's own, and the choice.
@@ -2167,15 +2163,6 @@ export const api = {
     getJsonWithDetail<{ collections: Collection[] }>(
       `/api/connectors/instances/${enc(id)}/collections`,
     ),
-  setConnectorCollections: (
-    id: string,
-    collections: { path: string; write: boolean }[],
-    generation: number,
-  ) =>
-    mutateJson<ConnectorInstance>("PUT", `/api/connectors/instances/${enc(id)}/collections`, {
-      collections,
-      generation,
-    }),
   setConnectorSend: (id: string, send: boolean) =>
     mutateJson<ConnectorInstance>("POST", `/api/connectors/instances/${enc(id)}/capabilities`, { send }),
   // A messenger's notify route (#1841): every field validated by the server, refusals in words.

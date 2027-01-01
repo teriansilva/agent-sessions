@@ -72,7 +72,7 @@ TEXT_MAX = 2_000
 TRIGGERS_MAX = 4
 PROJECTS_MAX = 8
 #: The trigger kinds (I2). ``follow_up`` is P14's and watched sources wait for #2603 P6.
-#: ``mail`` (#2869): new mail in one folder the Commander ticked, ``{connector, folder}``.
+#: ``mail`` (#2869): new mail in one folder of a connected mailbox, ``{connector, folder}``.
 TRIGGER_KINDS = ("schedule", "session_finished", "session_needs_you", "notification", "mail")
 EVERY = ("day", "weekday", "week", "month", "hours")
 _HHMM = re.compile(r"\A([01][0-9]|2[0-3]):([0-5][0-9])\Z")
@@ -436,18 +436,20 @@ def _triggers(raw: object) -> list[dict]:
 
 
 def _mail_ok(triggers: list[dict], had: list[dict]) -> None:
-    """A mail trigger names a folder that is ticked for HQ when it is saved (one the instruction
-    already had stays: the check for new mail reads the tick each time)."""
-    from . import hq_mail_watch
+    """A mail trigger names a folder of a mailbox HQ may read when it is saved (one the instruction
+    already had stays: the check for new mail asks again each time)."""
+    from . import connector_imap, hq_mail_watch
 
     for t in triggers:
         if t["kind"] == "mail" and t not in had:
-            if not hq_mail_watch.ticked(t["connector"], t["folder"]):
+            if not (
+                connector_imap.valid_folder(t["folder"]) and hq_mail_watch.reads(t["connector"])
+            ):
                 raise InitiativeError(
                     422,
                     said(
-                        "tick that mail folder for HQ first, in Connectors",
-                        "errorsHqSettings.initiative.tickMailFolderHq",
+                        "let HQ read that mailbox first, in Connectors",
+                        "errorsHqSettings.initiative.letHqReadMailbox",
                     ),
                 )
 

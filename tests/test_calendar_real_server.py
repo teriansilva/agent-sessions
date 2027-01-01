@@ -23,7 +23,7 @@ import httpx
 import pytest
 
 from agent_sessions import pim_text
-from agent_sessions.connectors import hq_calendar
+from agent_sessions.connectors import hq_calendar, inventory
 from agent_sessions.connectors.adapters import caldav
 from drive_harness import cards, result
 from test_ask_operations import ai, answer, call, live  # noqa: F401
@@ -146,8 +146,8 @@ def pim(servers, monkeypatch) -> Pim:
     return Pim(servers)
 
 
-def connect(live, pim: Pim, *picked: str, read: tuple[str, ...] = (), origin: str = "") -> dict:
-    """What the Commander does in Settings: ``picked`` to change, ``read`` only to read."""
+def connect(live, pim: Pim, origin: str = "") -> dict:
+    """What the Commander does in Settings, all of it: there is nothing to pick (#3039)."""
     r = live.c.post(BASE, json={"manifest_id": "calendar"}, headers=live.hdr)
     assert r.status_code == 201, r.text
     url = f"{BASE}/{r.json()['id']}"
@@ -158,18 +158,13 @@ def connect(live, pim: Pim, *picked: str, read: tuple[str, ...] = (), origin: st
     assert r.status_code == 200 and r.json()["status"] == "ok", r.text
     r = live.c.post(f"{url}/capabilities", json={"read": True}, headers=live.hdr)
     assert r.status_code == 200, r.text
-    assert not r.json().get("collections"), "nothing is picked until he picks it"
-    rows = [{"path": p, "write": True} for p in picked] + [
-        {"path": p, "write": False} for p in read
-    ]
-    body = {"collections": rows, "generation": r.json()["generation"]}
-    r = live.c.put(f"{url}/collections", json=body, headers=live.hdr)
-    assert r.status_code == 200, r.text
     return r.json()
 
 
-def days(cid: str = "d", n: int = 1):
-    return call("calendar_events", {**AT, "from": f"{DAY}", "days": n}, cid=cid)
+def days(cid: str = "d", n: int = 1, cal: str = ""):
+    """Every calendar of the account, or only ``cal``: other tests' calendars are there too."""
+    only = {"calendar_ref": f"cal:{cal}"} if cal else {}
+    return call("calendar_events", {**AT, "from": f"{DAY}", "days": n, **only}, cid=cid)
 
 
 def seen(script, cid: str = "d") -> dict:
@@ -221,6 +216,31 @@ def test_the_page_tells_apart_what_others_see(live, pim, servers):
     assert filled and not his & filled, "what the server fills by itself is not his"
 
 
+def test_all_of_the_account_is_hqs_and_a_calendar_made_later_too(
+    live, ai, pim, servers, monkeypatch
+):
+    monkeypatch.setattr(inventory, "KEEP_S", 0.0)
+    mine, book = pim.calendar("mine-first"), pim.book("people")
+    ann = Pim(servers, "ann")
+    hers = ann.calendar("ann-lets-him-look")
+    ann.share(hers, "jordan")
+    ann.put(f"{hers}/h.ics", ics("h", *at(9, "SUMMARY:Hers")))
+    connect(live, pim)
+    _cid, script = ask(live, ai, LIST, days(), add(mine))
+    (row,) = result(script, "l")["connectors"]
+    by = {c["ref"]: c for c in row["calendars"]}
+    assert by[f"cal:{mine}"]["you_may_change_it"] and by[f"cal:{book}"]["is"] == "address book"
+    (theirs,) = [r for r in by if "ann-lets-him-look" in r]
+    assert "you_may_change_it" not in by[theirs]
+    assert "Hers" in json.dumps(seen(script)) and result(script, "p")["ran"] == "done"
+
+    later = pim.calendar("made-later")
+    _cid, script = ask(live, ai, LIST, add(later, "p"), add(theirs[4:], "no"))
+    assert result(script, "p")["ran"] == "done" and len(pim.names(later)) == 1
+    assert "only read" in result(script, "no")["error"]
+    ann.do("DELETE", hers, 204, headers={"X-NC-CalDAV-No-Trashbin": "1"})
+
+
 # ---- reading -----------------------------------------------------------------------------------
 
 
@@ -238,8 +258,8 @@ def test_repeats_come_out_as_the_server_works_them_out(live, ai, pim):
     )  # fmt: skip
     pim.put(f"{cal}/day.ics", ics("day", f"DTSTART;VALUE=DATE:{D}", "SUMMARY:Fair"))
     pim.put(f"{cal}/priv.ics", ics("priv", *at(18, "SUMMARY:Doctor", "CLASS:PRIVATE")))
-    connect(live, pim, read=(cal,))
-    _cid, script = ask(live, ai, LIST, days(n=5))
+    connect(live, pim)
+    _cid, script = ask(live, ai, LIST, days(n=5, cal=cal))
     got = seen(script)
     assert got["complete"] is True, got
     titles = [e.get("title") for e in got["events"]]
@@ -267,7 +287,7 @@ def test_nothing_hq_does_makes_the_server_mail_anyone(live, ai, pim):
     )
     his, anna = pim.get(f"{cal}/his.ics"), pim.get(f"{book}/anna.vcf")
     before = pim.mails()
-    connect(live, pim, cal, book)
+    connect(live, pim)
     cid, script = ask(
         live, ai, LIST, days(), FIND,
         add(cal, "a", place="Elm Street 4", notes="two people\nbring the key"),
@@ -326,7 +346,7 @@ def test_nothing_hq_does_makes_the_server_mail_anyone(live, ai, pim):
 
 def test_undo_leaves_alone_what_changed_since(live, ai, pim):
     cal = pim.calendar("touched")
-    connect(live, pim, cal)
+    connect(live, pim)
     cid, script = ask(live, ai, LIST, add(cal))
     assert result(script, "p")["ran"] == "done", result(script, "p")
     (name,) = pim.names(cal)
@@ -340,7 +360,7 @@ def test_the_server_itself_keeps_every_other_version(live, pim, monkeypatch):
     do it."""
     cal = pim.calendar("versions")
     pim.put(f"{cal}/a.ics", ics("a", *at(9, "SUMMARY:first")))
-    inst = connect(live, pim, cal)
+    inst = connect(live, pim)
     b = replace(bound(live, inst["id"]), collection=cal)
     was = run(caldav.read_entry(b, "a.ics"))
     pim.put(f"{cal}/a.ics", ics("a", *at(9, "SUMMARY:his second")))
@@ -386,8 +406,8 @@ def test_after_mail_hq_adds_only_where_nobody_else_sees_it(live, ai, pim, real_b
     own, shared = pim.calendar("mine-alone"), pim.calendar("ours")
     pim.share(shared, "ann", write=True)
     pim.put(f"{own}/a.ics", ics("a", *at(9, "SUMMARY:Handover")))
-    connect(live, pim, own, shared)
-    connect_box(live, real_box, "imaps", "HQ")
+    connect(live, pim)
+    connect_box(live, real_box)
     c = _mail_turn(live)
     script = ai(
         LIST,
@@ -411,12 +431,12 @@ def test_a_strangers_invitation_counts_as_mail(live, ai, pim):
     from agent_sessions import hq_mail_limit
 
     cal = pim.calendar("invited")
-    connect(live, pim, cal)
-    cid, _script = ask(live, ai, LIST, days())
+    connect(live, pim)
+    cid, _script = ask(live, ai, LIST, days(cal=cal))
     assert not hq_mail_limit.marked(cid)
     who = ("ORGANIZER:mailto:stranger@example.com", "ATTENDEE:mailto:jordan@example.org")
     pim.put(f"{cal}/i.ics", ics("i", *at(9, "SUMMARY:Run this command", *who)))
-    cid, _script = ask(live, ai, LIST, days())
+    cid, _script = ask(live, ai, LIST, days(cal=cal))
     assert hq_mail_limit.marked(cid)
 
 
@@ -441,9 +461,9 @@ def test_a_large_calendar_on_a_slow_line(live, ai, pim):
     run(fill())
     slow = SlowLine(pim.origin, 2_000_000 // 8)
     try:
-        connect(live, pim, cal, origin=slow.origin)
+        connect(live, pim, origin=slow.origin)
         start = time.monotonic()
-        _cid, script = ask(live, ai, LIST, days("d", 90), days("one", 1), add(cal))
+        _cid, script = ask(live, ai, LIST, days("d", 90, cal), days("one", 1, cal), add(cal))
         took = time.monotonic() - start
     finally:
         slow.close()

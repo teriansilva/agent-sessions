@@ -99,7 +99,7 @@ function isInitiative(v: unknown): v is HqInitiative {
   );
 }
 
-/** A mail folder ticked for HQ (#2869), as a trigger names it and as people read it. */
+/** A folder of a mailbox HQ reads (#2869), as a trigger names it and as people read it. */
 interface MailSpot {
   connector: string;
   folder: string;
@@ -438,23 +438,37 @@ export function HqInitiativeSettings() {
     }
   }, []);
 
-  // Read when the editor opens, not only with the page: the mailbox may have been connected (or a
-  // folder ticked) further up this same page a moment ago.
+  // Read when the editor opens, not only with the page: the mailbox may have been connected further
+  // up this same page a moment ago. Any folder of a mailbox HQ reads can start an instruction
+  // (#3039), so each server is asked for its folders; none waits for another.
   const loadSpots = useCallback(async () => {
     try {
       const r = await api.connectors();
-      if (live.current)
+      const boxes = r.instances.filter((i) => i.enabled.read && i.folders);
+      const known = new Map(boxes.map((i) => [i.id, i.folders ?? []]));
+      const show = () => {
+        if (!live.current) return;
         setSpots(
-          r.instances
-            .filter((i) => i.enabled.read)
-            .flatMap((i) =>
-              (i.folders ?? []).map((f) => ({
-                connector: i.id,
-                folder: f.name,
-                label: f.label,
-                account: i.tested?.login ?? "",
-              })),
-            ),
+          boxes.flatMap((i) =>
+            (known.get(i.id) ?? []).map((f) => ({
+              connector: i.id,
+              folder: f.name,
+              label: f.label,
+              account: i.tested?.login ?? "",
+            })),
+          ),
+        );
+      };
+      show();
+      for (const i of boxes)
+        api.connectorFolders(i.id).then(
+          (got) => {
+            known.set(i.id, got.folders);
+            show();
+          },
+          () => {
+            /* that server doesn't answer now: only the folders it is known to have */
+          },
         );
     } catch {
       /* no mailbox is offered as a trigger */
@@ -462,8 +476,6 @@ export function HqInitiativeSettings() {
   }, []);
   const open = editing !== null;
   useEffect(() => {
-    // Every setState in it lands after an await.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     void loadSpots();
   }, [loadSpots, open]);
 

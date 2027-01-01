@@ -16,7 +16,9 @@ error and nothing is read. Which result mints which ref:
 ``list_connectors`` (a storage connector)       ``folder:`` (the root of the Commander's files)
 ``connector_search(kind=files)``, and           ``folder:<path>/``, ``doc:<path>``
 ``connector_list(folder:…)``
-``list_connectors`` (a mailbox)                 ``mailfolder:<name>`` for each ticked folder
+``list_connectors`` (a mailbox), and            ``mailfolder:<name>`` for each folder, and
+``connector_list(mailboxes:…)``                 ``mailboxes:<offset>`` (more folders)
+``connector_list(collections:…)``               ``collections:<offset>`` (more calendars)
 ``connector_search(kind=mail)``, and            ``mail:<uidvalidity>.<uid>@<folder>``, and
 ``connector_list(mailfolder:… | mailpage:…)``   ``mailpage:<uidvalidity>.<uid>@<folder>`` (older)
 ``connector_read(mail:…)``                      ``mailfile:<n>:<uidvalidity>.<uid>@<folder>``
@@ -26,7 +28,8 @@ calendars and address books (#2881)             ``cal:``, ``event:``, ``contact:
 Every ``ci:``, ``dir:`` and ``file:`` ref pins a COMMIT SHA, never a branch name. ``folder:`` and
 ``doc:`` (#1829) name a path in a storage connector's own files, validated on every use. A mail
 ref (#2869) names one message by its folder's UIDVALIDITY and its UID, so it never comes to mean
-another one; the folder must still be ticked at every request and again when the answer is back.
+another one; the mailbox must still be on at every request and again when the answer is back.
+Which folders and calendars an account holds is the server's answer now (`inventory`, #3039).
 
 **At every call** the instance is read again: read must still be enabled, and its generation
 must be the one that was listed. A disabled or changed connector is a tool error at once.
@@ -45,8 +48,8 @@ from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
 from .. import ask_pages, ask_store, connector_http, connector_imap, prompts, template_secrets
+from . import inventory, store
 from . import manifest as manifest_mod
-from . import store
 from .adapters import common, for_kind
 
 QUERY_MAX = 200
@@ -63,7 +66,12 @@ RESULT_BUDGET = 30_000
 #: first starts afresh each turn; past the second the ref unused the longest is dropped, so a long
 #: conversation never stops finding new things (#2873 review).
 REFS_MAX = 2_000
+#: Mail folders one answer names; ``connector_list`` on its ``more_folders`` goes on from there.
+FOLDERS_SHOWN = 40
 REFS_KEPT = 5_000
+#: Mailboxes and calendar accounts one part of `list_connectors` asks, all at the same time; the
+#: next part asks the ones after them.
+ASKED_MAX = 20
 
 _NAME = r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}"
 _SHA = r"[0-9a-f]{40}|[0-9a-f]{64}"
@@ -78,6 +86,8 @@ REF_RES = {
     "folder": re.compile(r"folder:(?P<path>.*)", re.S),
     "doc": re.compile(r"doc:(?P<path>.+)", re.S),
     "mailfolder": re.compile(rf"mailfolder:{_BOX}"),
+    "mailboxes": re.compile(r"mailboxes:(?P<at>[1-9][0-9]{0,3})"),
+    "collections": re.compile(r"collections:(?P<at>[1-9][0-9]{0,3})"),
     "mailpage": re.compile(rf"mailpage:{_MAIL}"),
     "mail": re.compile(rf"mail:{_MAIL}"),
     "mailfile": re.compile(rf"mailfile:(?P<n>[0-9]{{1,2}}):{_MAIL}"),
@@ -90,6 +100,7 @@ KINDS = ("repos", "issues", "pulls", "files", "mail", "contacts")
 SUBJECT_MAX = 78
 
 READS = ("repo", "issue", "ci", "file", "doc", "mail")
+_LISTS = ("dir", "folder", "mailfolder", "mailboxes", "mailpage", "collections")
 
 #: Which search kinds each category answers.
 CATEGORY_KINDS = {
@@ -312,14 +323,9 @@ async def list_connectors(turn: TurnConnectors, at: int = 0) -> tuple[dict, dict
                 "category": bundled[i["manifest_id"]].category,
                 "can_send": store.sendable(i, bundled),
                 "email": "sender" in i,
-                "folders": [f["name"] for f in i.get("folders") or []],
                 "can_file": store.writable(i, ("x",), bundled),
                 "can_write": store.forge_writable(i, bundled),
                 "account": store.account_shown(i),
-                "collections": [
-                    {**c, "change": store.collection_open(i, c["path"], write=True)}
-                    for c in i.get("collections") or []
-                ],
             }
             for i in doc["instances"]
             # A messenger reads nothing: it is listed when HQ may propose through it (#1833).
@@ -334,6 +340,10 @@ async def list_connectors(turn: TurnConnectors, at: int = 0) -> tuple[dict, dict
         r["category"] in ("mail", "calendar") or r["can_file"] or r["can_write"] for r in listed
     )
     secrets = await asyncio.to_thread(_secrets) if named else []
+    asked = [n for n, r in enumerate(listed) if n >= at and r["category"] in _ASKS]
+    end = asked[ASKED_MAX] if len(asked) > ASKED_MAX else len(listed)
+    answers = await asyncio.gather(*(_holds(listed[n]) for n in asked[:ASKED_MAX]))
+    holds = dict(zip(asked, answers, strict=False))
     # A ref stays good while its connector is the same one at the same index: listing again used
     # to throw every ref away, and the next read was refused.
     was = turn.listed or []
@@ -347,7 +357,7 @@ async def list_connectors(turn: TurnConnectors, at: int = 0) -> tuple[dict, dict
     turn.recipients = {}
     turn.versions = {k: v for k, v in turn.versions.items() if k[0] in turn.refs}
     part = ask_pages.Part(at, len(listed))
-    for n, r in enumerate(listed[at:], at):
+    for n, r in enumerate(listed[at:end], at):
         row = {"connector_index": n, "label": r["label"], "host": r["host"]}
         row["category"] = r["category"]
         row["search_kinds"] = list(CATEGORY_KINDS.get(r["category"], ()))
@@ -360,15 +370,11 @@ async def list_connectors(turn: TurnConnectors, at: int = 0) -> tuple[dict, dict
             row["can_write"] = True
             row["account"] = _guard(r["account"], 100, secrets)
         if r["category"] == "mail":
-            row["folders"] = [
-                {"ref": turn.mint(n, f"mailfolder:{f}"), "name": connector_imap.folder_shown(f)}
-                for f in r["folders"]
-                if _clean(f, secrets)
-            ]
+            row |= _said_failed(holds[n]) or _folders(turn, n, holds[n], 0, secrets)
         if r["category"] == "calendar":
             from . import hq_calendar
 
-            row["picked"] = hq_calendar.listing(turn, n, r["collections"], secrets)
+            row |= _said_failed(holds[n]) or hq_calendar.listing(turn, n, holds[n], 0, secrets)
             row["account"] = _guard(r["account"], 100, secrets)
         if r["can_send"]:
             row["can_propose_messages"] = True  # list_recipients, then propose_message
@@ -381,6 +387,66 @@ async def list_connectors(turn: TurnConnectors, at: int = 0) -> tuple[dict, dict
         if not part.add(row):
             break
     return {"connectors": part.rows, **part.more()}, {"count": len(part.rows)}
+
+
+_ASKS = {"mail": inventory.folders, "calendar": inventory.collections}
+
+
+async def _holds(listed: dict) -> dict | Refused:
+    """What the server says a mailbox or a calendar account holds, waited for `inventory.LIST_S`;
+    why not, when it didn't say. The connector is asked again afterwards."""
+    ask = _ASKS[listed["category"]]
+    try:
+        got = await ask(await asyncio.to_thread(_bound_now, listed), within=inventory.LIST_S)
+        await _settle(listed)
+        return got
+    except connector_http.ConnectorError as e:
+        return _error(e)
+    except Refused as e:
+        return e
+
+
+def _said_failed(holds: dict | Refused) -> dict | None:
+    """A server that didn't answer, said so: never as an account with nothing in it."""
+    if not isinstance(holds, Refused):
+        return None
+    return {"not_answering": str(holds), "note": "what it holds is unknown now, not empty"}
+
+
+def _folders(turn: TurnConnectors, idx: int, holds: dict, at: int, secrets: list[str]) -> dict:
+    """The mail folders from ``at`` on, as an answer names them."""
+    rows = holds["folders"]
+    shown = [
+        {
+            "ref": turn.mint(idx, f"mailfolder:{f['name']}"),
+            "name": f["label"],
+            **({"is": f["use"]} if f["use"] in ("junk", "trash") else {}),
+        }
+        for f in rows[at : at + FOLDERS_SHOWN]
+        if _clean(f["name"], secrets) and _clean(f["label"], secrets)
+    ]
+    out: dict = {"folders": shown}
+    after = at + FOLDERS_SHOWN
+    if after < len(rows):
+        out["folders_in_all"] = len(rows)
+        out["more_folders"] = turn.mint(idx, f"mailboxes:{after}")
+    elif holds["cut"]:
+        out["folders_note"] = (
+            f"the mailbox has more than {len(rows)} folders; the rest isn't listed"
+        )
+    return out
+
+
+async def _list_folders(turn: TurnConnectors, idx: int, listed: dict, at: int) -> tuple[dict, dict]:
+    bound = await asyncio.to_thread(_bound_now, listed)
+    secrets = await asyncio.to_thread(_secrets)
+    try:
+        holds = await inventory.folders(bound)
+    except connector_http.ConnectorError as e:
+        raise _error(e) from None
+    await _settle(listed)
+    payload = _folders(turn, idx, holds, at, secrets)
+    return _wrap(bound, payload), {"count": len(payload["folders"])}
 
 
 async def search(turn: TurnConnectors, args: dict) -> tuple[dict, dict]:
@@ -401,7 +467,7 @@ async def search(turn: TurnConnectors, args: dict) -> tuple[dict, dict]:
     if kind == "files":
         return await _search_files(turn, idx, listed, bound, secrets, query.strip())
     if kind == "mail":
-        return await _search_mail(turn, idx, listed, bound, secrets, query.strip())
+        return await _search_mail(turn, idx, listed, bound, secrets, query.strip(), args)
     if kind == "contacts":
         from . import hq_calendar
 
@@ -563,9 +629,15 @@ async def read(turn: TurnConnectors, args: dict) -> tuple[dict, dict]:
 
 async def list_dir(turn: TurnConnectors, args: dict) -> tuple[dict, dict]:
     idx, listed = _listed(turn, args)
-    _kind, p = _ref(turn, idx, args, ("dir", "folder", "mailfolder", "mailpage"))
+    _kind, p = _ref(turn, idx, args, _LISTS)
     if _kind == "folder":
         return await _list_folder(turn, idx, listed, p["path"])
+    if _kind == "mailboxes":
+        return await _list_folders(turn, idx, listed, int(p["at"]))
+    if _kind == "collections":
+        from . import hq_calendar
+
+        return await hq_calendar.list_more(turn, idx, listed, int(p["at"]))
     if _kind in ("mailfolder", "mailpage"):
         return await _list_mail(turn, idx, listed, p)
     bound = await asyncio.to_thread(_bound_now, listed)
@@ -696,49 +768,38 @@ MAIL_LINE_MAX = 200
 MAIL_HEADER_MAX = 500
 
 
-def _ticked_now(listed: dict) -> tuple[str, ...]:
-    inst = next((i for i in store.read()["instances"] if i["id"] == listed["id"]), None)
-    return tuple(f["name"] for f in (inst or {}).get("folders") or [])
-
-
-async def _settle_mail(turn: TurnConnectors, listed: dict, *folders: str) -> None:
-    """`_settle`, and the folders are still ticked: an untick drops an answer that was on its
-    way. The answer that goes on is mail, and the turn says so (`hq_mail_limit`)."""
+async def _settle_mail(turn: TurnConnectors, listed: dict) -> None:
+    """`_settle`. The answer that goes on is mail, and the turn says so (`hq_mail_limit`)."""
     turn.mail_read = True
     await _settle(listed)
-    if not set(folders) <= set(await asyncio.to_thread(_ticked_now, listed)):
-        raise Refused(
-            prompts.for_model("refused: that folder is not one {user} lets HQ read"),
-            "connector_folder_off",
-        )
 
 
 def _mail_rows(rows: list[dict], secrets: list[str], *, with_folder: bool) -> list[dict]:
     items = []
     for m in rows:
+        folder = connector_imap.folder_shown(m["folder"])
+        named = _clean(m["folder"], secrets) and _clean(folder, secrets)
         item = {
-            "ref": f"mail:{m['validity']}.{m['uid']}@{m['folder']}",
+            "ref": f"mail:{m['validity']}.{m['uid']}@{m['folder']}" if named else None,
             "claimed_from": _guard(m["from"], MAIL_LINE_MAX, secrets),
             "subject": _guard(m["subject"], MAIL_LINE_MAX, secrets),
             "date": _guard(m["date"], 100, secrets),
             "size": m["size"],
         }
         if with_folder:
-            item["folder"] = connector_imap.folder_shown(m["folder"])
+            item["folder"] = folder if named else ask_store.HOLDS_SECRET
         items.append(item)
     return items
 
 
 async def _search_mail(
-    turn: TurnConnectors, idx: int, listed: dict, bound, secrets: list[str], query: str
+    turn: TurnConnectors, idx: int, listed: dict, bound, secrets: list[str], query: str, args: dict
 ) -> tuple[dict, dict]:
-    folders = tuple(f for f in await asyncio.to_thread(_ticked_now, listed) if _clean(f, secrets))
-    if not folders:
-        raise Refused(
-            prompts.for_model("refused: {user} ticked no folder of that mailbox"), "no_folder"
-        )
+    only = None
+    if args.get("folder_ref") is not None:
+        only = _ref(turn, idx, {"item_ref": args["folder_ref"]}, ("mailfolder",))[1]["box"]
     try:
-        found = await for_kind(bound.adapter).search(bound, folders, query)
+        found = await for_kind(bound.adapter).search(bound, only, query)
     except connector_http.ConnectorError as e:
         raise _error(e) from None
     items = _mail_rows(found["messages"], secrets, with_folder=True)
@@ -746,11 +807,17 @@ async def _search_mail(
     more = "showing the newest matches only; narrow the search for more"
     if not found["complete"]:
         payload["note"] = more
+    if found["unsearched"]:
+        payload["folders_not_searched"] = found["unsearched"]
+        payload["folders_note"] = (
+            "not every folder could be searched, so this is not all there is; search one alone "
+            "with folder_ref"
+        )
     result = _wrap(bound, payload) | {"note": prompts.for_model(MAIL_NOTE)}
     while not _fits(result) and items:
         items.pop()
         payload["note"] = more
-    await _settle_mail(turn, listed, *folders)
+    await _settle_mail(turn, listed)
     turn.mint_shown(idx, items)
     return result, {"count": len(items)}
 
@@ -775,7 +842,7 @@ async def _list_mail(turn: TurnConnectors, idx: int, listed: dict, p: dict) -> t
     while len(json.dumps(result, ensure_ascii=False)) + room > RESULT_BUDGET and items:
         items.pop()
         before_uid = page["messages"][len(items) - 1]["uid"] if items else None
-    await _settle_mail(turn, listed, box)
+    await _settle_mail(turn, listed)
     turn.mint_shown(idx, items)
     if before_uid:
         payload["older"] = turn.mint(idx, f"mailpage:{page['validity']}.{before_uid}@{box}")
@@ -820,7 +887,7 @@ async def _read_mail(turn: TurnConnectors, idx: int, listed: dict, p: dict) -> t
         files.pop()
     if len(files) < m["attachments_total"]:
         payload["attachments_note"] = f"showing {len(files)} of {m['attachments_total']}"
-    await _settle_mail(turn, listed, box)
+    await _settle_mail(turn, listed)
     turn.mint_shown(idx, files)
     return result, {"count": 1, "length": len(text)}
 
@@ -836,18 +903,17 @@ async def mail_file(turn: TurnConnectors, args: dict) -> tuple[str, str, bytes]:
         name, data = await for_kind(bound.adapter).attachment(*at, int(p["n"]))
     except connector_http.ConnectorError as e:
         raise _error(e) from None
-    await _settle_mail(turn, listed, p["box"])
+    await _settle_mail(turn, listed)
     # Whole, before `ask_attachments` shortens it for the file: half a secret is not recognised.
     if not _clean(name, await asyncio.to_thread(_secrets)):
         name = f"attachment-{int(p['n']) + 1}"
     return args["item_ref"], name, data
 
 
-async def still_ticked(turn: TurnConnectors, index: object, ref: str) -> None:
-    """Asked again before a taken file is handed on: read still on, the folder still ticked."""
+async def still_on(turn: TurnConnectors, index: object) -> None:
+    """Asked again before a taken file is handed on: HQ may still read that mailbox."""
     _idx, listed = _listed(turn, {"connector_index": index})
-    m = REF_RES["mailfile"].fullmatch(ref)
-    await _settle_mail(turn, listed, m["box"] if m else "")
+    await _settle_mail(turn, listed)
 
 
 # ---- messengers (#1833) --------------------------------------------------------------------------

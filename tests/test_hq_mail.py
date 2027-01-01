@@ -1,6 +1,6 @@
 # ruff: noqa: F811 — the shared fixtures are used by name
 """HQ reads mail (#2869): through the ordinary connector tools, over a real session with the fake
-IMAP server and the real parser. Pinned here: HQ is shown ticked folders only and uses only refs of
+IMAP server and the real parser. Pinned here: HQ is shown every folder and uses only refs of
 this turn; what it reads is labelled, guarded whole and taints the turn; an untick that lands while
 an answer is on its way drops it; an attachment goes into a session and nowhere else."""
 
@@ -21,12 +21,12 @@ from agent_sessions import (
     template_secrets,
 )
 from agent_sessions import structured_runtime as runtime
-from agent_sessions.connectors import hq, store
+from agent_sessions.connectors import hq, inventory, store
 from agent_sessions.routes import upload
 from drive_harness import card, card_row, drive_from, fleet, new_session, result  # noqa: F401
 from imap_fake import PASSWORD
 from test_ask_orchestrator import ai, answer, app, call  # noqa: F401
-from test_connector_imap import UMLAUT, connect, imap, mail, tick  # noqa: F401
+from test_connector_imap import UMLAUT, connect, imap, mail  # noqa: F401
 from test_connectors_messengers import run
 from test_hq_authority import _set
 from test_native_runtime import host, project, settle  # noqa: F401
@@ -45,7 +45,7 @@ def box(imap):
             5: mail("Invoice", "Please pay.", files=[("invoice.pdf", PDF), ("n.txt", b"7 EUR")]),
         },
     }
-    fake.inst = connect(fake, "HQ")  # type: ignore[attr-defined]
+    fake.inst = connect(fake)  # type: ignore[attr-defined]
     return fake
 
 
@@ -67,13 +67,16 @@ def refused(coro, code: str) -> None:
     assert e.value.code == code, (e.value.code, str(e.value))
 
 
-def test_hq_is_shown_the_ticked_folders_and_reads_only_refs_of_this_turn(box):
+def test_hq_is_shown_every_folder_and_reads_only_refs_of_this_turn(box):
     turn = hq.TurnConnectors()
     (row,), _ = (run(hq.list_connectors(turn)))[0]["connectors"], None
-    assert row["folders"] == [{"ref": "mailfolder:HQ", "name": "HQ"}]
+    assert row["folders"] == [
+        {"ref": "mailfolder:INBOX", "name": "INBOX"},
+        {"ref": "mailfolder:HQ", "name": "HQ"},
+    ]
     assert (row["category"], row["search_kinds"]) == ("mail", ["mail"])
     at = {"connector_index": 0}
-    refused(hq.list_dir(turn, {**at, "item_ref": "mailfolder:INBOX"}), "unknown_ref")
+    refused(hq.list_dir(turn, {**at, "item_ref": "mailfolder:Nope"}), "unknown_ref")
     refused(hq.read(turn, {**at, "item_ref": "mail:7.5@HQ"}), "unknown_ref")  # not listed yet
 
     page = _content(run(hq.list_dir(turn, {**at, "item_ref": "mailfolder:HQ"}))[0])
@@ -94,20 +97,84 @@ def test_hq_is_shown_the_ticked_folders_and_reads_only_refs_of_this_turn(box):
     refused(hq.mail_file(_listed(), INVOICE), "unknown_ref")  # another turn
 
 
-def test_a_search_covers_every_ticked_folder_and_no_other(box):
+def test_a_search_covers_every_folder_or_the_one_named(box):
     box.boxes[UMLAUT] = {1: mail("Draft", "pay later")}
-    tick(box.inst, "HQ", UMLAUT)
     box.boxes["INBOX"][1] = mail("Private", "pay me")
     got, _ = run(hq.search(_listed(), {"connector_index": 0, "kind": "mail", "query": "pay"}))
     assert [(m["folder"], m["subject"]) for m in _content(got)["items"]] == [
-        ("HQ", "Invoice"),
+        ("INBOX", "Private"),
         ("Entwürfe", "Draft"),
+        ("HQ", "Invoice"),
     ]
+    one = {"connector_index": 0, "kind": "mail", "query": "pay", "folder_ref": "mailfolder:HQ"}
+    got, _ = run(hq.search(_listed(), one))
+    assert [m["subject"] for m in _content(got)["items"]] == ["Invoice"]
+    refused(hq.search(_listed(), {**one, "folder_ref": "mailfolder:Nope"}), "unknown_ref")
     refused(hq.search(_listed(), {"connector_index": 0, "kind": "files", "query": "x"}),
             "bad_arguments")  # fmt: skip
-    tick(box.inst)
-    refused(hq.search(_listed(), {"connector_index": 0, "kind": "mail", "query": "x"}),
-            "no_folder")  # fmt: skip
+    box.closed = {"HQ"}
+    got = _content(run(hq.search(_listed(), {**one, "folder_ref": None}))[0])
+    assert got["folders_not_searched"] == 1 and "not all there is" in got["folders_note"]
+
+
+def test_a_mailbox_that_does_not_answer_is_said_and_holds_nobody_up(box, monkeypatch):
+    box.hang = "LIST"
+    monkeypatch.setattr(inventory, "LIST_S", 0.2)
+    turn = hq.TurnConnectors()
+    (row,) = run(hq.list_connectors(turn))[0]["connectors"]
+    assert "in time" in row["not_answering"] and "folders" not in row
+    assert "not empty" in row["note"]
+
+
+def test_a_part_of_the_list_asks_only_the_accounts_it_shows(box, monkeypatch):
+    monkeypatch.setattr(hq, "ASKED_MAX", 2)
+    path = store.store_path()
+    doc = json.loads(path.read_text())
+    one = doc["instances"][0]
+    doc["instances"] = [{**one, "id": f"c_{n:012x}"} for n in range(5)]
+    path.write_text(json.dumps(doc))
+    asked = []
+
+    async def folders(bound, **_kw):
+        asked.append(bound.instance_id)
+        return {"folders": [], "cut": False}
+
+    monkeypatch.setitem(hq._ASKS, "mail", folders)
+    turn, at, parts = hq.TurnConnectors(), 0, []
+    while at is not None:
+        out, _ = run(hq.list_connectors(turn, at))
+        parts.append([r["connector_index"] for r in out["connectors"]])
+        assert len(asked) == sum(map(len, parts)), "nobody it doesn't show"
+        at = out.get("next_from")
+    assert parts == [[0, 1], [2, 3], [4]]
+
+
+def test_many_folders_come_in_parts(box, monkeypatch):
+    monkeypatch.setattr(hq, "FOLDERS_SHOWN", 2)
+    box.boxes |= {"Bin": {}, "Work": {}, "Zoo": {}}
+    box.uses = {"Bin": "\\Trash"}
+    turn = hq.TurnConnectors()
+    (row,) = run(hq.list_connectors(turn))[0]["connectors"]
+    assert row["folders"][1] == {"ref": "mailfolder:Bin", "name": "Bin", "is": "trash"}
+    assert row["folders_in_all"] == 5
+    seen, more = [f["name"] for f in row["folders"]], row["more_folders"]
+    while more:
+        got, _ = run(hq.list_dir(turn, {"connector_index": 0, "item_ref": more}))
+        part = got["untrusted_connector_content"]
+        seen, more = seen + [f["name"] for f in part["folders"]], part.get("more_folders")
+    assert seen == ["INBOX", "Bin", "HQ", "Work", "Zoo"]
+    page = run(hq.list_dir(turn, {"connector_index": 0, "item_ref": "mailfolder:Zoo"}))[0]
+    assert _content(page)["messages_in_folder"] == 0
+
+
+def test_a_folder_named_like_a_secret_is_neither_shown_nor_named_in_a_search(box, monkeypatch):
+    box.boxes = {"INBOX": {}, "hunter22": {1: mail("Invoice")}}
+    monkeypatch.setattr(hq, "_secrets", lambda: ["hunter22"])
+    turn = _listed()
+    assert not any("hunter22" in r for r in turn.refs[0])
+    got = run(hq.search(turn, {"connector_index": 0, "kind": "mail", "query": "Invoice"}))[0]
+    assert "hunter22" not in json.dumps(got)
+    assert _content(got)["items"][0]["ref"] is None
 
 
 def test_older_mail_is_a_page_away_and_nothing_is_skipped_when_a_page_is_cut(box):
@@ -171,19 +238,18 @@ def test_a_secret_across_any_cut_never_shows_its_start(box, monkeypatch, cut):
     assert "hunter" not in name and data == PDF
 
 
-@pytest.mark.parametrize("off", ["untick", "disable"])
-def test_an_answer_that_was_on_its_way_is_dropped(box, monkeypatch, off):
+def test_an_answer_that_was_on_its_way_is_dropped(box, monkeypatch):
     turn = _listed()
     real = connector_imap._with_headers
 
     async def late(rows):
         out = await real(rows)
-        tick(box.inst) if off == "untick" else store.set_capability(box.inst["id"], False)
+        store.set_capability(box.inst["id"], False)
         return out
 
     monkeypatch.setattr(connector_imap, "_with_headers", late)
-    code = "connector_folder_off" if off == "untick" else "connector_disabled"
-    refused(hq.list_dir(turn, {"connector_index": 0, "item_ref": "mailfolder:HQ"}), code)
+    folder = {"connector_index": 0, "item_ref": "mailfolder:HQ"}
+    refused(hq.list_dir(turn, folder), "connector_disabled")
     assert not any(r.startswith("mail:") for r in turn.refs[0])
 
 
@@ -276,24 +342,26 @@ def test_the_folder_routes(app, box, monkeypatch):
     url = f"/api/connectors/instances/{box.inst['id']}/folders"
     got = app.c.get(url)
     assert got.json() == {
-        "folders": [{"name": "INBOX", "label": "INBOX"}, {"name": "HQ", "label": "HQ"}]
+        "folders": [{"name": "INBOX", "label": "INBOX"}, {"name": "HQ", "label": "HQ"}],
+        "cut": False,
     }
     assert got.headers["cache-control"] == "no-store"
     gen = box.inst["generation"]
-    body = {"folders": [{"name": "INBOX", "wake": False}], "generation": gen}
+    body = {"wake": ["INBOX"], "generation": gen}
     assert app.c.put(url, json=body).status_code == 403  # no CSRF token
     ok = app.c.put(url, json=body, headers=app.hdr)
     assert ok.status_code == 200 and ok.json()["folders"][0]["name"] == "INBOX"
     for bad in (
-        {**body, "folders": [{"name": "Nope", "wake": False}]},
-        {**body, "folders": [{"name": ["x"], "wake": False}]},
-        {**body, "folders": "INBOX"},
-        {"folders": []},
+        {**body, "wake": ["Nope"]},
+        {**body, "wake": [["x"]]},
+        {**body, "wake": "INBOX"},
+        {"wake": []},
+        {"folders": [{"name": "INBOX", "wake": True}], "generation": gen},
     ):
         assert app.c.put(url, json=bad, headers=app.hdr).status_code == 422, bad
     seen = len(box.commands)
-    off = app.c.put(url, json={"folders": [], "generation": gen}, headers=app.hdr)
-    assert off.json()["folders"] == [] and len(box.commands) == seen, "an untick needs no server"
+    off = app.c.put(url, json={"wake": [], "generation": gen}, headers=app.hdr)
+    assert off.json()["folders"] == [] and len(box.commands) == seen, "taking away needs no server"
 
     from agent_sessions.routes import connectors as routes
 

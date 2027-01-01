@@ -278,9 +278,10 @@ for (const theme of ["dark", "light"] as const) {
   });
 }
 
-/** Mailboxes as `GET /api/connectors` lists them (#2869). */
-const mailboxes = (page: Page, folders: { name: string; label: string }[]) =>
-  page.route("**/api/connectors", (r) =>
+/** One mailbox HQ reads (#2869), or none, and the folders its server names (#3039). */
+const mailboxes = async (page: Page, folders: { name: string; label: string }[]) => {
+  await page.route("**/api/connectors/instances/*/folders", (r) => r.fulfill({ json: { folders } }));
+  await page.route("**/api/connectors", (r) =>
     r.fulfill({
       json: {
         catalog: [],
@@ -299,14 +300,15 @@ const mailboxes = (page: Page, folders: { name: string; label: string }[]) =>
               created_at: 1,
               enabled: { read: true },
               tested: { login: "jordan@example.com", repos: 2, at: 1 },
-              folders: folders.map((f) => ({ ...f, wake: false })),
+              folders: [],
             }]
           : [],
       },
     }),
   );
+};
 
-test("on its own: new mail in a ticked folder starts an instruction", async ({ page }) => {
+test("on its own: new mail in any folder starts an instruction", async ({ page }) => {
   const writes = await initiative(page, { instructions: [] });
   await mailboxes(page, [
     { name: "For HQ", label: "For HQ" },
@@ -335,7 +337,7 @@ test("on its own: new mail in a ticked folder starts an instruction", async ({ p
   await expect(section.getByTestId("hq-instruction-in_aaaaaaaaaaaa")).toContainText("On new mail in Entwürfe");
 });
 
-test("on its own: without a ticked mail folder no mail trigger is offered, a saved one stays editable", async ({ page }) => {
+test("on its own: without a mailbox no mail trigger is offered, a saved one stays editable", async ({ page }) => {
   const mail = { kind: "mail", connector: "c_0123456789ab", folder: "Gone" };
   await initiative(page, { instructions: [{ ...RENT, triggers: [mail] }] });
   await mailboxes(page, []);

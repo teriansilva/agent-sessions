@@ -51,7 +51,6 @@ REASONS = frozenset(
         "needs_test",
         "read_off",
         "send_off",
-        "nothing_picked",  # no folder or calendar chosen
         "needs_recipient",
         "off",
         "needs_credentials",
@@ -259,7 +258,6 @@ def _connectors(_pid: str | None) -> list[dict]:
             continue
         state = store.status(inst, bundled)
         not_set_up = None if state == "ready" else state
-        unpicked = any(k in inst and not inst[k] for k in ("folders", "collections"))
         for op in m.reads:
             why = not_set_up
             if why is None and not store.readable(inst, bundled):
@@ -275,7 +273,7 @@ def _connectors(_pid: str | None) -> list[dict]:
                     detail=store.account_shown(inst),
                     later=("step",),
                     effect="read",
-                    reason=why or ("nothing_picked" if unpicked else None),
+                    reason=why,
                     fix=fix,
                 )
             )

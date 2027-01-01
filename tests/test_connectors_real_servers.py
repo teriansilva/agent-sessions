@@ -413,7 +413,7 @@ def box(filled, monkeypatch) -> Box:
     return filled
 
 
-def connect_box(live, box: Box, scheme: str = "imaps", *ticked: str) -> dict:
+def connect_box(live, box: Box, scheme: str = "imaps") -> dict:
     r = live.c.post(BASE, json={"manifest_id": "imap"}, headers=live.hdr)
     assert r.status_code == 201, r.text
     url = f"{BASE}/{r.json()['id']}"
@@ -425,12 +425,6 @@ def connect_box(live, box: Box, scheme: str = "imaps", *ticked: str) -> dict:
     assert r.status_code == 200 and r.json()["status"] == "ok", r.text
     r = live.c.post(f"{url}/capabilities", json={"read": True}, headers=live.hdr)
     assert r.status_code == 200, r.text
-    assert not r.json().get("folders"), "nothing is ticked until he ticks it"
-    if ticked:
-        rows = [{"name": n, "wake": False} for n in ticked]
-        body = {"folders": rows, "generation": r.json()["generation"]}
-        r = live.c.put(f"{url}/folders", json=body, headers=live.hdr)
-        assert r.status_code == 200, r.text
     return r.json()
 
 
@@ -441,7 +435,7 @@ def shown(script, cid: str) -> dict:
 @pytest.mark.parametrize("scheme", ["imaps", "imap"])
 def test_reading_a_mailbox_changes_nothing_in_it(live, ai, box, scheme):
     before = box.state()
-    inst = connect_box(live, box, scheme, "HQ", UMLAUT)
+    inst = connect_box(live, box, scheme)
     listed = live.c.get(f"{BASE}/{inst['id']}/folders").json()["folders"]
     assert {(f["name"], f["label"]) for f in listed} >= {
         ("INBOX", "INBOX"), ("HQ", "HQ"), (UMLAUT, "Entwürfe"),
@@ -457,7 +451,7 @@ def test_reading_a_mailbox_changes_nothing_in_it(live, ai, box, scheme):
         call("connector_take_file", {**at, "item_ref": f"mailfile:0:{validity}.{uid}@HQ"},
              cid="t"),
         call("connector_search", {**at, "kind": "mail", "query": "pay"}, cid="s"),
-        call("connector_list", {**at, "item_ref": "mailfolder:INBOX"}, cid="no"),
+        call("connector_list", {**at, "item_ref": "mailfolder:INBOX"}, cid="in"),
         answer("ok"),
     )  # fmt: skip
     cid = live.new()
@@ -466,22 +460,17 @@ def test_reading_a_mailbox_changes_nothing_in_it(live, ai, box, scheme):
     assert [m["subject"] for m in rows] == ["Invoice", "Meter reading"]
     assert shown(script, "r")["text"] == "Please pay."
     assert result(script, "t")["size"] == len(PDF), result(script, "t")
-    assert {(m["folder"], m["subject"]) for m in shown(script, "s")["items"]} == {
-        ("HQ", "Invoice"), ("Entwürfe", "Draft"),
-    }  # fmt: skip
-    assert "error" in result(script, "no"), "a folder he didn't tick"
-    assert "my own things" not in json.dumps(ai_seen(script))
+    found = {(m["folder"], m["subject"]) for m in shown(script, "s")["items"]}
+    assert found == {("HQ", "Invoice"), ("Entwürfe", "Draft")}, "every folder is searched"
+    assert "folders_not_searched" not in shown(script, "s")
+    assert "Private" in [m["subject"] for m in shown(script, "in")["newest_first"]]
     assert box.state() == before
     assert "\\Seen" not in repr(before), "nothing was read before either, so the check means it"
 
 
-def ai_seen(script) -> list:
-    return [result(script, c) for c in ("l", "m", "r", "t", "s", "no")]
-
-
 def test_new_mail_is_noticed_by_its_number_and_once(live, box):
     box.add("Watched", mail("old", "x"))
-    b = bound(live, connect_box(live, box, "imaps", "Watched")["id"])
+    b = bound(live, connect_box(live, box)["id"])
     first = run(connector_imap.news(b, {"Watched": None}))["Watched"]
     box.add("Watched", mail("new", "y"), mail("newer", "z"))
     before = box.state()
@@ -513,7 +502,7 @@ def test_a_server_the_system_does_not_trust_never_gets_the_password(live, box, m
 def test_a_turn_hq_started_after_mail_files_the_bill_and_moves_nothing(live, ai, cloud, box):
     home, into = cloud.home, f"folder:{cloud.home}/"
     connect_cloud(live, cloud)
-    inst = connect_box(live, box, "imaps", "HQ")
+    inst = connect_box(live, box)
     page = run(connector_imap.messages(bound(live, inst["id"]), "HQ"))
     invoice = f"{page['validity']}.{page['messages'][0]['uid']}@HQ"
     at = {"connector_index": 1}

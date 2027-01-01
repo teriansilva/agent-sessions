@@ -79,15 +79,17 @@ LABEL_MAX = 100
 SEND_OFF_REASONS = frozenset({"identity_changed", "origin_changed"})
 #: An email connector's own key (#1836): the From address every message shows. ``""`` until set.
 EMAIL_KEYS = frozenset({"sender"})
-#: A mailbox connector's own key (#2869): the folders the Commander ticked, by the name the server
-#: lists them under. ``wake``: new mail there may wake HQ on its own.
+#: A mailbox connector's own key (#2869): the folders whose new mail may wake HQ on its own
+#: (``wake``), by the name the server lists them under. HQ reads every folder (#3039); a row
+#: without ``wake`` is one an older version ticked for reading, and says nothing any more.
 MAIL_KEYS = frozenset({"folders"})
 MAIL_FOLDERS_MAX = 20
 #: The folders a storage connector was once limited to (#2875). Nothing reads or writes them any
 #: more: HQ files anywhere the account may. Still accepted, so a store that has them stays readable.
 WRITE_KEYS = frozenset({"write_folders"})
-#: The calendars and address books the Commander picked (#2881), ``[{path, name, kind, write}]``;
-#: ``path`` is ``calendars/<name on the server>`` or ``books/<…>`` in the tested account.
+#: The calendars and address books the Commander once picked (#2881). Nothing reads them any more:
+#: HQ uses every one of the account (#3039). Still accepted, so an old store stays readable, and
+#: the key marks a calendar connector.
 COLLECTION_KEYS = frozenset({"collections"})
 COLLECTIONS_MAX = 40
 COLLECTION_NAME_MAX = 200
@@ -1028,12 +1030,16 @@ def collection_open(
     bundled: dict[str, manifest_mod.Manifest] | None = None,
 ) -> bool:
     """Whether HQ may read (or, with ``write``, change) the calendar or address book ``path`` now
-    (#2881): the connector reads now, which is its main switch, and the Commander picked this one
-    for it. Every write, an Undo's included, also needs `kinds.CALENDAR_WRITE_APPROVED`."""
+    (#2881, #3039): the connector reads now, which is its main switch; any of the account's own, and
+    the server decides which of them the account may change. Every write, an Undo's included, also
+    needs `kinds.CALENDAR_WRITE_APPROVED`."""
     if not kinds.CALENDAR_APPROVED or (write and not kinds.CALENDAR_WRITE_APPROVED):
         return False
-    row = next((r for r in inst.get("collections") or [] if r["path"] == path), None)
-    return row is not None and (row["write"] or not write) and readable(inst, bundled)
+    return (
+        "collections" in inst
+        and COLLECTION_RE.fullmatch(path) is not None
+        and readable(inst, bundled)
+    )
 
 
 def account_shown(inst: dict) -> str:
@@ -1295,7 +1301,11 @@ def _public_messenger(
 def _public_folders(inst: dict) -> list[dict]:
     from .. import connector_imap
 
-    return [{**f, "label": connector_imap.folder_shown(f["name"])} for f in inst["folders"]]
+    return [
+        {"name": f["name"], "label": connector_imap.folder_shown(f["name"])}
+        for f in inst["folders"]
+        if f["wake"]
+    ]
 
 
 def public(
@@ -1330,14 +1340,7 @@ def public(
         ),
         **({"sender": inst["sender"]} if "sender" in inst else {}),
         **({"folders": _public_folders(inst)} if "folders" in inst else {}),
-        **(
-            {
-                "collections": [dict(r) for r in inst["collections"]],
-                "may_change": kinds.CALENDAR_WRITE_APPROVED,
-            }
-            if "collections" in inst
-            else {}
-        ),
+        **({"may_change": kinds.CALENDAR_WRITE_APPROVED} if "collections" in inst else {}),
         "created_at": inst["created_at"],
     }
 
@@ -1550,9 +1553,9 @@ def patch(iid: str, body: dict) -> dict:
         if "account" in inst:
             inst["account"] = account
         if "collections" in inst and (origin_changed or account_changed):
-            inst["collections"] = []  # another account's calendar of the same name is no consent
+            inst["collections"] = []
         if "folders" in inst and (origin_changed or account_changed):
-            # Ticked in another mailbox (#2869): a folder of the same name here is no consent.
+            # Chosen in another mailbox (#2869): a folder of the same name here wakes nobody.
             inst["folders"] = []
         inst["generation"] += 1
         inst["credential_revision"] += 1
@@ -1933,11 +1936,13 @@ def set_addresses(iid: str, entries: object, generation: object) -> dict:
     return _mutate(apply)  # type: ignore[return-value]
 
 
-def set_folders(iid: str, rows: object, generation: object, listed: set[str]) -> dict:
-    """Save which folders of a mailbox HQ may read (#2869), as ``[{"name", "wake"}]``. Each must
-    be one the server just listed (``listed``, read at ``generation`` without this lock) or
-    already ticked. The generation does not move: the folder gate is read again at every request
-    (`connector_imap._credential`), so an untick counts at once."""
+def set_wake(iid: str, names: object, generation: object, listed: set[str]) -> dict:
+    """Save which folders' new mail may wake HQ (#2869, #3039), by name. Each must be one the server
+    just listed (``listed``, read at ``generation`` without this lock) or already saved. It says
+    nothing about reading: HQ reads every folder. The generation does not move: the check for new
+    mail reads the list each time."""
+    from .. import connector_imap
+
     if not _int(generation):
         raise Refused(
             said(
@@ -1946,16 +1951,20 @@ def set_folders(iid: str, rows: object, generation: object, listed: set[str]) ->
             ),
             "bad_body",
         )
-    if not _valid_folders(rows):
+    if (
+        not isinstance(names, list)
+        or len(names) > MAIL_FOLDERS_MAX
+        or not all(map(connector_imap.valid_folder, names))
+        or len(set(names)) != len(names)
+    ):
         raise Refused(
             said(
-                f"send at most {MAIL_FOLDERS_MAX} folders as {{name, wake}}, each once",
-                "errorsConnectors.store.sendMostFoldersName",
+                f"new mail in at most {MAIL_FOLDERS_MAX} folders can wake HQ, each named once",
+                "errorsConnectors.store.wakeFoldersMost",
                 mailFoldersMax=MAIL_FOLDERS_MAX,
             ),
             "bad_body",
         )
-    out = [dict(r) for r in rows]  # type: ignore[union-attr]
 
     def apply(doc: dict, now: float) -> dict:
         inst = _find(doc, iid)
@@ -1980,8 +1989,7 @@ def set_folders(iid: str, rows: object, generation: object, listed: set[str]) ->
                 said("test this connector first", "errorsConnectors.store.testConnectorFirst"),
                 "needs_test",
             )
-        known = listed | {f["name"] for f in inst["folders"]}
-        if any(f["name"] not in known for f in out):
+        if not set(names) <= listed | {f["name"] for f in inst["folders"]}:
             raise Refused(
                 said(
                     "that folder isn't in the mailbox; reload the list",
@@ -1989,100 +1997,7 @@ def set_folders(iid: str, rows: object, generation: object, listed: set[str]) ->
                 ),
                 "unknown_folder",
             )
-        inst["folders"] = out
-        _audit(doc, "changed", inst, now)
-        return dict(inst)
-
-    return _mutate(apply)  # type: ignore[return-value]
-
-
-def set_collections(iid: str, rows: object, generation: object, listed: dict[str, dict]) -> dict:
-    """Save which calendars and address books HQ may read and change (#2881), as ``[{path,
-    write}]``. Each must be one the server just named (``listed``, by path, read at ``generation``
-    without this lock) or already picked; one it calls read-only can't be picked for changes. The
-    generation does not move: `collection_open` is asked at every token fetch."""
-    if not _int(generation):
-        raise Refused(
-            said(
-                "send the generation the page shows",
-                "errorsConnectors.store.sendGenerationPageShows",
-            ),
-            "bad_body",
-        )
-    if (
-        not isinstance(rows, list)
-        or len(rows) > COLLECTIONS_MAX
-        or not all(
-            isinstance(r, dict)
-            and set(r) == {"path", "write"}
-            and isinstance(r["path"], str)
-            and isinstance(r["write"], bool)
-            for r in rows
-        )
-        or len({r["path"] for r in rows}) != len(rows)
-    ):
-        raise Refused(
-            said(
-                f"send at most {COLLECTIONS_MAX} of {{path, write}}, each once",
-                "errorsConnectors.store.sendMostPathWrite",
-                collectionsMax=COLLECTIONS_MAX,
-            ),
-            "bad_body",
-        )
-
-    def apply(doc: dict, now: float) -> dict:
-        inst = _find(doc, iid)
-        if "collections" not in inst:
-            raise Refused(
-                said(
-                    "this connector has no calendars", "errorsConnectors.store.connectorCalendars"
-                ),
-                "bad_body",
-            )
-        if any(r["write"] for r in rows) and not kinds.CALENDAR_WRITE_APPROVED:
-            raise Refused(
-                said(
-                    "changing a calendar is not available yet",
-                    "errorsConnectors.store.changingCalendarAvailableYet",
-                ),
-                "not_approved",
-            )
-        if inst["generation"] != generation:
-            raise Refused(
-                said(
-                    "the connector changed; look at it again",
-                    "errorsConnectors.store.connectorChangedLookAgain",
-                ),
-                "stale_candidates",
-            )
-        if not tested_current(inst):
-            raise Refused(
-                said("test this connector first", "errorsConnectors.store.testConnectorFirst"),
-                "needs_test",
-            )
-        had = {r["path"]: r for r in inst["collections"]}
-        out = []
-        for r in rows:
-            now_there, before = listed.get(r["path"]), had.get(r["path"])
-            if now_there is None and before is None:
-                raise Refused(
-                    said(
-                        "that calendar isn't in the account; reload",
-                        "errorsConnectors.store.calendarAccountReload",
-                    ),
-                    "unknown_collection",
-                )
-            if r["write"] and not (now_there["write"] if now_there else before["write"]):
-                raise Refused(
-                    said(
-                        "the server lets this account only read that one",
-                        "errorsConnectors.store.serverLetsAccountRead",
-                    ),
-                    "read_only",
-                )
-            name = (now_there or before)["name"]
-            out.append({"path": r["path"], "name": name, "write": r["write"]})
-        inst["collections"] = out
+        inst["folders"] = [{"name": n, "wake": True} for n in names]
         _audit(doc, "changed", inst, now)
         return dict(inst)
 
@@ -2544,14 +2459,14 @@ def token_for(
                 "write_disabled",
             )
     elif collection:
-        # One calendar or address book (#2881): picked, and picked for changes when this changes it.
+        # One calendar or address book (#2881): the connector's switch NOW, for a change too.
         if not collection_open(inst, collection, write=for_change):
             raise Refused(
                 said(
                     "HQ may not do that in this calendar or address book now",
                     "errorsConnectors.store.hqMayDoCalendar",
                 ),
-                "not_picked",
+                "change_disabled" if for_change else "connector_disabled",
             )
     elif for_notify == "send":
         # A notify copy (#1841) is fenced on the ROUTE, never on `send`: switched on, nothing
