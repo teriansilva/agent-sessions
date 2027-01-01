@@ -8,6 +8,7 @@ import contextlib
 import json
 import logging
 import os
+import types
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
@@ -361,6 +362,7 @@ def _dispatcher(tmp_path, admission_error, monkeypatch, recorded):
     worker.sent_now = set()
     worker.terminated = worker.closing = False
     worker.reason = ""
+    worker.codec = types.SimpleNamespace()  # one that keeps no background work of its own
     worker.flush = lambda: None
     worker.dispatch_busy = lambda: False
     worker._sent_now_cuts = lambda: False

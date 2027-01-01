@@ -206,8 +206,17 @@ confirmed gone. Closing the tab never cancels a turn: the view picks up where it
 folder (`~/.local/share/agent-sessions/agents/opencode2`), never in opencode 1.x's data, and it is
 refused before anything starts if that folder would reach 1.x's. Its agent asks before every tool
 call too, and *Approve always* is not offered. With **Skip permission prompts** on, it never asks.
-Subagents are refused either way: OpenCode 2 runs them in the background after its turn ended,
-where BattleLab could not show you their results, so the agent does that work itself. Its model list is the one its own session offers: until a first
+
+OpenCode 2 runs subagents in the background: its turn ends, and each result comes later as a turn
+of the agent's own. The session reads as working until the last one is done, you can send messages
+meanwhile, and **Stop** ends them (interrupting a turn does not). With **Skip permission prompts** on,
+subagents never ask either, whatever a project's own rules for them say. With it off, subagents are
+refused, because their questions could not reach you, and the agent does that work itself. They need
+OpenCode 2.5.1 or later; with an older one, and in the very first session after a fresh install, the
+agent also works alone. Commands it leaves running in
+the background show up the same way.
+
+Its model list is the one its own session offers: until a first
 OpenCode 2 — API conversation has started, the form offers `default` only. Pictures and missions
 are not available for it yet.
 
@@ -238,7 +247,7 @@ a new message to resume before document attachments become available.
 clients, starting at your **Settings → Agents → Permission bypass** default, as a terminal agent
 does. A session started with it ticked never asks: Codex
 runs with no approvals and no sandbox, Claude in its `bypassPermissions` mode, and OpenCode with an
-agent whose tool rules allow every action (OpenCode 2: every action except subagents). The session header shows SKIP PERMISSIONS, and reopening
+agent whose tool rules allow every action. The session header shows SKIP PERMISSIONS, and reopening
 the conversation keeps the choice. Such a session
 is launched only once BattleLab has confirmed your start: if the connection drops mid-start,
 the session waits with **Start (skips prompts)** and **Discard**, and an unconfirmed one expires

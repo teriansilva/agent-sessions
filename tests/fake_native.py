@@ -1618,6 +1618,53 @@ def _oc_version():
     return _control("version", "2.2.7" if two else "1.18.35")
 
 
+class _OpenCode2Db:
+    """The tables of OpenCode 2's database that say what runs in the background, as 2.5.1 writes
+    them (#3020). Kept only when the `activity` switch is on."""
+
+    def __init__(self):
+        import sqlite3
+
+        path = os.path.join(os.environ["XDG_DATA_HOME"], "opencode", "opencode.db")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        self.con = sqlite3.connect(path, isolation_level=None)
+        self.con.executescript(
+            """CREATE TABLE IF NOT EXISTS job (notification_id TEXT PRIMARY KEY, id TEXT,
+               session_id TEXT, kind TEXT, title TEXT, status TEXT, time_created INTEGER);
+               CREATE TABLE IF NOT EXISTS session_inbox (id TEXT PRIMARY KEY, session_id TEXT);
+               CREATE TABLE IF NOT EXISTS session_message (id TEXT PRIMARY KEY, session_id TEXT,
+               type TEXT, seq INTEGER);
+               CREATE TABLE IF NOT EXISTS session_part (message_id TEXT, session_id TEXT,
+               ordinal INTEGER, type TEXT, data TEXT);"""
+        )
+
+    def say(self, session, kind, text=None):
+        (seq,) = self.con.execute(
+            "SELECT COALESCE(MAX(seq), 0) + 1 FROM session_message"
+        ).fetchone()
+        item = f"msg_{seq}"
+        row = (item, session, kind, seq)
+        self.con.execute("INSERT INTO session_message VALUES (?, ?, ?, ?)", row)
+        if text is not None:
+            data = json.dumps({"type": "text", "text": text})
+            self.con.execute(
+                "INSERT INTO session_part VALUES (?, ?, 0, 'text', ?)", (item, session, data)
+            )
+        return item
+
+    def start(self, session, job):
+        self.con.execute(
+            "INSERT INTO job VALUES (?, ?, ?, 'subagent', 'Research flights', 'running', 1)",
+            (job, "ses_child", session),
+        )
+
+    def hand_over(self, session, job):
+        self.con.execute("BEGIN")
+        self.con.execute("DELETE FROM job WHERE notification_id = ?", (job,))
+        self.say(session, "synthetic")
+        self.con.execute("COMMIT")
+
+
 def _control_copilot(name, default=None):
     """Test switches for the copilot fake (#1565), under its HOME like the opencode one's."""
     try:
@@ -1821,6 +1868,7 @@ def opencode():
         # The forced XDG tree an OpenCode 2 child must run in (#2084).
         "xdg": {k: os.environ.get(k) for k in sorted(os.environ) if k.startswith("XDG_")},
     }
+    store = _OpenCode2Db() if _control("activity") else None
     stream = frames()
     for frame in stream:
         method, rid, params = frame.get("method"), frame.get("id"), frame.get("params", {})
@@ -1925,6 +1973,22 @@ def opencode():
             if text == "DIE":
                 sys.exit(9)
             text = memory_turn(text) or text
+            if store is not None:
+                store.say(session, "user")
+                if text == "BACKGROUND":
+                    store.start(session, "msg_job")
+                finish(rid, "" if text == "BACKGROUND" else "echo:" + text)
+                store.say(session, "idle")
+                prompt = None
+                if text in {"DELIVER", "DELIVER_SILENT"}:
+                    store.hand_over(session, "msg_job")
+                    time.sleep(0.8)  # the round runs for a while: a message must wait for it
+                    item = store.say(session, "assistant", "the flights are cheap")
+                    if text == "DELIVER":
+                        chunk = {"type": "text", "text": "the flights are cheap"}
+                        update("agent_message_chunk", messageId=item, content=chunk)
+                    store.say(session, "idle")
+                continue
             if text in {"HANG", "HANG_APPROVE"}:
                 if text == "HANG_APPROVE":
                     ask({"toolCallId": "call-h", "kind": "execute", "title": "sleep"}, [ONCE])

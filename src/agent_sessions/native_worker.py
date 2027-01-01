@@ -38,6 +38,7 @@ import os
 import secrets
 import signal
 import socket
+import sqlite3
 import stat
 import struct
 import sys
@@ -67,6 +68,8 @@ from .plugins import kinds
 EXIT_REFUSED = 3
 EXIT_FAILED = 4
 INIT_TIMEOUT = 90.0
+ACTIVITY_TICK = 0.5  # how often OpenCode 2's background work is looked at, while it has any
+ACTIVITY_TRIES = 10  # reads of it before a session start gives up
 IDLE_TIMEOUT = 1800.0  # an idle worker exits; the next turn resumes in a new generation
 SHUTTING_DOWN = "the native worker is shutting down; retry"
 SEND_NOW_WOULD_STOP = (
@@ -646,6 +649,17 @@ def forced_environment(config: dict) -> dict[str, str]:
     return dict(value)
 
 
+def activity_db(config: dict) -> Path | None:
+    """OpenCode 2's own database in this generation's forced tree (#3020), or None: any other
+    adapter reports its background work itself."""
+    if config.get("adapter") != OPENCODE2:
+        return None
+    from .engines import opencode2
+
+    tree = forced_environment(config)
+    return Path(tree["XDG_DATA_HOME"]) / opencode2.VENDOR_DIR / "opencode.db"
+
+
 def account_environment(config: dict, env: dict[str, str]) -> dict[str, str]:
     """``env`` as a launch on this generation's account must see it (#2169), or ``env`` unchanged
     on the default login. The web process resolved the account at generation launch and passed
@@ -733,8 +747,12 @@ def child_environment(
         from .engines import opencode2
 
         try:
+            db = activity_db(config)
             env["OPENCODE_CONFIG_CONTENT"] = opencode2.api_config_content(
-                agent, bypass=config.get("bypass") is True
+                agent,
+                bypass=config.get("bypass") is True,
+                # Only where its database has shown that its end can be read (#3020).
+                subagents=db is not None and opencode2.api_follows_background(db),
             )
         except ValueError as exc:
             raise WorkerError(str(exc)) from None
@@ -793,6 +811,7 @@ class Worker:
             # in 2.x's own shape by `engines.opencode2.api_config_content`.
             self.agent = opencode.mint_api_agent()
             self.codec = native_protocol.Opencode2AcpCodec(self.native_id, agent=self.agent)
+            self.codec.skips = config.get("bypass") is True
         elif self.adapter == COPILOT:
             self.codec = native_protocol.CopilotAcpCodec(self.native_id)
         else:
@@ -2057,6 +2076,57 @@ class Worker:
             self.queued.insert(0, selected)
             self.sent_now.add(operation_id)
 
+    async def follow_background(self) -> None:
+        """OpenCode 2, before any turn: can its background work be followed (#3020)? One that
+        keeps no such record runs as it did before; `child_environment` refused it subagents."""
+        from .engines import opencode2
+
+        db = activity_db(self.config)
+        if db is None:
+            return
+        for left in reversed(range(ACTIVITY_TRIES)):
+            try:
+                seen = await asyncio.to_thread(opencode2.api_activity, db, self.native_id)
+            except opencode2.ActivityUnsupported:
+                return
+            except (sqlite3.Error, OSError) as exc:
+                if not left:
+                    raise WorkerError("OpenCode 2's database could not be read") from exc
+                await asyncio.sleep(ACTIVITY_TICK)
+            else:
+                self.codec.follow_background(seen)
+                return
+
+    async def read_activity(self) -> None:
+        """Read what OpenCode 2 does in the background and record what changed (#3020). A read the
+        session moved past meanwhile is dropped: the next one says."""
+        from .engines import opencode2
+
+        codec = self.codec
+        if not getattr(codec, "follows", False):
+            return
+        epoch = codec.activity_epoch
+        try:
+            seen = await asyncio.to_thread(
+                opencode2.api_activity, activity_db(self.config), self.native_id, codec.mark
+            )
+        except (sqlite3.Error, OSError, opencode2.ActivityUnsupported):
+            events = codec.activity_unread()
+        else:
+            if codec.activity_epoch != epoch:
+                return
+            events = codec.observe(seen)
+        if events:  # which wakes the queue; a read that changed nothing frees no message either
+            await self.handle_events(events)
+
+    async def activity_watch(self) -> None:
+        """While OpenCode 2 works past a turn, look every `ACTIVITY_TICK`; otherwise read nothing.
+        The tick is how often BattleLab looks, never what decides that work ended."""
+        while not self.done.is_set():
+            await asyncio.sleep(ACTIVITY_TICK)
+            if self.codec.watches() and not self.closing:
+                await self.read_activity()
+
     async def handle_events(self, events) -> None:
         self.last_activity = time.monotonic()
         if not self.turn_seen and any(
@@ -2224,6 +2294,8 @@ class Worker:
                 self.queue_wake.clear()
                 retry = False
                 async with self.effects:
+                    if self.queued and getattr(self.codec, "_background", None):
+                        await self.read_activity()  # a result may have started a round (#3020)
                     while self.queued and (not self.dispatch_busy() or self._sent_now_cuts()):
                         if self.terminated or self.closing or self.done.is_set():
                             return
@@ -2359,7 +2431,12 @@ class Worker:
                         break
                     continue
                 try:
-                    events = self.codec.settle_lost(self.codec.feed(native_protocol.decode(line)))
+                    frame = native_protocol.decode(line)
+                    if self.codec.ends_turn(frame):
+                        # What the turn leaves running is known before the turn reads as over, so
+                        # nothing takes the session for finished in between (#3020).
+                        await self.read_activity()
+                    events = self.codec.settle_lost(self.codec.feed(frame))
                 except native_protocol.ProtocolError as exc:
                     self.record(
                         [native_protocol.NativeEvent("error", {"message": f"protocol: {exc}"})]
@@ -2477,6 +2554,7 @@ class Worker:
             effort = self.config.get("effort")
             if effort is not None:
                 await self.request(codec.set_effort(effort))
+        await self.follow_background()
 
     async def initialize_copilot(self) -> None:
         """new → bind (or load), then the pinned agent mode and `allow_all` — before any turn
@@ -2790,6 +2868,8 @@ class Worker:
                 return self.error(
                     request, "conflict", CONVERSATION_FULL, native_ipc.CONVERSATION_FULL
                 )
+            if action == "submit" and getattr(self.codec, "_background", None):
+                await self.read_activity()  # a result may have started a round since (#3020)
             queued = action == "submit" and (bool(self.queued) or self.dispatch_busy())
             if action == "submit" and not queued:
                 # A direct turn's claim is its start: the OOM counter is read before it (#1732).
@@ -3542,6 +3622,8 @@ class Worker:
             tasks.append(asyncio.create_task(self.idle_watch()))
             tasks.append(asyncio.create_task(self.memory_watch()))
             tasks.append(asyncio.create_task(self.dispatch_queue()))
+            if getattr(self.codec, "follows", False):
+                tasks.append(asyncio.create_task(self.activity_watch()))
         await self.done.wait()
         if self.proc is not None:
             with contextlib.suppress(asyncio.TimeoutError):

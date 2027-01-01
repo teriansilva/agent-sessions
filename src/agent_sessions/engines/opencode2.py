@@ -29,6 +29,7 @@ import math
 import os
 import re
 import sqlite3
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
@@ -309,17 +310,126 @@ API_GUARDED_PERMISSIONS: list[dict[str, str]] = [
     _rule("*", "*", "ask"),
     _rule("subagent", "*", "deny"),
 ]
-#: The operator's own "Skip permission prompts" (#1339, #2108): nothing asks. A subagent stays
-#: refused for another reason than above: 2.x runs every one in the BACKGROUND, past the turn that
-#: started it, and ACP never says when it ends (measured on 2.5.1), so its result would reach no
-#: turn and be shown nowhere while the session reads idle. The agent does that work itself.
-API_BYPASS_PERMISSIONS: list[dict[str, str]] = [
-    _rule("*", "*", "allow"),
-    _rule("subagent", "*", "deny"),
-]
+#: The operator's own "Skip permission prompts" (#1339, #2108): nothing asks, subagents included
+#: (#3020, the operator's approval on #2108). 2.x runs every subagent in the background, past the
+#: turn that started it; `api_activity` is how the worker knows one still runs.
+API_BYPASS_PERMISSIONS: list[dict[str, str]] = [_rule("*", "*", "allow")]
+#: The same, for a 2.x whose database can't say what runs in the background: a subagent's result
+#: would reach no turn while the session reads idle, so the agent does that work itself.
+API_BYPASS_ALONE: list[dict[str, str]] = [*API_BYPASS_PERMISSIONS, _rule("subagent", "*", "deny")]
+
+#: Bounds of one `api_activity` read.
+ACTIVITY_JOBS = 129  # one more than `native_protocol.MAX_PENDING`: more then reads as more
+ACTIVITY_MESSAGES = 32
+ACTIVITY_ROUNDS = 512
+ACTIVITY_TEXT = 1 << 20
 
 
-def api_config_content(agent: str, *, bypass: bool = False) -> str:
+@dataclass(frozen=True)
+class ApiActivity:
+    """What one 2.x session does past the turn its client sees, in one consistent read (#3020)."""
+
+    #: Work running in the background: ``(delivery id, job id, kind, title)``.
+    jobs: tuple[tuple[str, str, str, str], ...] = ()
+    #: Background results waiting to be delivered to the agent.
+    inbox: frozenset[str] = frozenset()
+    #: The newest message of the session.
+    last: int = 0
+    #: After ``after``, in order: what was said to the agent (``user``: the operator; ``synthetic``:
+    #: a background result) and each round's end (``idle``), as ``(seq, type)``.
+    rounds: tuple[tuple[int, str], ...] = ()
+    #: The agent's messages after ``after``: ``(message id, seq, text)``.
+    texts: tuple[tuple[str, int, str], ...] = ()
+
+
+class ActivityUnsupported(RuntimeError):
+    """This 2.x keeps no record of its background work that BattleLab knows how to read."""
+
+
+def api_activity(db: Path, native_id: str, after: int = 0) -> ApiActivity:
+    """Read, never write, what ``native_id`` still does (#3020). BLOCKING, bounded, and about this
+    one session only. ACP says nothing of background work or of a round the agent starts itself;
+    2.x's own database does, measured on 2.5.1: a `job` row exists while a subagent, shell or
+    script runs in the background and is deleted in the step that hands its result over, and
+    every round ends with a message of type `idle`. Raises `sqlite3.Error`/`OSError` when it
+    cannot say, `ActivityUnsupported` when this 2.x has no such record."""
+    if not db.exists():
+        raise ActivityUnsupported("this OpenCode 2 keeps its database elsewhere")
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
+    try:
+        con.execute("PRAGMA busy_timeout=500")
+        con.execute("BEGIN")  # one snapshot: a job is never seen gone before its result is there
+        tables = {
+            name
+            for (name,) in con.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+                " AND name IN ('job', 'session_inbox', 'session_message', 'session_part')"
+            )
+        }
+        if len(tables) != 4:
+            raise ActivityUnsupported("no background record in this OpenCode 2's database")
+        try:
+            return _activity(con, native_id, after)
+        except sqlite3.OperationalError as exc:
+            if "no such column" in str(exc):
+                raise ActivityUnsupported(str(exc)) from None
+            raise
+    finally:
+        con.close()
+
+
+def _activity(con: sqlite3.Connection, native_id: str, after: int) -> ApiActivity:
+    jobs = con.execute(
+        "SELECT notification_id, id, kind, title FROM job WHERE session_id = ?"
+        " ORDER BY time_created DESC, notification_id DESC LIMIT ?",
+        (native_id, ACTIVITY_JOBS),
+    ).fetchall()
+    inbox = con.execute(
+        "SELECT id FROM session_inbox WHERE session_id = ? LIMIT ?", (native_id, ACTIVITY_JOBS)
+    ).fetchall()
+    (last,) = con.execute(
+        "SELECT MAX(seq) FROM session_message WHERE session_id = ?", (native_id,)
+    ).fetchone()
+    rounds = con.execute(
+        "SELECT seq, type FROM session_message WHERE session_id = ?"
+        " AND type IN ('idle', 'user', 'synthetic') AND seq > ? ORDER BY seq LIMIT ?",
+        (native_id, after, ACTIVITY_ROUNDS),
+    ).fetchall()
+    rows = con.execute(
+        "SELECT id, seq FROM session_message WHERE session_id = ? AND type = 'assistant'"
+        " AND seq > ? ORDER BY seq DESC LIMIT ?",
+        (native_id, after, ACTIVITY_MESSAGES),
+    ).fetchall()
+    texts = []
+    for message_id, seq in reversed(rows):
+        parts = con.execute(
+            "SELECT substr(json_extract(data, '$.text'), 1, ?) FROM session_part"
+            " WHERE message_id = ? AND type = 'text' ORDER BY ordinal LIMIT 64",
+            (ACTIVITY_TEXT, message_id),
+        ).fetchall()
+        texts.append((message_id, seq, "".join(p for (p,) in parts if isinstance(p, str))))
+    return ApiActivity(
+        jobs=tuple((str(n), str(i), str(k), str(t or "")) for n, i, k, t in reversed(jobs)),
+        inbox=frozenset(str(i) for (i,) in inbox),
+        last=last or 0,
+        rounds=tuple((int(seq), str(kind)) for seq, kind in rounds),
+        texts=tuple(texts),
+    )
+
+
+def api_follows_background(db: Path) -> bool:
+    """Can this 2.x's background work be followed (#3020)? Asked before the agent's rules are
+    written, which can't be taken back, so only a database that shows it can is a yes. One not
+    created yet may turn out to be an older 2.x's: a fresh install's very first session works
+    without subagents."""
+    try:
+        api_activity(db, "ses_none")
+    except (ActivityUnsupported, sqlite3.Error, OSError):
+        return False
+    return True
+
+
+def api_config_content(agent: str, *, bypass: bool = False, subagents: bool = True) -> str:
     """`OPENCODE_CONFIG_CONTENT` for an `opencode2-api` worker's child: BattleLab's own guarded
     or, on the operator's choice, skip-prompts agent (#2108), named per generation
     (`opencode.mint_api_agent`), made the default and pinned by the worker after every
@@ -333,8 +443,10 @@ def api_config_content(agent: str, *, bypass: bool = False) -> str:
         return _agent_config(
             None,
             agent,
-            API_BYPASS_PERMISSIONS,
+            API_BYPASS_PERMISSIONS if subagents else API_BYPASS_ALONE,
             brand.named("{product} API client: skip permission prompts"),
+            # A subagent runs under an agent of its own, which these rules govern instead.
+            config_level="allow",
         )
     return _agent_config(
         None,

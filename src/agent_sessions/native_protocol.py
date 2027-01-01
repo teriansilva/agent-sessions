@@ -891,6 +891,11 @@ class _Codec:
         self._consumed.clear()
         self.native_turn_id = None
 
+    def ends_turn(self, frame: dict) -> bool:
+        """Is ``frame`` the operator turn's own end, on a client whose background work the worker
+        reads for itself (#3020)? It is read first, so the end already says what still runs."""
+        return False
+
     def submit_now(self, text: str, operation_id: str, images=()) -> dict:
         """The message a Send now selected, written once the turn it cut has ended (#1475). An
         agent with no queue of its own to jump sends it like any other."""
@@ -4672,9 +4677,7 @@ class OpencodeAcpCodec(_Codec):
         if inert is not None:
             return inert
         if self.operation_id is None:
-            # Replayed history (`session/load`) and idle chatter: BattleLab's own journal already
-            # holds what it observed; a replay is never attributed to a turn.
-            return []
+            return self._unowned_update(update)
         common = {"native_turn_id": self.native_turn_id, "operation_id": self.operation_id}
         if kind == "agent_message_chunk":
             content = update.get("content")
@@ -4692,6 +4695,17 @@ class OpencodeAcpCodec(_Codec):
                     and len(content["text"]) > MAX_TEXT,
                 )
             ]
+        return self._tool_update(update, common)
+
+    def _unowned_update(self, update: dict) -> list[NativeEvent]:
+        """An update with no operator turn open: replayed history (`session/load`) and idle
+        chatter. BattleLab's own journal already holds what it observed; a replay is never
+        attributed to a turn."""
+        return []
+
+    def _tool_update(self, update: dict, common: dict) -> list[NativeEvent]:
+        """A tool call's start or progress, in the turn ``common`` names."""
+        kind = update.get("sessionUpdate")
         if kind in {"tool_call", "tool_call_update"}:
             item_id = _safe_id(update.get("toolCallId"), "tool")
             if item_id is None:
@@ -4899,6 +4913,285 @@ class Opencode2AcpCodec(OpencodeAcpCodec):
         #: was offered. The worker records it for `native_models`: the list comes from the
         #: session itself, never from another CLI process (#2084).
         self.offered_models: list[dict[str, str]] | None = None
+        #: What the session does past the operator's turn (#3020), as `observe` last read it from
+        #: 2.x's own database. False until the worker proved that database can say
+        #: (`follow_background`): then the codec holds nothing back and dispatch is unchanged.
+        self.follows = False
+        self.frames_inputs = False  # a running job alone holds no message back; see `observe`
+        #: The operator chose to skip permission prompts for this session (#2108). Set by the
+        #: worker from its configuration, never by anything the agent sends.
+        self.skips = False
+        #: Changes with every turn boundary and update: a read that began before is stale.
+        self.activity_epoch = 0
+        #: Every round up to this sequence number is accounted for.
+        self.mark = 0
+        self._look = False  # a turn or a job just ended: read once more, whatever else runs
+        self._stale: frozenset[str] = frozenset()  # left by an earlier process: never delivered
+        self._jobs: dict[str, str] = {}  # delivery id -> the task id it is shown under
+        self._held: list[dict] = []  # updates no turn owns yet
+        self._said: dict[str, str] = {}  # the agent's own turn: message id -> text so far
+        self._told: set[str] = set()  # ... and the messages already recorded
+        self._quiet = False  # the last read already found that turn ended
+
+    def follow_background(self, seen: Any) -> None:
+        """Start following (#3020): ``seen`` is what the database says before any turn. What is
+        already there belongs to an earlier process, which 2.x does not take up again (measured:
+        the job's row stays and its result never comes)."""
+        self.follows = self.frames_inputs = True
+        self.mark = seen.last
+        self._stale = frozenset({job[0] for job in seen.jobs} | seen.inbox)
+
+    def ends_turn(self, frame: dict) -> bool:
+        request = frame.get("id")
+        return (
+            self.follows
+            and "method" not in frame
+            and isinstance(request, str)
+            and self._requests.get(request) == ("session/prompt", self.operation_id)
+        )
+
+    def watches(self) -> bool:
+        """Is there anything a new read could change?"""
+        return self.follows and bool(
+            self._background or self.unowned_turn or self._look or self._held or self.overflow
+        )
+
+    def send_now_would_stop_background(self) -> bool:
+        """Never: `session/cancel` ends the turn and leaves its children running (measured)."""
+        return False
+
+    def _end_subagents(self) -> list[NativeEvent]:
+        return []  # a 2.x subagent outlives its turn; `observe` says when it ended
+
+    def submit(self, text: str, operation_id: str, images=()) -> dict:
+        frame = super().submit(text, operation_id, images)
+        self.activity_epoch += 1
+        self._held.clear()
+        return frame
+
+    def _round_over(self) -> None:
+        self.activity_epoch += 1
+        self._look = self.follows
+        self._tool_calls.clear()
+
+    def _turn_done(self, state: str, error: str = "") -> list[NativeEvent]:
+        events = super()._turn_done(state, error)
+        self._round_over()
+        active = bool(self._background) or self.overflow
+        return [
+            _event("turn_completed", **event.data, background_active=True)
+            if active and event.kind == "turn_completed"
+            else event
+            for event in events
+        ]
+
+    def _ended_uncertain(self, why: str) -> list[NativeEvent]:
+        events = super()._ended_uncertain(why)
+        self._round_over()
+        return events
+
+    def activity_unread(self) -> list[NativeEvent]:
+        """The database could not be read: unknown is busy, never idle, until a read succeeds."""
+        if self.overflow:
+            return []
+        self.overflow = True
+        return [_event("background", state="activity", active=True)]
+
+    def observe(self, seen: Any) -> list[NativeEvent]:
+        """What a read of 2.x's database changes (#3020, `opencode2.api_activity`): background
+        work that started or ended, and the rounds the agent runs for itself. Only this decides
+        that such a round started or ended; no timer does."""
+        out = self._observe_jobs([job for job in seen.jobs if job[0] not in self._stale])
+        if self.operation_id is not None:
+            return out
+        # A result not handed over yet is about to start a round; one just handed over may have.
+        self._look = bool(seen.inbox - self._stale) or any(
+            event.data.get("state") == "ended" for event in out
+        )
+        rounds = list(seen.rounds)
+        while rounds:
+            seq, kind = rounds[0]
+            if kind == "idle":
+                self.mark = seq
+                rounds.pop(0)
+                continue
+            end = next((seq for seq, kind in rounds if kind == "idle"), None)
+            if kind != "synthetic" and not self.unowned_turn:
+                if end is None:
+                    return out  # the operator's round: a cancelled one is still ending
+            else:
+                out += self._own_turn_starts()
+                if end is None:
+                    self._quiet = False
+                    return out
+                if not self._quiet:
+                    self._quiet = True  # its last updates may still be on their way: once more
+                    return out
+                out += self._own_turn_ends(seen.texts, end)
+            self.mark = end
+            rounds = [row for row in rounds if row[0] > end]
+        self._held.clear()  # what trailed a turn that is over
+        return out
+
+    def _own_turn_starts(self) -> list[NativeEvent]:
+        if self.unowned_turn:
+            return []
+        self.unowned_turn, self.background_turn = True, str(uuid.uuid4())
+        self._quiet = False
+        self._said.clear()
+        self._told.clear()
+        held, self._held = self._held, []
+        return [
+            _event(
+                "background", state="running", active=True, background_turn=self.background_turn
+            ),
+            *(event for update in held for event in self._own_update(update)),
+        ]
+
+    def _own_turn_ends(self, texts: Any, end: int) -> list[NativeEvent]:
+        """The database holds every message whole, so one whose text never came is not lost."""
+        out = []
+        for message_id, seq, text in texts:
+            if self.mark < seq < end and message_id not in self._told:
+                self._said[message_id] = text or self._said.get(message_id, "")
+                out += self._tell(message_id)
+        out += self._tell_all()
+        self.unowned_turn, self.background_turn = False, None
+        self._quiet = False
+        self._tool_calls.clear()
+        return [
+            *out,
+            _event(
+                "background",
+                state="completed",
+                active=bool(self._background),
+                background_turn=None,
+            ),
+        ]
+
+    def _observe_jobs(self, jobs: list) -> list[NativeEvent]:
+        out = []
+        running = {job[0] for job in jobs}
+        for key in [k for k in self._jobs if k not in running]:
+            task = self._jobs.pop(key)
+            self._background.discard(task)
+            out.append(
+                _event(
+                    "background",
+                    task_id=task,
+                    state="ended",
+                    task_state="ended",
+                    active=bool(self._background),
+                )
+            )
+        for key, _, job_kind, title in jobs:
+            # The delivery id names one piece of work: a subagent sent more work is a new one.
+            task = _safe_id(key, "job")
+            if key in self._jobs or task is None:
+                continue
+            if len(self._jobs) >= MAX_PENDING:
+                break
+            self._jobs[key] = task
+            self._background.add(task)
+            facts = {"description": title, "task_type": job_kind}
+            out.append(
+                _event(
+                    "background",
+                    task_id=task,
+                    state="running",
+                    task_state="running",
+                    active=True,
+                    **{
+                        field: _cut(value.strip(), TASK_METADATA_LIMITS[field])
+                        for field, value in facts.items()
+                        if value.strip()
+                    },
+                )
+            )
+        more = len(jobs) > len(self._jobs)
+        if more != self.overflow:  # said both ways: nothing else tells that "unknown" is over
+            active = more or self.unowned_turn or bool(self._background)
+            out.append(_event("background", state="activity", active=active))
+        self.overflow = more
+        return out
+
+    def _unowned_update(self, update: dict) -> list[NativeEvent]:
+        if not self.follows or update.get("sessionUpdate") not in {
+            "agent_message_chunk",
+            "tool_call",
+            "tool_call_update",
+        }:
+            return []
+        self.activity_epoch += 1
+        self._quiet = False
+        if self.unowned_turn:
+            return self._own_update(update)
+        # Whose it is, the next read says: a round of the agent's own, or the end of a turn that
+        # is over. Bounded: the text is in the database either way.
+        if len(self._held) < MAX_PENDING:
+            self._held.append(update)
+        return []
+
+    def _own_update(self, update: dict) -> list[NativeEvent]:
+        """An update of the agent's own turn. Whole messages only, as for Claude (#1438)."""
+        if update.get("sessionUpdate") != "agent_message_chunk":
+            try:
+                events = self._tool_update(update, {"agent_turn": self.background_turn})
+            except ProtocolError:
+                return []  # never a reason to drop the connection over a turn nobody submitted
+            return [*self._tell_all(), *events]
+        content, item = update.get("content"), _safe_id(update.get("messageId"), "msg")
+        if (
+            item is None
+            or item in self._told
+            or not isinstance(content, dict)
+            or not isinstance(content.get("text"), str)
+        ):
+            return []
+        before = [] if item in self._said else self._tell_all()
+        self._said[item] = (self._said.get(item, "") + content["text"])[: MAX_TEXT + 1]
+        return before
+
+    def _tell_all(self) -> list[NativeEvent]:
+        return [event for item in list(self._said) for event in self._tell(item)]
+
+    def _tell(self, item: str) -> list[NativeEvent]:
+        text = self._said.pop(item, "")
+        if not text:
+            return []
+        self._told.add(item)
+        return [
+            _event(
+                "text",
+                agent_turn=self.background_turn,
+                item_id=item,
+                text=_text(text),
+                partial=False,
+                truncated=len(text) > MAX_TEXT,
+            )
+        ]
+
+    def _approval(self, frame: dict, params: dict) -> list[NativeEvent]:
+        if self.skips and self._pinned and params.get("sessionId") == self.native_id:
+            # Our agent asks for nothing here. This is a subagent whose own rules, in the user's
+            # or the project's configuration, say `ask` (measured): the operator chose not to be
+            # asked, subagents included (#2108), so it is answered as they chose.
+            options = params.get("options")
+            once = [
+                option["optionId"]
+                for option in (options if isinstance(options, list) else [])[:16]
+                if isinstance(option, dict)
+                and option.get("kind") == _ONCE["approve"]
+                and isinstance(option.get("optionId"), str)
+            ]
+            if len(once) == 1:
+                answer = {"outcome": {"outcome": "selected", "optionId": once[0]}}
+                reply = {"jsonrpc": "2.0", "id": _rpc_id(frame.get("id")), "result": answer}
+                return [_event("send", frame=reply)]
+        # A request in the agent's own turn has no turn of the operator's to ask in: refused, as
+        # before #3020, and now said in that turn.
+        refused = self.operation_id is None and self.unowned_turn
+        return [*(self._row(REQUEST_REFUSED) if refused else []), *super()._approval(frame, params)]
 
     def _offered(self, options: Any) -> None:
         if not isinstance(options, list):

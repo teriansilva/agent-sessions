@@ -15,6 +15,7 @@ every load, and a mode change away from it ends the generation; archive is sidec
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import os
@@ -450,22 +451,37 @@ def test_the_child_runs_in_the_forced_tree_under_our_guarded_agent(tmp_path):
 
 
 def test_bypass_is_a_separate_agent_that_asks_for_nothing(tmp_path):
-    """#2108: the operator's skip setting selects OUR allow-all agent. The guarded one is
-    untouched, and a subagent is refused by both: 2.x runs it past its turn, unseen."""
+    """#2108, #3020: the operator's skip setting selects OUR allow-all agent, subagents included:
+    a subagent runs under an agent of its own, which the config-level rules govern. The guarded
+    one is untouched and still refuses a subagent."""
     config = _config(tmp_path, bypass=True)
+    db = native_worker.activity_db(config)
+    _Db(db).con.close()
     worker = native_worker.Worker(config, tmp_path)
-    cfg = json.loads(
-        native_worker.child_environment(config, None, worker.agent)["OPENCODE_CONFIG_CONTENT"]
-    )
+    allow = [{"action": "*", "resource": "*", "effect": "allow"}]
+
+    def given():
+        env = native_worker.child_environment(config, None, worker.agent)
+        return json.loads(env["OPENCODE_CONFIG_CONTENT"])
+
+    cfg = given()
     refused = {"action": "subagent", "resource": "*", "effect": "deny"}
-    assert cfg["default_agent"] == worker.agent
-    assert cfg["agents"][worker.agent]["permissions"] == [
-        {"action": "*", "resource": "*", "effect": "allow"},
-        refused,  # last match wins
-    ]
+    assert cfg["default_agent"] == worker.agent and cfg["permissions"] == allow
+    assert cfg["agents"][worker.agent]["permissions"] == allow
     agent = opencode.mint_api_agent()
-    guarded = json.loads(opencode2.api_config_content(agent))["agents"][agent]["permissions"]
-    assert guarded == [{"action": "*", "resource": "*", "effect": "ask"}, refused]
+    guarded = json.loads(opencode2.api_config_content(agent))
+    ask = [{"action": "*", "resource": "*", "effect": "ask"}]
+    assert guarded["permissions"] == ask
+    assert guarded["agents"][agent]["permissions"] == [*ask, refused]
+    # No subagent is started unless the database has shown it can say when one ends: not before
+    # there is one (it may turn out to be an older 2.x's), not in an older or a damaged one.
+    db.unlink()
+    assert given()["agents"][worker.agent]["permissions"] == [*allow, refused]
+    with contextlib.closing(sqlite3.connect(db)) as con:
+        con.execute("CREATE TABLE session_message (id TEXT)")
+    assert given()["agents"][worker.agent]["permissions"] == [*allow, refused]
+    db.write_bytes(b"not a database, but long enough to be read as one" * 40)
+    assert given()["agents"][worker.agent]["permissions"] == [*allow, refused]
 
 
 def test_the_forced_tree_is_laid_last_over_everything(tmp_path):
@@ -570,6 +586,314 @@ def test_an_isolated_source_is_never_probed_by_a_spawning_discovery(
     )
     listing = native_models._probe(target)
     assert listing.status == "unavailable" and "overlaps" in listing.reason
+
+
+# --- background work (#3020): read from 2.x's own database ------------------------------------
+
+
+class _Db:
+    """The tables 2.5.1 keeps of its background work, as measured."""
+
+    def __init__(self, path: Path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.path, self.seq = path, 0
+        self.con = sqlite3.connect(path, isolation_level=None)
+        self.con.executescript(
+            """CREATE TABLE job (notification_id TEXT PRIMARY KEY, id TEXT, session_id TEXT,
+               kind TEXT, title TEXT, status TEXT, time_created INTEGER);
+               CREATE TABLE session_inbox (id TEXT PRIMARY KEY, session_id TEXT);
+               CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, seq INTEGER);
+               CREATE TABLE session_part (message_id TEXT, session_id TEXT, ordinal INTEGER,
+               type TEXT, data TEXT);"""
+        )
+
+    def say(self, kind: str, text: str | None = None, session: str = SES) -> str:
+        self.seq += 1
+        item = f"msg_{self.seq}"
+        self.con.execute(
+            "INSERT INTO session_message VALUES (?, ?, ?, ?)", (item, session, kind, self.seq)
+        )
+        if text is not None:
+            self.con.execute(
+                "INSERT INTO session_part VALUES (?, ?, 0, 'text', ?)",
+                (item, session, json.dumps({"text": text})),
+            )
+        return item
+
+    def start(self, job: str, title: str = "", session: str = SES) -> None:
+        self.con.execute(
+            "INSERT INTO job VALUES (?, 'ses_child', ?, 'subagent', ?, 'running', 1)",
+            (job, session, title),
+        )
+
+    def end(self, job: str) -> None:
+        self.con.execute("DELETE FROM job WHERE notification_id = ?", (job,))
+
+
+@pytest.fixture
+def followed(tmp_path):
+    """A connection that follows its database, and one look at it."""
+    db, codec = _Db(tmp_path / "opencode.db"), _codec()
+    codec.follow_background(opencode2.api_activity(db.path, SES))
+
+    def look():
+        return codec.observe(opencode2.api_activity(db.path, SES, codec.mark))
+
+    yield SimpleNamespace(db=db, codec=codec, look=look)
+    db.con.close()
+
+
+def _chunk(item: str, text: str) -> dict:
+    return _update("agent_message_chunk", messageId=item, content={"type": "text", "text": text})
+
+
+def _update(kind: str, **fields) -> dict:
+    return {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {"sessionId": SES, "update": {"sessionUpdate": kind, **fields}},
+    }
+
+
+def _run(f, *jobs: str, reason: str = "end_turn") -> list:
+    """One operator turn that leaves ``jobs`` running, as the worker drives it."""
+    frame = f.codec.submit("go", ident())
+    f.db.say("user")
+    for job in jobs:
+        f.db.start(job, f"title {job}")
+    f.db.say("assistant", "started")
+    if reason == "end_turn":
+        f.db.say("idle")
+    end = {"jsonrpc": "2.0", "id": frame["id"], "result": {"stopReason": reason}}
+    assert f.codec.ends_turn(end)
+    return [*f.look(), *f.codec.feed(end)]
+
+
+def test_a_subagent_outlives_its_turn_and_its_result_is_the_agents_own_turn(followed):
+    f = followed
+    started, done = _run(f, "msg_a")
+    assert (started.data["task_id"], started.data["description"]) == ("msg_a", "title msg_a")
+    assert done.kind == "turn_completed" and done.data["background_active"] is True
+    assert f.codec.watches() and f.look() == []  # still running: nothing new
+    f.db.end("msg_a")
+    f.db.say("synthetic")
+    ended, began = f.look()
+    assert ended.data["task_state"] == "ended" and began.data["state"] == "running"
+    assert f.codec.unowned_turn and f.codec.background_turn == began.data["background_turn"]
+    item = f.db.say("assistant", "late reply")
+    assert f.codec.feed(_chunk(item, "late ")) == []  # whole messages only
+    f.db.say("idle")
+    assert f.look() == []  # one more look: its last updates may still be on their way
+    assert f.codec.feed(_chunk(item, "reply")) == []
+    assert f.look() == []
+    text, over = f.look()
+    assert text.data["text"] == "late reply" and text.data["partial"] is False
+    assert text.data["agent_turn"] == began.data["background_turn"]
+    assert over.data == {"state": "completed", "active": False, "background_turn": None}
+    assert not f.codec.watches() and not f.codec.unowned_turn
+    assert f.codec.feed(_chunk(item, "again")) == [] and f.look() == []  # never told twice
+
+
+def test_a_message_the_client_never_got_is_read_from_the_database(followed):
+    f = followed
+    _run(f, "msg_a")
+    f.db.end("msg_a")
+    f.db.say("synthetic")
+    f.db.say("assistant", "first")
+    f.db.say("assistant", "second")
+    f.db.say("idle")
+    f.look()
+    assert [e.data["text"] for e in f.look() if e.kind == "text"] == ["first", "second"]
+
+
+def test_two_subagents_settle_one_by_one_and_the_session_stays_busy_between(followed):
+    f = followed
+    assert [e.kind for e in _run(f, "msg_a", "msg_b")] == ["background"] * 2 + ["turn_completed"]
+    for job, left in (("msg_a", True), ("msg_b", False)):
+        f.db.end(job)
+        f.db.say("synthetic")
+        f.db.say("assistant", f"reply {job}")
+        f.db.say("idle")
+        f.look()
+        text, over = f.look()
+        assert text.data["text"] == f"reply {job}" and over.data["active"] is left
+        assert f.codec.watches() is left
+
+
+def test_a_result_that_lands_in_the_operators_turn_stays_there(followed):
+    """2.x hands a result over inside a turn that is running: that round is the operator's."""
+    f = followed
+    _run(f, "msg_a")
+    frame = f.codec.submit("more", ident())
+    f.db.say("user")
+    f.db.end("msg_a")
+    f.db.say("synthetic")
+    [ended] = f.look()
+    assert ended.data["task_state"] == "ended" and not f.codec.unowned_turn
+    f.db.say("idle")
+    end = {"jsonrpc": "2.0", "id": frame["id"], "result": {"stopReason": "end_turn"}}
+    f.look()
+    [done] = f.codec.feed(end)
+    assert done.data.get("background_active") is None
+    assert f.look() == [] and not f.codec.watches()
+
+
+def test_a_cancelled_turn_is_never_taken_for_the_agents_own(followed):
+    """`session/cancel` answers before 2.x records the round's end, and leaves the child running."""
+    f = followed
+    assert f.codec.send_now_would_stop_background() is False
+    _run(f, "msg_a", reason="cancelled")
+    assert f.look() == [] and not f.codec.unowned_turn
+    _run(f)  # the next turn, before the cancelled round was seen to end
+    f.db.say("idle")
+    assert f.look() == [] and not f.codec.unowned_turn and f.codec._background == {"msg_a"}
+    f.codec.feed(_chunk("msg_old", "trailing"))  # of the turn that is over
+    assert f.look() == [] and not f.codec.unowned_turn
+
+
+def test_what_an_earlier_process_left_is_not_work(tmp_path):
+    """2.x never delivers a job its dead process had (measured): it would read busy for ever."""
+    db, codec = _Db(tmp_path / "opencode.db"), _codec()
+    db.say("user")
+    db.start("msg_dead")
+    db.start("msg_other", session="ses_other")
+    codec.follow_background(opencode2.api_activity(db.path, SES))
+    f = SimpleNamespace(
+        db=db,
+        codec=codec,
+        look=lambda: codec.observe(opencode2.api_activity(db.path, SES, codec.mark)),
+    )
+    assert f.look() == [] and not codec.watches()
+    started, _ = _run(f, "msg_new")
+    assert started.data["task_id"] == "msg_new" and codec._background == {"msg_new"}
+
+
+def test_an_unreadable_database_reads_busy_until_it_can_be_read(followed):
+    f = followed
+    _run(f)
+    [unknown] = f.codec.activity_unread()
+    assert unknown.data["active"] is True and f.codec.overflow and f.codec.watches()
+    assert f.codec.activity_unread() == []  # said once
+    [known] = f.look()
+    assert known.data == {"state": "activity", "active": False}
+    assert not f.codec.overflow and not f.codec.watches() and f.look() == []
+
+
+def test_a_database_read_again_reports_the_work_that_still_runs(followed):
+    f = followed
+    _run(f, "msg_a")
+    f.codec.activity_unread()
+    assert [e.data["active"] for e in f.look()] == [True]
+    f.db.end("msg_a")
+    assert [e.data["active"] for e in f.look()] == [False]
+
+
+@pytest.mark.anyio
+async def test_a_message_waiting_for_the_turn_reads_the_database_once_per_wake(
+    tmp_path, monkeypatch
+):
+    """The queue's own read must not wake the queue: a message held for a long turn while a
+    subagent runs would poll the database without a pause."""
+    config = _config(tmp_path)
+    db = _Db(native_worker.activity_db(config))
+    db.start("msg_a")
+    worker = native_worker.Worker(config, tmp_path)
+    worker.native_id = SES
+    worker.codec.follow_background(opencode2.ApiActivity())
+    worker.codec.observe(opencode2.api_activity(db.path, SES))
+    worker.codec.operation_id = ident()  # the operator's turn runs
+    worker.queued = [{"operation_id": ident(), "text": "x"}]
+    reads, real = [], opencode2.api_activity
+    monkeypatch.setattr(
+        opencode2, "api_activity", lambda *a, **kw: reads.append(a) or real(*a, **kw)
+    )
+    task = asyncio.create_task(worker.dispatch_queue())
+    for wakes in (1, 2):
+        worker.queue_wake.set()
+        await asyncio.sleep(0.3)
+        assert len(reads) == wakes and len(worker.queued) == 1
+    worker.done.set()
+    worker.queue_wake.set()
+    await asyncio.wait_for(task, 5)
+    db.con.close()
+
+
+def test_more_work_than_is_tracked_reads_busy(followed):
+    f = followed
+    _run(f, *(f"msg_{n:03}" for n in range(native_protocol.MAX_PENDING + 2)))
+    assert len(f.codec._background) == native_protocol.MAX_PENDING and f.codec.overflow
+    for n in range(native_protocol.MAX_PENDING + 2):
+        f.db.end(f"msg_{n:03}")
+    f.look()
+    assert not f.codec._background and not f.codec.overflow
+
+
+@pytest.mark.anyio
+async def test_a_session_stops_reading_as_working_once_the_database_can_be_read_again(oc2, project):
+    """Through the real worker to what the operator sees: unknown is busy, and it ends."""
+    switches = oc2.home / ".fake-opencode"
+    switches.mkdir()
+    (switches / "activity").write_text("1")
+    key = await _create(project)
+    await runtime.start_session(key)
+    db = oc2.root / "data/opencode/opencode.db"
+    db.chmod(0)
+    turn = ident()
+    await runtime.submit_turn(key, operation_id=turn, text="hello")
+    await settle(key, turn)
+    await _until(key, lambda s: s["native"]["background_active"])
+    db.chmod(0o600)
+    await _until(key, lambda s: not s["native"]["background_active"])
+    await runtime.stop(key)
+
+
+@pytest.mark.parametrize("skips", [True, False])
+def test_a_subagents_own_ask_rule_is_answered_as_the_operator_chose(followed, skips):
+    """A project can give a subagent `ask` rules of its own (measured: it then asks over this
+    connection). Skipping: allowed once. Guarded: refused, and said in the agent's turn."""
+    f = followed
+    f.codec.skips = skips
+    _run(f, "msg_a")
+    f.db.end("msg_a")
+    f.db.say("synthetic")
+    f.look()
+    options = [
+        {"optionId": "once", "kind": "allow_once"},
+        {"optionId": "no", "kind": "reject_once"},
+    ]
+    call = {"toolCallId": "call_x", "kind": "execute", "title": "ls", "rawInput": {"command": "ls"}}
+    events = f.codec.feed(
+        {
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "session/request_permission",
+            "params": {"sessionId": SES, "toolCall": call, "options": options},
+        }
+    )
+    outcome = events[-1].data["frame"]["result"]["outcome"]
+    if skips:
+        assert len(events) == 1 and outcome == {"outcome": "selected", "optionId": "once"}
+    else:
+        assert events[0].data["agent_turn"] and outcome == {"outcome": "cancelled"}
+    assert not f.codec._approvals
+
+
+def test_a_replayed_request_is_never_allowed():
+    codec = Opencode2AcpCodec(SES, agent=AGENT)
+    codec.skips = True  # loaded, its mode not pinned yet
+    [event] = codec.feed(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "session/request_permission",
+            "params": {
+                "sessionId": SES,
+                "toolCall": {"toolCallId": "c"},
+                "options": [{"optionId": "once", "kind": "allow_once"}],
+            },
+        }
+    )
+    assert event.data["frame"]["result"]["outcome"] == {"outcome": "cancelled"}
 
 
 # --- the real worker against the scripted fake ---------------------------------------------------
@@ -685,6 +1009,46 @@ async def test_a_guarded_tool_call_waits_a_reject_wins_and_a_resume_stays_guarde
     ]
     assert pins == agents and len(set(agents)) == 2  # each generation pins ITS agent
     assert methods[methods.index("session/load") + 1] == "session/set_config_option"
+
+
+async def _until(key: str, check) -> dict:
+    for _ in range(400):
+        snap = await runtime.snapshot(key)
+        if check(snap):
+            return snap
+        await asyncio.sleep(0.05)
+    raise AssertionError(f"never reached: {snap}")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("deliver", ["DELIVER", "DELIVER_SILENT"])
+async def test_a_subagents_late_result_shows_and_nothing_is_sent_into_its_round(
+    oc2, project, deliver
+):
+    """#3020 through the real worker: a message goes out while a subagent runs, its result is a
+    turn of the agent's own, and a message sent during that round waits for its end (2.x drops
+    the round's text otherwise, measured)."""
+    switches = oc2.home / ".fake-opencode"
+    switches.mkdir()
+    (switches / "activity").write_text("1")
+    _Db(oc2.root / "data/opencode/opencode.db").con.close()  # not this install's first session
+    key = await _create(project, bypass=True)
+    await runtime.start_session(key)
+    first, second, third = ident(), ident(), ident()
+    await runtime.submit_turn(key, operation_id=first, text="BACKGROUND")
+    await settle(key, first)
+    await runtime.submit_turn(key, operation_id=second, text=deliver)  # not held by the subagent
+    await settle(key, second)
+    await _until(key, lambda s: any(t["kind"] == "agent" for t in s["turns"]))
+    await runtime.submit_turn(key, operation_id=third, text="after")
+    snap, _ = await settle(key, third)
+    assert [(t["kind"] == "agent", t["reply"]) for t in snap["turns"]] == [
+        (False, ""),
+        (False, f"echo:{deliver}"),
+        (True, "the flights are cheap"),
+        (False, "echo:after"),
+    ]
+    await runtime.stop(key)
 
 
 @pytest.mark.anyio
