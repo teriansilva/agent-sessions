@@ -172,10 +172,16 @@ async def test_the_same_proposal_replays_the_same_create_and_turn(project):
 
 
 @pytest.mark.anyio
-async def test_bypass_on_an_api_card_that_cannot_skip_is_refused_and_nothing_starts(project):
-    """An adapter outside `API_BYPASS_KINDS` (opencode2, #2108) never skips prompts: the card
-    offers no switch, and a tap asking for bypass anyway is refused before anything runs."""
+async def test_bypass_on_an_api_card_that_cannot_skip_is_refused_and_nothing_starts(
+    project, monkeypatch
+):
+    """An adapter outside `API_BYPASS_KINDS` never skips prompts: the card offers no switch, and
+    a tap asking for bypass anyway is refused before anything runs. Every kind maps it today
+    (#2108), so one is taken out here."""
+    from agent_sessions.plugins import kinds
+
     engine = ENGINES["opencode2"]
+    monkeypatch.setattr(kinds, "API_BYPASS_KINDS", kinds.API_BYPASS_KINDS - {"opencode2-acp"})
     assert ask_proposals.can_bypass(engine) is False
     assert ask_proposals.bypass_default("p1", engine=engine) is False
     _cid, pid = _card(project, engine=engine)

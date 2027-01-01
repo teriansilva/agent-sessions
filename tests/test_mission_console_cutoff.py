@@ -256,13 +256,12 @@ def test_SPAWN_refuses_a_terminal_client(routes):
     assert reached == []
 
 
-def test_config_says_missions_never_bypass_whatever_the_default(routes):
-    """`mission_bypass` drives the Mission control settings line. A mission launch never skips
-    permissions (#1613 D8), so it is `False` even with the operator's default on."""
+def test_config_reports_the_setting_a_mission_launch_reads(routes):
+    """`mission_bypass` is the operator's default as a mission launch reads it (#3022)."""
     c, _hdr, _proj, _reached = routes
-    prefs.set_agent_defaults({"bypass": True})
-    assert prefs.unattended_bypass_granted() is True
-    assert c.get("/api/config").json()["mission_bypass"] is False
+    for on in (True, False):
+        prefs.set_agent_defaults({"bypass": on})
+        assert c.get("/api/config").json()["mission_bypass"] is on
 
 
 # ---- the launcher: every other caller -----------------------------------------------------------

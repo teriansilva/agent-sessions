@@ -3011,6 +3011,16 @@ def _origins_ro(sql: str, arg: str) -> dict[str, str] | None:
         con.close()
 
 
+def started_mission(mission_id: str) -> bool | None:
+    """Whether an automation STARTED this mission (#3022): its origin row, written by `link` before
+    the mission can launch anything. ``None`` = could not tell."""
+    found = _origins_ro(
+        "SELECT key, automation_id FROM automation_origins WHERE key = ? AND kind = 'mission'",
+        f"mission:{mission_id}",
+    )
+    return None if found is None else bool(found)
+
+
 def launchers_of(keys) -> dict[str, str] | None:
     """``session key -> the automation that LAUNCHED it`` for those of ``keys`` an automation
     launched (#2626: a page of reports names where each came from). ONE query, one bound parameter;

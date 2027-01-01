@@ -280,12 +280,12 @@ test("the judgment threshold saves ONCE, on release, and cannot go under its flo
   expect(field).toHaveTextContent(/at most move a mission to review/);
 });
 
-// #1991: neither policy nor the agent defaults can grant tool bypass to mission agents.
-test("mission settings state the invariant without a link suggesting a bypass grant", () => {
+// #3022: mission agents follow the permission setting of the agent defaults; this page only says so.
+test("mission settings say which permission setting mission agents follow", () => {
   renderPanel(block(), () => {}, "mission");
   const line = screen.getByTestId("orchestrator-mission-bypass");
-  expect(line).toHaveTextContent(/Mission agents never skip tool prompts/);
-  expect(line).toHaveTextContent(/does not grant permission bypass to missions/);
+  expect(line).toHaveTextContent(/Mission agents follow your permission setting/);
+  expect(line).toHaveTextContent(/Missions an automation starts always ask/);
   expect(within(line).queryByRole("link")).toBeNull();
   expect(screen.queryByLabelText(/idle for/i)).toBeNull();
   expect(screen.queryByLabelText(/check every/i)).toBeNull();

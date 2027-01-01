@@ -3201,11 +3201,11 @@ def _coerce_agent_budgets(raw: object) -> dict:
 # still choose differently for itself, and changing a default never rewrites a mission plan or a
 # stored session. Strict on write (422, never coerce), lenient on read, like `term_font_size`.
 #
-# `bypass` was ALSO the operator's grant for UNATTENDED mission launches (#1215). Since #1902 a
-# mission launches only API sessions and never bypasses (#1613 D8: `mission_dispatch.run` pins
-# `bypass = False`), so no mission launch reads it; its strict reading (`unattended_bypass_granted`)
-# is only reported (Ask HQ's settings). The new-session form and an Ask launch card still start
-# from `bypass`, and a change commits under the launch fence — see `set_agent_defaults`.
+# `bypass` is ALSO the operator's grant for UNATTENDED mission launches (#1215, #3022): a mission's
+# agents skip permission prompts when its strict reading (`unattended_bypass_granted`) says so
+# (`mission_dispatch.bypass_for`), except in a mission an automation started. The new-session form
+# and an Ask launch card start from it too. A change commits under the launch fence, so it is
+# ordered against every launch — see `set_agent_defaults`.
 
 AGENT_DEFAULTS_KEYS = ("default_engine", "bypass", "models", "session_defaults")
 _ENGINE_ID_SHAPE = re.compile(r"\A[a-z][a-z0-9-]{0,23}\Z")
@@ -3470,12 +3470,11 @@ def set_agent_defaults(patch: dict, path: Path | None = None) -> dict:
     """Merge a VALIDATED partial block under the prefs lock; unmentioned fields are kept.
 
     **A `bypass` change commits inside the launch fence** (#1215), the same ordering
-    `set_orchestrator` gets. No mission launch re-checks the grant any more: since #1902 a mission
-    launch never bypasses (`mission_dispatch.run` pins `bypass = False`), but the fence still
-    orders the change against an Ask launch card's in-fence re-read of the default
-    (`ask_proposals`, `DEFAULT_CHANGED`) and against other policy commits: that refusal is only
-    correct because of it. Raises `session_input.AuthorityFenceBusy` rather than committing
-    unordered; call it off the event loop.
+    `set_orchestrator` gets. A mission launch re-reads the grant in that fence
+    (`mission_dispatch.bypass_for`, #3022), and so does an Ask launch card
+    (`ask_proposals`, `DEFAULT_CHANGED`): both refusals are only correct because of it. A project's
+    own setting takes the same fence (`projects.update`). Raises
+    `session_input.AuthorityFenceBusy` rather than committing unordered; call it off the event loop.
     """
 
     def merge(raw):

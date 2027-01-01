@@ -127,7 +127,7 @@ at that plan revision, and nothing else.
 - **Pinned:** the plan revision; each objective's project, procedure and playbook revision; the specialist versions and each step's effective engine and model; the equipment per project; the allowed actions. The approval stores their digest.
 - **Re-checked at every launch and every gate.** A stale binding refuses that launch with its reason. Nothing is silently remapped. Any addition or swap (specialist, alternate, model, objective, project, equipment) asks again.
 - **Standing consent (automations).** A consent record with the server's scope lines and digest, an expiry the Commander sets, and revocation. It is voided by any change to the plan, playbook, specialists or equipment. Importing a plan, or approving one earlier, is never standing consent.
-- **Unchanged.** The floor (irreversible, outward, money, credentials) always reaches the Commander. HQ's never-list stays: HQ never approves a gate, a tool request or a floor item, and never widens permission or autonomy. Permission bypass does not apply to mission step sessions.
+- **Unchanged.** The floor (irreversible, outward, money, credentials) reaches the Commander through the agent's permission prompts and the plan's gates; agents the Commander lets skip prompts (#3022) ask only at the gates. HQ's never-list stays: HQ never approves a gate, a tool request or a floor item, and never widens permission or autonomy. A mission's agents follow the Commander's own permission setting; missions an automation starts always ask (#3022).
 - **The Commander closes missions.** The judge can at most move a mission to review (`docs/invariants/mission-judge.md`). The one exception is a clean routine sortie (§5).
 
 A message **to the Commander** (for example "these invoices are unpaid") uses BattleLab's own
@@ -140,7 +140,7 @@ holds contact, HQ models, question routing, two autonomy policies, reports, scan
 connectors. The session-assistance policy applies only to sessions no active mission holds; the
 mission-orchestration policy applies to mission work. Each saves through its own revision-checked
 API. Neither policy grants the other authority, and neither grants tool permission bypass to
-mission agents. A conflicting edit reloads without replay; unreadable authority disables editing.
+mission agents: that is the Commander's permission setting (#3022). A conflicting edit reloads without replay; unreadable authority disables editing.
 
 **HQ models (#2040, #2029 P2):** typed turns, question routing, calls and mission conversations
 share one endpoint with independent model/thinking rows. Each field resolves its own choice,
@@ -200,7 +200,7 @@ There are three public kinds: **playbooks** and **skills** (the existing feed), 
 | D5 | Specialists preselect an engine and a model and are versioned; a mission pins the version. A per-mission model override never edits the specialist | 2026-10-23 · operator ("preselected model", "model and engine") |
 | D6 | Specialists replicate; capacity replaces exclusivity. Approved alternates per role | 2026-10-23 · operator ("a pool … each specialist is replicated") |
 | D7 | Missions run on API sessions only; patrols may be terminal or API | 2026-10-23 · derived (#1472 §2), confirmed by D17 |
-| D8 | Permission bypass stays off for mission step sessions | 2026-10-23 · derived, strictly safer (#1581) |
+| D8 | Mission agents follow the Commander's permission setting; missions an automation starts always ask. Replaces "permission bypass stays off for mission step sessions" (2026-10-23, derived) | #3022 |
 | D9 | Every objective names a project; mission-local procedures are allowed, under the same validation | 2026-10-23 · derived (reversible) |
 | D10 | Checklists are removed completely, with no migration | 2026-10-23 · operator ("checklists are probably redundant"); amended 2026-10-25, operator ("We don't need backwards compatibility for checklists. They can go completely.") |
 | D11 | Equipment binds to projects and lives only as long as one step's session | 2026-10-23 · derived, least privilege |

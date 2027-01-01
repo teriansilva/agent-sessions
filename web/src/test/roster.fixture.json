@@ -322,7 +322,7 @@
       "api": {
         "kind": "opencode2-acp",
         "source": "opencode2",
-        "can_bypass": false,
+        "can_bypass": true,
         "unavailable_reason": "opencode2 2.2.7 or later is required for native mode"
       },
       "display": {

@@ -84,6 +84,12 @@ def test_the_only_verb_the_supervisor_may_take_alone_is_continue():
     assert prefs.AUTO_VERBS_V1 == frozenset({"continue"})
 
 
+@pytest.fixture(autouse=True)
+def prompts_on(seam):
+    """The floor for tool requests is what an agent that ASKS runs into (#3022)."""
+    prefs.set_agent_defaults({"bypass": False})
+
+
 @pytest.mark.anyio
 async def test_a_step_sessions_tool_request_waits_for_the_operator(seam):
     """The real path: a started step session asks for a permission. Reconcile and the evidence
@@ -130,9 +136,8 @@ async def test_a_step_sessions_tool_request_waits_for_the_operator(seam):
 
 
 @pytest.mark.anyio
-async def test_a_bypass_default_never_reaches_a_step_session(seam, monkeypatch):
-    """#1215's grant on, the operator's default `bypass` on: a step session still asks."""
-    monkeypatch.setattr(prefs, "unattended_bypass_granted", lambda: True)
+async def test_with_the_setting_off_a_step_session_asks(seam):
+    """The operator's permission setting is off: a step's tool request waits for them."""
     out = await mission_steps.start_step(
         seam["mid"], "o1.posting", revision=1, expect_cwd=seam["cwd"]
     )

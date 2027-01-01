@@ -5232,13 +5232,14 @@ async def submit(
         and getattr(execution_admission, "consented_bypass", False) is not True
         and _effective_bypass(record)
     ):
-        # UNATTENDED guarded work never runs without permission prompts (#1897, #1613 D8). A
+        # UNATTENDED guarded work never runs without permission prompts (#1897). A
         # change that races this check moves `permission_operation`, which `_effect` refuses.
         # A turn the operator is behind (`ExecutionGuard.attended`, #2008: their tap, or HQ's
         # send in a turn they started) is admitted, as their own typed message is; its
         # authority is still checked in the fence and again at the worker's claim. An automation
-        # the operator approved WITH "skip permission prompts" (`consented_bypass`, #2405) is
-        # admitted the same way; every other unattended caller is refused here.
+        # the operator approved WITH "skip permission prompts" (`consented_bypass`, #2405) and a
+        # mission's own session (#3022) are admitted the same way; every other unattended caller
+        # is refused here.
         raise NativeError(
             409,
             said(

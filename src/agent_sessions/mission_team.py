@@ -1020,7 +1020,7 @@ def with_pinned(ctx: Context, doc: dict) -> Context:
 #: The team operations P5 adds to #1579's `POST /api/missions/{id}/plan/ops`.
 OPS = ("assemble", "assign", "set_override", "clear_override")
 #: Who asked. `hq` is a provenance label for a change HQ proposed and the operator confirmed on a
-#: card; it carries no authority beyond the operator's (D8: no bypass on the planner).
+#: card; it carries no authority beyond the operator's (no bypass on the planner).
 AUTHORS = ("operator", "hq")
 _OP_KEYS = {
     "assemble": set(),

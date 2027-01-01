@@ -237,6 +237,7 @@ def test_a_mission_text_that_starts_a_slash_command_is_refused_before_it_is_writ
             }
         ),
     )
+    prefs.set_agent_defaults({"bypass": False})
     mid, key = _dispatched(adapter, project, judged)
     before = _prompts(project)
     rec = _deliver(_action(mid, key, text="/review the whole tree"))

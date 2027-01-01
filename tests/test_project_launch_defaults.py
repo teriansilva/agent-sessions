@@ -212,6 +212,8 @@ def test_no_launch_path_reads_launch_defaults():
     from — the operator confirms it on the card or by voice, exactly as on the New session form.
     The model and effort preselection is read the same way, through `projects.model_preselection`,
     by the same card (`ask_proposals.default_model`): shown on the card, confirmed by its tap.
+    A mission's launches read the project's permission setting too (#3022), strictly and through
+    their own reader, `projects.bypass_grant`: the setting decides there.
     HQ takes the project's agent, `projects.engine_preselection`, when nobody named one (#2487)."""
     src = Path(__file__).resolve().parent.parent / "src" / "agent_sessions"
 
@@ -224,5 +226,6 @@ def test_no_launch_path_reads_launch_defaults():
 
     assert readers(r"launch_defaults") == ["projects.py", "routes/sessions.py"]
     assert readers(r"bypass_preselection") == ["ask_proposals.py", "projects.py"]
+    assert readers(r"projects\.bypass_grant") == ["mission_dispatch.py"]
     assert readers(r"engine_preselection") == ["ask_orchestrator.py", "projects.py"]
     assert readers(r"model_preselection") == ["ask_proposals.py", "projects.py"]

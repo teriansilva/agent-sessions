@@ -793,9 +793,10 @@ def _users(work) -> list[str]:
     return out
 
 
+@pytest.mark.parametrize("skips", [False, True], ids=["asks", "skips"])
 @pytest.mark.anyio
-async def test_a_step_starts_its_own_api_session_from_its_specialist(seam, monkeypatch):
-    monkeypatch.setattr(prefs, "unattended_bypass_granted", lambda: True)  # #1215 grant ON
+async def test_a_step_starts_its_own_api_session_from_its_specialist(seam, monkeypatch, skips):
+    prefs.set_agent_defaults({"bypass": skips})
     calls = []
     real_create = mission_structured.runtime.create_session
 
@@ -818,10 +819,10 @@ async def test_a_step_starts_its_own_api_session_from_its_specialist(seam, monke
         key
         == f"{ENGINE}:{mission_structured.ids(missions.step_runs(seam['mid'])[0]['plan_id'])[0]}"
     )
-    assert calls[0]["bypass"] is False, "a step session never skips permission prompts"
+    assert calls[0]["bypass"] is False, "the create always asks; the switch comes after it"
     assert calls[0]["specialist"] == (seam["spec"]["id"], 1)
     snap = await runtime.snapshot(key)
-    assert not snap.get("bypass")
+    assert bool(snap.get("bypass")) is skips, "the operator's setting (#3022)"
     brief = next(t for t in snap["turns"] if t.get("context"))
     assert brief["context"]["step_id"] == "o1.posting" and brief["context"]["episode"] == 1
     sent = _users(seam["project"])

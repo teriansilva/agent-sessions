@@ -824,9 +824,9 @@ def register(
                 # is derived from it at read.
                 "model_grades": grades["map"],
                 "model_grades_rev": grades["rev"],
-                # Whether mission launches run with permission bypass: never, since missions run
-                # only API sessions (#1902, #1613 D8), whatever `agent_defaults.bypass` says.
-                "mission_bypass": False,
+                # Whether a mission's agents skip permission prompts by default (#3022): the strict
+                # reading of `agent_defaults.bypass` their launch uses. A project may differ.
+                "mission_bypass": prefs.unattended_bypass_granted(),
                 # Brand accent (#211 Phase 2): #rrggbb driving --accent + the xterm cursor.
                 # Applied at load like the theme; localStorage is the device cache. `null`
                 # when the operator never chose one, so a brand's accent applies (#2551).

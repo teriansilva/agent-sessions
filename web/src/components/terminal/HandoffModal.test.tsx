@@ -891,13 +891,14 @@ test.each([
 
 const API_NATIVE = "22222222-2222-2222-2222-222222222222";
 
-function renderApi(opts: { bypass?: boolean; ready?: string[] } = {}) {
+function renderApi(opts: { bypass?: boolean; ready?: string[]; cannotSkip?: string } = {}) {
   const ready = opts.ready ?? ["codex", "claude-api", "opencode2-api"];
   vi.mocked(api.engines).mockResolvedValue({
     engines: (rosterFixture.engines as EngineInfo[])
       .filter((e) => ["claude", "claude-api", "codex", "opencode2-api", "shell"].includes(e.id))
       .map((e) => ({
         ...e,
+        ...(e.id === opts.cannotSkip && e.api ? { api: { ...e.api, can_bypass: false } } : {}),
         supports_seed_start: ready.includes(e.id),
         seed_reason: ready.includes(e.id) ? null : e.seed_reason,
       })),
@@ -1015,7 +1016,7 @@ test("a brief the new session did not take yet keeps the dialog open to hand off
 });
 
 test("a client that cannot skip shows the row disabled with its reason", async () => {
-  renderApi();
+  renderApi({ cannotSkip: "opencode2-api" });
   const oc2 = await screen.findByRole("radio", { name: /^opencode2-api$/i });
   await userEvent.click(oc2);
   const skip = await screen.findByRole("checkbox", { name: /skip permission prompts/i });

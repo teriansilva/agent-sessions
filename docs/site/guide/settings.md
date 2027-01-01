@@ -310,8 +310,8 @@ link, `/settings/appearance#hq-contact`, also redirects here.
   YOLO tier, confidence, notifications and nudge. Changing one does not grant anything to the other.
   Session assistance has **Run now**, the pass interval and idle window. Mission orchestration has the
   judgment threshold and the explicit opt-in for AI-written directions. Plan approval and
-  mission-specific permissions still apply. Mission agents never skip tool prompts; the agent
-  default for sessions you start cannot grant bypass to missions.
+  mission-specific permissions still apply. Mission agents follow your
+  [permission setting](/guide/missions#permission-bypass) for new sessions and missions.
 - **Session reports** — whether sessions may report their status to HQ.
 - **Recent window** — how far back the Needs you list, the work recap and HQ look (1–3 days).
   The background session scan, its depth and **Scan now** were retired; nothing showed what it wrote.

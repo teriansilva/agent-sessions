@@ -463,19 +463,17 @@ def test_a_STARTED_AND_BRIEFED_launch_is_adopted_before_the_mission_reports_runn
     row = missions.get_mission(mid)
     assert row["state"] == "running"
     assert missions.active_session_keys(mid) == ["claude:aaa"]
-    # The launch used the SERVER's resolved cwd and the stored brief, and no bypass at all: a
-    # mission's API session never skips permissions (#1613 D8), whatever #1215's grant says.
-    assert seen == [f"{API_ENGINE}|/repo|go|bypass=False"]
+    # The launch used the SERVER's resolved cwd and the stored brief, and the operator's
+    # permission setting (#3022), which is on until they turn it off.
+    assert seen == [f"{API_ENGINE}|/repo|go|bypass=True"]
 
 
 @pytest.mark.parametrize("granted", [False, True])
-def test_UNATTENDED_BYPASS_IS_NOT_INHERITED_from_the_operators_approval(
+def test_UNATTENDED_BYPASS_comes_from_the_operators_SETTING_not_the_approval(
     store, monkeypatch, granted
 ):
-    """An operator approving a PLAN approved the work, not the removal of every tool prompt from
-    an agent nobody is watching. Since #1902 a mission launches only API sessions, and #1215's
-    `agent_defaults.bypass` grant never reaches one (#1613 D8): whichever way it is set, the launch
-    is asked for no bypass and the timeline says "permission bypass off"."""
+    """Approving a PLAN approves the work. Whether its agents skip permission prompts is the
+    operator's own setting (#3022), and the timeline says which."""
     from agent_sessions import mission_dispatch, prefs
 
     prefs.set_agent_defaults({"bypass": granted})
@@ -489,9 +487,9 @@ def test_UNATTENDED_BYPASS_IS_NOT_INHERITED_from_the_operators_approval(
 
     monkeypatch.setattr(mission_structured, "dispatch", fake)
     asyncio.run(mission_dispatch.run(mid, claimed, registry=object()))
-    assert len(got) == 1 and "bypass" not in got[0]
+    assert len(got) == 1 and got[0].get("bypass", False) is granted
     texts = [str(e.get("text") or "") for e in missions.get_mission(mid)["events"]]
-    assert any("permission bypass off" in t for t in texts), texts
+    assert any(f"permission bypass {'on' if granted else 'off'}" in t for t in texts), texts
 
 
 def test_a_session_that_could_not_be_ADOPTED_is_not_reported_as_running(store, monkeypatch):

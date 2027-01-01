@@ -93,11 +93,20 @@ A legacy plan that still names a terminal agent is refused when you press **Begi
 
 ### Permission bypass
 
-A mission's agents never skip tool prompts, whatever **Permission bypass for new sessions and
-missions** says in **Settings › Agents › Defaults**. That default still applies to sessions you
-start yourself. When a mission's agent asks before using a tool, the mission shows one card for the
-session, and you decide each request in the session's own pane. The timeline records "permission
-bypass off" for every launch.
+A mission's agents follow **Permission bypass for new sessions and missions** in **Settings ›
+Agents › Defaults**. A project with its own setting uses that instead. It is on until you turn it
+off, so by default a mission's agents don't stop to ask before using a tool.
+
+- With it on, nothing stops an agent before it deletes, sends or spends something with its tools.
+  Turn it off for a project where you want to decide those yourself.
+- The setting is read when each agent starts. Changing it doesn't reach agents already running;
+  you can switch one of those in its own session.
+- With it off, the mission shows one card for a session that asks, and you decide each request in
+  the session's own pane.
+- An agent that can't skip permission prompts asks, whatever the setting says.
+- A mission an automation started always asks.
+
+The timeline records "permission bypass on" or "permission bypass off" for every launch.
 
 ## Adopting a session you already started
 
@@ -216,7 +225,7 @@ project's folder.
   list only. **Hide flow** puts the picture away until you leave the page.
 - **Start step** starts a step that is ready, when every step before it is done. The card sends
   the plan revision and the folder it showed; if either moved, nothing starts and you read it
-  again. No permission bypass applies: every tool request still asks you.
+  again. Its agent follows your [permission setting](#permission-bypass).
 - **Two steps run at once** in a mission unless you change **Mission steps at once** in
   [Settings → Resources](/guide/settings). Each is a session and counts toward the session limit.
   Two steps that share a folder never run at the same time, even in different missions.

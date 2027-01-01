@@ -1322,12 +1322,11 @@ def real_dispatch(real_project, monkeypatch):
     return {"seen": seen, "md": mission_dispatch, "hooks": hooks, "cwds": cwds}
 
 
-def test_the_manual_route_reaches_the_same_launcher_and_never_bypasses_either(
+def test_the_manual_route_reaches_the_same_launcher_and_follows_the_setting(
     real_dispatch, real_project
 ):
-    """The manual (legacy plan) route, with no ceiling and the grant on, DOES reach the launcher,
-    and since #1902 it launches without bypass: a mission's API session never skips permissions
-    (#1613 D8)."""
+    """The manual (legacy plan) route has no ceiling, so with the setting on its agent skips
+    permission prompts (#3022): the automated run's `False` above is the ceiling at work."""
     from agent_sessions.routes import missions as mroutes
 
     prefs.set_agent_defaults({"bypass": True})
@@ -1343,7 +1342,7 @@ def test_the_manual_route_reaches_the_same_launcher_and_never_bypasses_either(
     }
     resp = asyncio.run(mroutes.dispatch_approved(row["id"], body, registry=object()))
     assert resp.status_code == 200, resp.body
-    assert real_dispatch["seen"] == [False]
+    assert real_dispatch["seen"] == [True]
 
 
 # ---- review round 1: widening covers every field ------------------------------------------------

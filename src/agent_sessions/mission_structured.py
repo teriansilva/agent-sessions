@@ -25,12 +25,12 @@ itself.
 * HQ's session cards (#2014) use it too: `hq_start` (a create and one ATTENDED guarded first turn,
   ids from the proposal, `hq_ids`, binding `ask:<proposal id>`).
 
-No permission bypass on this path (#1613 D8): creates pass `bypass=False`, and #1897 also refuses
-guarded work in a session that skips permissions. The one exception is an automation the operator
-approved WITH "skip permission prompts" (#2405): `automation_start` switches its session through
-the operator's own `enable_bypass` path before the brief, under a guard marked `consented_bypass`.
-The other is ATTENDED (#2351): an HQ card the operator confirmed with bypass on, switched the same
-way (`hq_start`), its create and first turn under the attended guard.
+Permission prompts: every create passes `bypass=False`, and #1897 refuses guarded work in a session
+that skips them. A launch the operator decided should skip is switched through their own
+`enable_bypass` path before the brief: a mission's agent when their permission setting says so
+(#3022, `dispatch(bypass=True)`), an automation they approved WITH "skip permission prompts"
+(#2405, `automation_start`), both under a guard marked `consented_bypass`, and an HQ card they
+confirmed with it on (#2351, `hq_start`), under the attended guard.
 """
 
 from __future__ import annotations
@@ -120,14 +120,29 @@ async def _in_process_only():
     yield  # pragma: no cover
 
 
-def guard(mission_id: str, key: str, check: Callable[[], tuple[bool, str]]) -> ExecutionGuard:
+def guard(
+    mission_id: str,
+    key: str,
+    check: Callable[[], tuple[bool, str]],
+    *,
+    consented_bypass: bool = False,
+) -> ExecutionGuard:
     """The #1897 guard for a mission's turn into ``key``. ``check`` runs INSIDE the write fence
-    (`session_input.admit_native`) and must not take `session_input._lock` itself."""
+    (`session_input.admit_native`) and must not take `session_input._lock` itself.
+    ``consented_bypass`` (#3022): the operator's setting starts this mission's agents skipping
+    permission prompts, so the brief may go into such a session."""
     return ExecutionGuard(
         f"mission:{mission_id}",
         _in_process_only,
         admit=lambda: session_input.admit_native(key, check),
+        consented_bypass=consented_bypass is True,
     )
+
+
+def mission_bypass_op(plan_id: str) -> str:
+    """The permission-change operation id of one dispatch attempt (#3022), derived like its session
+    and brief ids, so a repeat replays the switch."""
+    return str(uuid.uuid5(MISSION_NAMESPACE, f"{plan_id}:bypass"))
 
 
 async def _nothing_runs(key: str) -> bool:
@@ -172,6 +187,7 @@ async def dispatch(
     effort: str | None = None,
     specialist: tuple[str, int] | None = None,
     step: tuple[str, int] | None = None,
+    bypass: bool = False,
 ) -> headless_dispatch.Dispatch:
     """Launch a mission's API session and hand it its brief. The structured twin of
     `headless_dispatch.dispatch`: it raises `DispatchError` only when nothing was attempted, and
@@ -182,7 +198,10 @@ async def dispatch(
 
     A step launch (#1581) also names its ``specialist`` ``(id, version)`` and ``effort`` (the
     create reserves the specialist's capacity per generation, #1693 S4b) and its ``step``
-    ``(step_id, episode)``, which rides on the brief turn's correlation."""
+    ``(step_id, episode)``, which rides on the brief turn's correlation.
+
+    ``bypass`` (#3022): the operator's setting, resolved by `mission_dispatch.bypass_for`. The
+    create still asks; the session is switched before its brief, after ``authorize`` once more."""
     prov = engines.get(engine)
     if prov is None:
         raise headless_dispatch.DispatchError(f"{engine!r} is not an available agent")
@@ -215,7 +234,7 @@ async def dispatch(
         why = authorize(session_input.policy_fingerprint())
         return why is None, why or ""
 
-    mission_guard = guard(mission_id, key, check)
+    mission_guard = guard(mission_id, key, check, consented_bypass=bypass is True)
     try:
         on_key(key)  # the record is ahead of the session, never behind it
     except missions.MissionError as exc:
@@ -235,6 +254,8 @@ async def dispatch(
         # The mission's shelf tool on the first generation (#1900): the session joins the
         # roster only once it runs, and the broker re-checks membership on every add.
         shelf_mission=mission_id,
+        bypass_op=mission_bypass_op(plan_id) if bypass is True else None,
+        bypass_actor=f"mission:{mission_id}",
     )
 
 
@@ -855,7 +876,8 @@ async def send(  # noqa: PLR0913 — every argument is part of one delivery's id
     ``(ledger_state, detail)`` in the actuator's vocabulary; never raises.
 
     ``attended`` (#2008): the operator is behind this send — their tap, or HQ in a turn they
-    started. Only then may it go into a session that skips permission prompts; the ledger's
+    started. Such a send may go into a session that skips permission prompts, and so may any send
+    of a mission to its own agents, which skip by the operator's setting (#3022); the ledger's
     detail then says so. Nothing else about the send changes: the same precondition, the same
     final guard in the fence, the same re-check at the worker's claim.
 
@@ -930,6 +952,10 @@ async def send(  # noqa: PLR0913 — every argument is part of one delivery's id
             _in_process_only,
             admit=lambda: session_input.admit_native(key, fenced_check),
             attended=attended is True,
+            # A mission's session skips prompts only by the operator's setting or their own switch
+            # in it (#3022), so the mission's own turns go on there. Session assistance, whose
+            # sessions no mission holds, still needs the operator behind the send.
+            consented_bypass=bool(mission_id),
         )
         operation_id = action_operation_id(action_id)
     except Exception as exc:  # noqa: BLE001

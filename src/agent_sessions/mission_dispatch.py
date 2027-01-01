@@ -41,10 +41,35 @@ from . import (
     headless_dispatch,
     lineage,
     missions,
+    prefs,
     session_input,
 )
 
 log = logging.getLogger(__name__)
+
+
+def bypass_for(mission_id: str, project_id: object, engine: str) -> bool:
+    """Whether a mission's agent on ``engine`` starts skipping permission prompts (#3022): the
+    operator's own setting, the project's when it has one, else the default for new sessions AND
+    missions (`agent_defaults.bypass`). Nobody confirms each launch, so every reading fails closed:
+    a setting that can't be read is not a grant. An agent that can't skip asks, and so does every
+    agent of a mission an automation started: the automation's consent says they never skip.
+    Blocking."""
+    from . import ask_proposals, automations_store, projects
+
+    try:
+        if not ask_proposals.can_bypass(engine) or missions.sortie(mission_id) is not None:
+            return False
+        if automations_store.started_mission(mission_id) is not False:
+            return False
+        if project_id:
+            own = projects.bypass_grant(str(project_id))
+            if own is not None:
+                return own
+    except Exception:  # noqa: BLE001 — an unreadable authority record is not a grant
+        log.warning("mission %s: its permission setting could not be read", mission_id)
+        return False
+    return prefs.unattended_bypass_granted()
 
 
 def posture_phrase(bypass: bool) -> str:
@@ -514,11 +539,11 @@ async def run(
         state = str((landed or {}).get("state") or "planned")
         return {"state": state, "outcome": "refused", "reason": why, "session_key": None}
     epoch = session_input.policy_fingerprint() if policy_epoch is None else policy_epoch
-    # NO PERMISSION BYPASS (#1613 D8): a mission's session is an API session (above), and #1215's
-    # grant never applies to one. `bypass_ceiling` is still accepted from callers (an automation
-    # passes its bypass-off ceiling, #1201); it can only lower what is already off.
-    del bypass_ceiling
-    bypass = False
+    # THE OPERATOR'S PERMISSION SETTING (#3022, replacing #1613 D8), read at every launch and again
+    # in the fence below. `bypass_ceiling` only lowers it: an automation passes `False` (#1201).
+    bypass = bypass_ceiling is not False and await asyncio.to_thread(
+        bypass_for, mission_id, plan.get("project_id"), engine
+    )
 
     def authorize(observed: str | None) -> str | None:
         # Under the fence, immediately before the spawn. The comparand is a digest of the POLICY
@@ -568,6 +593,13 @@ async def run(
                     "this dispatch was superseded while the launch was being authorised, "
                     "so nothing was started"
                 )
+        # …AND THE PERMISSION SETTING (#3022): switched off while this launch waited, it starts
+        # nothing. Switched on meanwhile, the session just asks; the next launch follows it.
+        if bypass and not bypass_for(mission_id, plan.get("project_id"), engine):
+            return (
+                "your setting for permission prompts changed while this launch was being "
+                "authorised, so nothing was started"
+            )
         # …AND THE CALLER'S OWN AUTHORITY, under the same fence (#1201): an automation re-reads its
         # consent here, so a disable that lands while the launch waits for the fence stops it.
         if extra_authorize is not None:
@@ -627,9 +659,8 @@ async def run(
 
     # AN API CLIENT IS DISPATCHED STRUCTURED (#1898): a create and one guarded brief turn through
     # `mission_structured`, never dtach or a seed, and it is the only kind left (#1902). Its
-    # posture is fixed BEFORE anything reads it: #1215's grant never applies to a mission's API
-    # session (#1613 D8), so `authorize` has no grant check and the timeline records "bypass
-    # off", which is what the session runs with. The session gets the mission's shelf from its
+    # posture was read above, before anything uses it, so the timeline records what the session
+    # runs with. The session gets the mission's shelf from its
     # first worker generation (#1900), and an optional model (#1189) is the client's own.
     try:
         run = plan.get("run") if isinstance(plan.get("run"), dict) else None
@@ -645,6 +676,8 @@ async def run(
             effort=plan.get("effort"),
             specialist=plan.get("specialist"),
             step=None if run is None else (run["step_id"], run["episode"]),
+            # Sent only when on, so every other launch is the call it always was.
+            **({"bypass": True} if bypass else {}),
         )
     except headless_dispatch.DispatchError as e:
         # Could not be ATTEMPTED — an ineligible engine, a brief the sanitiser refused. Nothing

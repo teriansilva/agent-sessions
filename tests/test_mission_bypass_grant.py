@@ -1,18 +1,18 @@
-"""Mission launches never bypass permissions, whatever the operator's grant (#1902, #1613 D8).
+"""Mission launches follow the operator's permission setting (#3022, replacing #1613 D8).
 
-`agent_defaults.bypass` is the operator's permission-bypass grant (#1215). It used to reach mission
-launches, which ran on terminal clients. Since #1902 a mission launches only API sessions
-(`mission_dispatch.run` → `mission_structured.dispatch`), and the grant never reaches one: a
-dispatch and a spawn are asked for no bypass, and the settlement records "permission bypass off".
-The grant itself is still stored and read strictly (`prefs.unattended_bypass_granted`, reported to
-Ask HQ); its storage rules are pinned below. Fakes stand at the structured door. Nothing here
-spawns a process.
+`agent_defaults.bypass` is the operator's grant for new sessions AND missions (#1215); a project may
+set its own. `mission_dispatch.run` reads it at every launch and again inside the fence, an agent
+that can't skip asks, and a mission an automation started always asks. Reads fail closed. Fakes
+stand at the structured door (`test_mission_structured_dispatch.py` runs a real session). Nothing
+here spawns a process.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import os
+import sqlite3
 import subprocess
 import sys
 import textwrap
@@ -21,12 +21,15 @@ import time
 import pytest
 
 from agent_sessions import (
+    ask_proposals,
+    automations_store,
     handoff,
     headless_dispatch,
     mission_dispatch,
     mission_structured,
     missions,
     prefs,
+    projects,
     session_input,
 )
 
@@ -95,49 +98,222 @@ def _settlement(mid) -> dict:
     raise AssertionError("no settlement event")
 
 
-def _assert_not_bypassed(seen, mid):
-    assert "bypass" not in seen["kw"], "a mission's API session is never asked to bypass"
+def _assert_posture(seen, mid, bypass: bool):
+    assert seen["kw"].get("bypass", False) is bypass
     ev = _settlement(mid)
-    assert ev["meta"]["bypass"] is False
-    assert "permission bypass off" in ev["meta"]["detail"]
+    assert ev["meta"]["bypass"] is bypass
+    assert f"permission bypass {'on' if bypass else 'off'}" in ev["meta"]["detail"]
 
 
-@pytest.mark.parametrize("grant", [None, True, False], ids=["default", "granted", "withheld"])
-def test_no_grant_reaches_a_mission_launch(store, monkeypatch, grant):
-    """Red against the old launch, which read the grant (default on) and launched bypassed."""
+@pytest.mark.parametrize(
+    "grant,expected",
+    [(None, True), (True, True), (False, False)],
+    ids=["default", "granted", "withheld"],
+)
+def test_a_mission_launch_follows_the_operators_setting(store, monkeypatch, grant, expected):
     if grant is not None:
         prefs.set_agent_defaults({"bypass": grant})
     seen = _launcher(monkeypatch)
     mid, claimed = _claimed()
     out = _run(mid, claimed)
     assert out["outcome"] == "started", out
-    assert _settlement(mid)["meta"]["to"] == "running"
-    _assert_not_bypassed(seen, mid)
+    _assert_posture(seen, mid, expected)
 
 
-@pytest.mark.parametrize("ceiling", [True, False, None])
-def test_a_caller_ceiling_changes_nothing(store, monkeypatch, ceiling):
-    """An automation still passes its bypass-off ceiling (#1201); an affirmative one cannot grant
-    what a mission launch never has."""
+@pytest.mark.parametrize("own", [True, False])
+def test_the_projects_own_setting_wins(store, monkeypatch, own):
+    prefs.set_agent_defaults({"bypass": not own})
+    _project_store(monkeypatch, store, {"prj_a": {"launch_defaults": {"bypass": own}}})
+    seen = _launcher(monkeypatch)
+    mid, claimed = _claimed()
+    _run(mid, claimed)
+    _assert_posture(seen, mid, own)
+
+
+def _project_store(monkeypatch, tmp, entries):
+    """The mission's project store: ``entries``, or a literal document when it is a string."""
+    path = tmp / "projects.json"
+    path.write_text(entries if isinstance(entries, str) else json.dumps({"projects": entries}))
+    monkeypatch.setenv("AGENT_SESSIONS_PROJECTS", str(path))
+    return path
+
+
+@pytest.mark.parametrize(
+    "entries",
+    [
+        {"prj_a": {"launch_defaults": {"bypass": "no"}}},
+        {"prj_a": {"launch_defaults": {"bypass": 1}}},
+        {"prj_a": {"launch_defaults": {"bypass": None}}},
+        {"prj_a": {"launch_defaults": None}},
+        {"prj_a": {"launch_defaults": [False]}},
+        {"prj_a": "gone"},
+        "{not json",
+        "",
+        "[]",
+        '{"projects": []}',
+    ],
+)
+def test_an_unreadable_project_setting_never_inherits_the_default(store, monkeypatch, entries):
+    """#3024 review: a damaged project setting is not an absent one, so the agent asks."""
+    prefs.set_agent_defaults({"bypass": True})
+    _project_store(monkeypatch, store, entries)
+    seen = _launcher(monkeypatch)
+    mid, claimed = _claimed()
+    _run(mid, claimed)
+    _assert_posture(seen, mid, False)
+
+
+@pytest.mark.parametrize(
+    "entries",
+    ["{}", {}, {"prj_a": {"name": "A"}}, {"prj_a": {"launch_defaults": {"engine": ENGINE}}}],
+)
+@pytest.mark.parametrize("default", [True, False])
+def test_a_project_without_a_setting_inherits_the_default(store, monkeypatch, entries, default):
+    prefs.set_agent_defaults({"bypass": default})
+    _project_store(monkeypatch, store, entries)
+    mid, _claim = _claimed()
+    assert mission_dispatch.bypass_for(mid, "prj_a", ENGINE) is default
+
+
+def test_a_project_store_read_while_it_is_rewritten_is_read_again(store, monkeypatch):
+    path = _project_store(monkeypatch, store, "")
+    whole = json.dumps({"projects": {"prj_a": {"launch_defaults": {"bypass": True}}}})
+    monkeypatch.setattr(projects.time, "sleep", lambda _s: path.write_text(whole))
+    assert projects.bypass_grant("prj_a") is True
+
+
+def test_a_projects_permission_change_commits_inside_the_launch_fence(store, monkeypatch):
+    """The same ordering as the operator's default, and only for that field."""
+    monkeypatch.setenv("AGENT_SESSIONS_PROJECTS", str(store / "projects.json"))
+    pid = projects.create("A").id
+    epoch = session_input.current_policy_epoch("mission")
+
+    def moved(**kw) -> bool:
+        nonlocal epoch
+        before, _ = epoch, projects.update(pid, **kw)
+        epoch = session_input.current_policy_epoch("mission")
+        return epoch != before
+
+    assert moved(launch_defaults={"bypass": False})
+    assert not moved(launch_defaults={"bypass": False})
+    assert not moved(name="B")
+    assert moved(launch_defaults={"bypass": True})
+    assert moved(launch_defaults={})
+    assert not moved(launch_defaults={})
+    assert moved(launch_defaults={"bypass": True})
+    projects.delete(pid)
+    assert session_input.current_policy_epoch("mission") == epoch + 1
+
+
+def test_a_busy_fence_saves_no_project_permission_change(store, monkeypatch):
+    monkeypatch.setenv("AGENT_SESSIONS_PROJECTS", str(store / "projects.json"))
+    pid = projects.create("A", launch_defaults={"bypass": True}).id
+
+    def busy(scope=None):
+        raise session_input.AuthorityFenceBusy("busy")
+
+    monkeypatch.setattr(session_input, "policy_transaction", busy)
+    with pytest.raises(session_input.AuthorityFenceBusy):
+        projects.update(pid, launch_defaults={"bypass": False})
+    with pytest.raises(session_input.AuthorityFenceBusy):
+        projects.delete(pid)
+    assert projects.bypass_grant(pid) is True
+
+
+def test_a_project_switched_to_asking_mid_launch_starts_nothing(store, monkeypatch):
+    path = _project_store(monkeypatch, store, {"prj_a": {"launch_defaults": {"bypass": True}}})
+    seen = _launcher(
+        monkeypatch,
+        before_authorize=lambda: projects.update(
+            "prj_a", launch_defaults={"bypass": False}, path=path
+        ),
+    )
+    mid, claimed = _claimed()
+    assert _run(mid, claimed)["outcome"] == "refused"
+    assert "permission prompts changed" in seen["refusal"]
+
+
+@pytest.mark.parametrize("ceiling,expected", [(True, True), (False, False), (None, True)])
+def test_a_caller_ceiling_only_lowers(store, monkeypatch, ceiling, expected):
+    """An automation passes its bypass-off ceiling (#1201)."""
     prefs.set_agent_defaults({"bypass": True})
     seen = _launcher(monkeypatch)
     mid, claimed = _claimed()
     assert _run(mid, claimed, bypass_ceiling=ceiling)["outcome"] == "started"
-    _assert_not_bypassed(seen, mid)
+    _assert_posture(seen, mid, expected)
 
 
-@pytest.mark.parametrize("flip", [False, True], ids=["revoked", "granted"])
-def test_a_grant_change_mid_launch_neither_refuses_nor_bypasses(store, monkeypatch, flip):
-    """The grant is not part of a mission launch's authority any more, so changing it inside the
-    window refuses nothing and starts nothing bypassed."""
-    prefs.set_agent_defaults({"bypass": not flip})
+def test_a_ceiling_never_raises_a_setting_that_is_off(store, monkeypatch):
+    prefs.set_agent_defaults({"bypass": False})
+    seen = _launcher(monkeypatch)
+    mid, claimed = _claimed()
+    _run(mid, claimed, bypass_ceiling=True)
+    _assert_posture(seen, mid, False)
+
+
+def test_an_agent_that_cannot_skip_asks(store, monkeypatch):
+    monkeypatch.setattr(ask_proposals, "can_bypass", lambda _engine: False)
+    seen = _launcher(monkeypatch)
+    mid, claimed = _claimed()
+    assert _run(mid, claimed)["outcome"] == "started"
+    _assert_posture(seen, mid, False)
+
+
+@pytest.mark.parametrize("by", ["sortie", "origin", "origin-unreadable"])
+def test_a_mission_an_automation_started_always_asks(store, monkeypatch, by):
+    """Its consent says its agents never skip, so no launch of it does, ceiling or not."""
+    prefs.set_agent_defaults({"bypass": True})
+    mid, claimed = _claimed()
+    if by == "sortie":
+        missions.record_sortie(mid, automation_id="a1", run_id="r1", item="i", start="approval")
+    elif by == "origin":
+        db = store / "automations.db"
+        con = sqlite3.connect(db)
+        con.execute("CREATE TABLE automation_origins (key TEXT, kind TEXT, automation_id TEXT)")
+        con.execute(
+            "INSERT INTO automation_origins VALUES (?, 'mission', 'a1')", (f"mission:{mid}",)
+        )
+        con.commit()
+        con.close()
+        monkeypatch.setattr(automations_store, "db_path", lambda: db)
+        assert automations_store.started_mission("another") is False
+    else:
+        db = store / "automations.db"
+        db.write_text("not a database at all, and long enough to be read as one" * 40)
+        monkeypatch.setattr(automations_store, "db_path", lambda: db)
+        assert automations_store.started_mission(mid) is None
+    seen = _launcher(monkeypatch)
+    _run(mid, claimed)
+    _assert_posture(seen, mid, False)
+
+
+def test_a_setting_switched_off_mid_launch_starts_nothing(store, monkeypatch):
+    prefs.set_agent_defaults({"bypass": True})
     seen = _launcher(
-        monkeypatch, before_authorize=lambda: prefs.set_agent_defaults({"bypass": flip})
+        monkeypatch, before_authorize=lambda: prefs.set_agent_defaults({"bypass": False})
     )
     mid, claimed = _claimed()
     out = _run(mid, claimed)
-    assert seen["refusal"] is None and out["outcome"] == "started", out
-    _assert_not_bypassed(seen, mid)
+    assert out["outcome"] != "started" and seen["refusal"]
+    assert missions.get_mission(mid)["state"] == "planned"
+
+
+def test_a_setting_switched_on_mid_launch_is_not_picked_up(store, monkeypatch):
+    prefs.set_agent_defaults({"bypass": False})
+    seen = _launcher(
+        monkeypatch, before_authorize=lambda: prefs.set_agent_defaults({"bypass": True})
+    )
+    mid, claimed = _claimed()
+    assert _run(mid, claimed)["outcome"] == "started"
+    _assert_posture(seen, mid, False)
+
+
+def test_an_unreadable_setting_launches_an_agent_that_asks(store, monkeypatch):
+    (store / "prefs.json").write_text('{"agent_defaults": {"bypass": "yes"}}')
+    seen = _launcher(monkeypatch)
+    mid, claimed = _claimed()
+    _run(mid, claimed)
+    _assert_posture(seen, mid, False)
 
 
 def test_an_unreadable_grant_is_no_grant(store, monkeypatch):
@@ -167,7 +343,7 @@ def test_an_unreadable_grant_is_no_grant(store, monkeypatch):
     assert prefs.unattended_bypass_granted() is False
 
 
-def test_a_spawn_never_bypasses_either(store, monkeypatch):
+def test_a_spawn_follows_it_too(store, monkeypatch):
     """A sub-agent spawn runs through `mission_dispatch.run` too, for a spawn claim."""
     _launcher(monkeypatch)
     mid, claimed = _claimed()
@@ -179,7 +355,7 @@ def test_a_spawn_never_bypasses_either(store, monkeypatch):
     child = f"{ENGINE}:22222222-3333-4444-5555-666666666666"
     seen = _launcher(monkeypatch, key=child)
     _run(mid, spawn)
-    _assert_not_bypassed(seen, mid)
+    assert seen["kw"]["bypass"] is True
 
 
 def test_a_bypass_change_commits_inside_the_launch_fence(store):
@@ -247,8 +423,7 @@ def test_an_engine_only_save_keeps_an_absent_grant_absent(store, stored, patch):
 
 def test_the_strict_grant_never_reads_a_malformed_value_as_granted(store):
     """The strict reading (`prefs.unattended_bypass_granted`, reported to Ask HQ) never takes the
-    form's lenient default over a malformed value. `/api/config`'s `mission_bypass` no longer reads
-    it at all: it is always `False` (#1902, `test_mission_console_cutoff.py`)."""
+    form's lenient default over a malformed value."""
     (store / "prefs.json").write_text('{"agent_defaults": {"bypass": "yes"}}')
     assert prefs.get_agent_defaults()["bypass"] is True
     assert prefs.unattended_bypass_granted() is False

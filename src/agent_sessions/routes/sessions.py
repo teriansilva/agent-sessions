@@ -49,6 +49,7 @@ from .. import (
     session_archive,
     session_capacity,
     session_clusters,
+    session_input,
     shares,
     transcript,
     transcript_owner,
@@ -2275,6 +2276,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
                     expect_color=payload.get("if_color"),
                 )
             )
+        except session_input.AuthorityFenceBusy:
+            # Its permission setting commits inside the launch fence (#3022); nothing was saved.
+            raise api_error(503, "errors.system.fenceBusy") from None
         except projects.ProjectError as e:
             raise from_exception(e.status, e) from None
         return JSONResponse(p.as_dict())
@@ -2456,6 +2460,8 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         try:
             # OFF THE LOOP (#974): the project store's flock may be held by a plan write.
             await asyncio.to_thread(lambda: projects.delete(pid))
+        except session_input.AuthorityFenceBusy:
+            raise api_error(503, "errors.system.fenceBusy") from None
         except projects.ProjectError as e:
             raise from_exception(e.status, e) from None
         return JSONResponse({"deleted": True, "id": pid})

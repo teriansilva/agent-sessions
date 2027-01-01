@@ -309,11 +309,19 @@ API_GUARDED_PERMISSIONS: list[dict[str, str]] = [
     _rule("*", "*", "ask"),
     _rule("subagent", "*", "deny"),
 ]
+#: The operator's own "Skip permission prompts" (#1339, #2108): nothing asks. A subagent stays
+#: refused for another reason than above: 2.x runs every one in the BACKGROUND, past the turn that
+#: started it, and ACP never says when it ends (measured on 2.5.1), so its result would reach no
+#: turn and be shown nowhere while the session reads idle. The agent does that work itself.
+API_BYPASS_PERMISSIONS: list[dict[str, str]] = [
+    _rule("*", "*", "allow"),
+    _rule("subagent", "*", "deny"),
+]
 
 
 def api_config_content(agent: str, *, bypass: bool = False) -> str:
     """`OPENCODE_CONFIG_CONTENT` for an `opencode2-api` worker's child: BattleLab's own guarded
-    agent (guarded only until #2108's approval: a bypass request is refused), named per generation
+    or, on the operator's choice, skip-prompts agent (#2108), named per generation
     (`opencode.mint_api_agent`), made the default and pinned by the worker after every
     `session/new`/`session/load`. Built by the same helper as the unattended launch's agent.
     The app's own `OPENCODE_CONFIG_CONTENT` is not merged in: the worker's environment is
@@ -321,11 +329,13 @@ def api_config_content(agent: str, *, bypass: bool = False) -> str:
     (loopback, random port, its own password)."""
     if not isinstance(agent, str) or not _API_AGENT_RE.match(agent):
         raise ValueError("malformed API agent name")
-    if bypass is not False:
-        # Guarded only (#2108): an allow-all agent is a new blanket grant that waits for the
-        # operator's own approval. `kinds.API_BYPASS_KINDS` already refuses it at create; this is
-        # the second fence, so no path can build one.
-        raise ValueError("opencode2-api runs guarded only; skip permission prompts is not enabled")
+    if bypass is True:
+        return _agent_config(
+            None,
+            agent,
+            API_BYPASS_PERMISSIONS,
+            brand.named("{product} API client: skip permission prompts"),
+        )
     return _agent_config(
         None,
         agent,

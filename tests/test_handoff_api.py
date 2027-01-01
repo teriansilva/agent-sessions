@@ -462,7 +462,11 @@ def test_readiness_is_checked_again_at_commit(auth_cfg, fake_jsonl, ready_api, r
     assert rt.creates == []
 
 
-def test_skip_is_refused_for_a_client_that_cannot_map_it(auth_cfg, fake_jsonl, ready_api, rt):
+def test_skip_is_refused_for_a_client_that_cannot_map_it(
+    auth_cfg, fake_jsonl, ready_api, rt, monkeypatch
+):
+    kept = kinds.API_BYPASS_KINDS - {"opencode2-acp"}
+    monkeypatch.setattr(kinds, "API_BYPASS_KINDS", kept)
     c = _client(auth_cfg)
     csrf = _login(c, auth_cfg)
     handle = _prepare(c, csrf, auth_cfg, "opencode2-api")

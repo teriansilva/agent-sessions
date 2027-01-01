@@ -5176,6 +5176,24 @@ def session_mission(session_key: str, *, path: Path | None = None) -> str | None
         con.close()
 
 
+def launching_mission(session_key: str, *, path: Path | None = None) -> str | None:
+    """The mission a dispatch or spawn is launching this session for, before it is on the roster
+    (#3022): the launch record carries the key from before the first worker until it settles. A
+    session switched to skip prompts gets a second worker inside that window."""
+    con = _ready(path)
+    try:
+        row = con.execute(
+            "SELECT d.mission_id FROM mission_dispatches d JOIN missions m ON m.id=d.mission_id "
+            "WHERE d.session_key=? AND m.state='dispatching' "
+            "UNION SELECT mission_id FROM mission_spawns "
+            "WHERE session_key=? AND state='launching' LIMIT 1",
+            (session_key, session_key),
+        ).fetchone()
+        return None if row is None else str(row["mission_id"])
+    finally:
+        con.close()
+
+
 def automation_ownership(session_key: str, *, path: Path | None = None) -> dict:
     """One canonical runtime, holding mission and durable generation; ambiguity raises."""
     return automation_ownerships([session_key], path=path)[session_key]

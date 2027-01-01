@@ -177,7 +177,7 @@
   "orch.yoloSession": "Selbst bei <0>YOLO</0> tippt HQ nur Text, <1>den du geschrieben hast</1>: deinen Standard-Anstoß unten. Die KI entscheidet, wann sie ihn sendet. Eine Option zu wählen wartet auf deine Freigabe. Eine Frage zu beantworten oder eine neue Sitzung zu starten wartet immer auf deine Freigabe.",
   "orch.yoloMission": "Selbst bei <0>YOLO</0> tippt HQ nur Text, <1>den du geschrieben hast</1>: die Vorgabe eines Ziels, ergänzt um Fakten, die HQ selbst geprüft hat, oder deinen Standard-Anstoß unten. Die KI entscheidet, wann sie ihn sendet. Eine Option zu wählen wartet auf deine Freigabe, außer eine Mission erlaubt HQ, die Menüs ihrer Sitzungen zu beantworten (pro Mission einstellbar, unter „Nachverfolgung“). Eine Frage zu beantworten oder eine neue Sitzung zu starten wartet immer auf deine Freigabe.",
   "orch.yoloException": "<0>Eine Ausnahme, die du eingeschaltet hast:</0> Eine von der KI geschriebene Vorgabe, die das Modell mit {confidence} oder höher bewertet, wird von selbst gesendet, ohne dass sie vorher jemand liest.",
-  "orch.missionBypass": "Missions-Agenten überspringen nie Tool-Abfragen. Die Agenten-Voreinstellung für Sitzungen, die du startest, erlaubt Missionen kein Umgehen von Berechtigungen.",
+  "orch.missionBypass": "Missions-Agenten folgen deiner Berechtigungseinstellung für neue Sitzungen und Missionen oder der des Projekts. Missionen, die eine Automation startet, fragen immer nach.",
   "orch.confidence": "Handeln ab Sicherheit",
   "orch.confidenceHint": "Darunter fragt HQ dich, statt zu handeln. Unsicher heißt fragen – nie raten.",
   "orch.judge": "Ziel als erfüllt bewerten ab",

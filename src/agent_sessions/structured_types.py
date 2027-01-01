@@ -38,14 +38,15 @@ class ExecutionGuard:
     #: know it (`actuator.deliver`), never read from a request or a stored record. It changes one
     #: thing: such a turn may go into a session that skips permission prompts, as the operator's
     #: typed message may. Unattended work — a mission, an automation, the supervisor — never
-    #: carries it, and is refused there as before (#1897, #1613 D8).
+    #: carries it, and is refused there unless ``consented_bypass`` (#1897).
     attended: bool = False
     #: The operator APPROVED this unattended automation to skip permission prompts: the
     #: automation's consent receipt records ``bypass`` (#2405). Set only by
     #: `mission_structured.automation_guard`, from the stored, consented action, and by
     #: `rooms._guard` for a paired person's message to a bot the operator let answer everyone;
-    #: never from a request. It changes the same one thing ``attended`` does, for those turns
-    #: only; a mission or the supervisor never carries it.
+    #: never from a request. A mission's turns into its own sessions carry it too (#3022): those
+    #: skip only by the operator's setting, or their own switch in the session. It changes the same
+    #: one thing ``attended`` does, for those turns only; session assistance never carries it.
     consented_bypass: bool = False
 
     def __post_init__(self) -> None:

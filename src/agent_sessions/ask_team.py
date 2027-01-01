@@ -2,7 +2,7 @@
 
 HQ reads a mission's team (`read_plan`) and the server's lists for one step (`read_pool`), and
 proposes `assemble`, `assign`, `set_override` or `clear_override`. Its writes are operator
-approvals (D8: no bypass on the planner):
+approvals (no bypass on the planner):
 
 * **Checked when staged.** Every proposal runs the very same `mission_team.apply_op` against the
   plan revision HQ read, before any card exists. A proposal that fails `qualify()` (the Sonnet

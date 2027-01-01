@@ -25,7 +25,8 @@ The order, and why each step is where it is:
    asked INSIDE the write fence before the create and before the brief, so a plan edit, a Stop or
    a revoked approval after the claim refuses the effect.
 
-A step session is created with no permission bypass (#1613 D8), from its specialist version
+A step session skips permission prompts only when the operator's setting says so
+(`mission_dispatch.bypass_for`, #3022). It is created from its specialist version
 (engine, model, effort and skills, with the capacity reserved per worker generation, #1693 S4b).
 Read `docs/invariants/mission-steps.md` before changing this module.
 """

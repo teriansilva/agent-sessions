@@ -25,6 +25,7 @@ from agent_sessions import (
     mission_targets,
     missions,
     prefs,
+    projects,
     session_input,
 )
 from agent_sessions import structured_runtime as runtime
@@ -160,11 +161,12 @@ def test_no_mission_module_reaches_the_facade_but_through_mission_structured():
 # --- end to end ------------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("skips", [False, True], ids=["asks", "skips"])
 @pytest.mark.anyio
 async def test_a_mission_dispatches_one_api_session_and_one_fenced_brief(
-    store, ready, project, monkeypatch
+    store, ready, project, skips
 ):
-    monkeypatch.setattr(prefs, "unattended_bypass_granted", lambda: True)  # #1215 grant ON
+    prefs.set_agent_defaults({"bypass": skips})
     mid, claimed = _claimed(project, brief="look at the logs")
     result = await _run(mid, claimed)
     session_id, brief_id = mission_structured.ids(claimed["plan_id"])
@@ -173,7 +175,7 @@ async def test_a_mission_dispatches_one_api_session_and_one_fenced_brief(
     assert result["session_key"] == key
     assert missions.get_mission(mid)["state"] == "running"
     snap = await runtime.snapshot(key)
-    assert not snap.get("bypass"), "a mission's API session never skips permission prompts"
+    assert bool(snap.get("bypass")) is skips, "it follows the operator's setting (#3022)"
     brief = next(t for t in snap["turns"] if t["turn_id"] == brief_id)
     assert brief["context"] == {"mission_id": mid, "reservation_id": claimed["plan_id"]}
     assert _users(project).count("look at the logs") == 1
@@ -181,7 +183,7 @@ async def test_a_mission_dispatches_one_api_session_and_one_fenced_brief(
         str((e.get("meta") or {}).get("detail") or "") for e in missions.get_mission(mid)["events"]
     ]
     dispatched = next(d for d in details if d.startswith("dispatched"))
-    assert "permission bypass off" in dispatched, dispatched
+    assert f"permission bypass {'on' if skips else 'off'}" in dispatched, dispatched
 
 
 @pytest.mark.anyio
@@ -216,6 +218,32 @@ async def test_a_withdrawal_after_the_create_refuses_the_brief_and_stops_the_ses
     assert probed["containment"] == "gone", "the session the failed dispatch started kept running"
     row = missions.get_mission(mid)
     assert row["state"] != "running"
+
+
+@pytest.mark.parametrize("how", ["setting-off", "switch-fails"])
+@pytest.mark.anyio
+async def test_nothing_is_briefed_when_the_skip_switch_no_longer_holds(
+    store, ready, project, monkeypatch, how
+):
+    """#3022: the setting goes off while the session is being switched, or the switch itself
+    fails. Either way the brief is never sent and the session does not keep running."""
+    prefs.set_agent_defaults({"bypass": True})
+    mid, claimed = _claimed(project, brief="SWITCHED BRIEF")
+    real_switch = mission_structured.runtime.enable_bypass
+
+    async def switch(*a, **kw):
+        if how == "switch-fails":
+            raise runtime.StructuredError(409, "the switch was refused")
+        await real_switch(*a, **kw)
+        prefs.set_agent_defaults({"bypass": False})
+
+    monkeypatch.setattr(mission_structured.runtime, "enable_bypass", switch)
+    result = await _run(mid, claimed)
+    assert result["outcome"] == "failed", result
+    assert "SWITCHED BRIEF" not in _users(project)
+    session_id, _ = mission_structured.ids(claimed["plan_id"])
+    assert (await runtime.probe(f"{ENGINE}:{session_id}"))["containment"] == "gone"
+    assert missions.get_mission(mid)["state"] != "running"
 
 
 @pytest.mark.anyio
@@ -448,10 +476,12 @@ async def test_an_abandon_between_create_and_brief_sends_nothing(
     assert (await runtime.probe(f"{ENGINE}:{session_id}"))["containment"] == "gone"
 
 
+@pytest.mark.parametrize("skips", [False, True], ids=["asks", "skips"])
 @pytest.mark.anyio
 async def test_a_withdrawal_between_the_briefs_admission_and_its_claim_refuses_it(
-    store, ready, project, monkeypatch
+    store, ready, project, monkeypatch, skips
 ):
+    prefs.set_agent_defaults({"bypass": skips})
     mid, claimed = _claimed(project, brief="CLAIM WINDOW")
     real_admit = session_input.admit_native
     seen = {"admits": 0}
@@ -459,7 +489,8 @@ async def test_a_withdrawal_between_the_briefs_admission_and_its_claim_refuses_i
     def admit_then_withdraw(key, check):
         tokens = real_admit(key, check)
         seen["admits"] += 1
-        if seen["admits"] == 2:  # the brief's admission; the create's was the first
+        # The brief's admission: the create's was the first, the switch's (#3022) the second.
+        if seen["admits"] == (3 if skips else 2):
             with session_input.sessions_transaction(mission_fence.held_keys(mid)):
                 pass
         return tokens
@@ -470,6 +501,50 @@ async def test_a_withdrawal_between_the_briefs_admission_and_its_claim_refuses_i
     assert "CLAIM WINDOW" not in _users(project)
     session_id, _ = mission_structured.ids(claimed["plan_id"])
     assert (await runtime.probe(f"{ENGINE}:{session_id}"))["containment"] == "gone"
+
+
+@pytest.mark.parametrize("spawn", [False, True], ids=["dispatch", "spawn"])
+@pytest.mark.anyio
+async def test_a_project_switched_to_asking_before_the_brief_is_claimed_refuses_it(
+    store, ready, project, monkeypatch, spawn
+):
+    """#3024 review: the project's own setting withdraws what was admitted under it, as the
+    operator's default does. Its worker has the brief's tokens but has not claimed it yet."""
+    index = store / "projects.json"
+    index.write_text('{"projects": {"prj_a": {"launch_defaults": {"bypass": true}}}}')
+    monkeypatch.setenv("AGENT_SESSIONS_PROJECTS", str(index))
+    prefs.set_agent_defaults({"bypass": False})
+    if not spawn:
+        mid, claimed = _claimed(project, brief="PROJECT WINDOW")
+    else:
+        mid = missions.create_mission("ship it", cwd=str(project))["id"]
+        for a, b in (("draft", "planned"), ("planned", "dispatching"), ("dispatching", "running")):
+            missions.set_state(mid, a, b)
+        parent = f"{ENGINE}:{ident()}"
+        missions.adopt(mid, parent)
+        claimed = missions.claim_spawn(
+            mid,
+            parent_key=parent,
+            engine=ENGINE,
+            cwd=str(project),
+            brief="PROJECT WINDOW",
+            project_id="prj_a",
+        )
+    real_admit = session_input.admit_native
+    seen = {"admits": 0}
+
+    def admit_then_switch(key, check):
+        tokens = real_admit(key, check)
+        seen["admits"] += 1
+        # The last one: create, switch, brief, and the brief again for the worker it relaunches.
+        if seen["admits"] == 4:
+            projects.update("prj_a", launch_defaults={"bypass": False})
+        return tokens
+
+    monkeypatch.setattr(mission_structured.session_input, "admit_native", admit_then_switch)
+    result = await _run(mid, claimed)
+    assert seen["admits"] == 4 and result["outcome"] == "failed", result
+    assert "PROJECT WINDOW" not in _users(project)
 
 
 @pytest.mark.anyio

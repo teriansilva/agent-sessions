@@ -69,7 +69,7 @@ def anyio_backend():
 
 def test_the_2x_kind_decides_every_table_a_kind_must_answer():
     assert kinds.API_SOURCE_KINDS[KIND] == ("opencode2-sqlite", "opencode2-sqlite")
-    assert KIND not in kinds.API_BYPASS_KINDS  # guarded only until #2108
+    assert KIND in kinds.API_BYPASS_KINDS  # #2108
     assert kinds.API_IMAGE_INPUT[KIND] is False  # gated like 1.x (#1332)
     assert kinds.API_MISSION_READY[KIND] is False
     assert "#2084" in kinds.API_MISSION_REFUSAL[KIND]
@@ -449,19 +449,23 @@ def test_the_child_runs_in_the_forced_tree_under_our_guarded_agent(tmp_path):
     assert "server" not in cfg  # 2.x's ACP client decides its listener itself
 
 
-def test_bypass_is_refused_until_the_grant_is_approved(tmp_path):
-    """#2108: an allow-all agent for opencode2-api is a new blanket grant that waits for the
-    operator's own approval. Refused twice: the kind cannot ask for it (create refuses the field),
-    and the config builder cannot build it."""
-    assert "opencode2-acp" not in kinds.API_BYPASS_KINDS
-    assert "opencode-acp" in kinds.API_BYPASS_KINDS  # 1.x is unchanged
+def test_bypass_is_a_separate_agent_that_asks_for_nothing(tmp_path):
+    """#2108: the operator's skip setting selects OUR allow-all agent. The guarded one is
+    untouched, and a subagent is refused by both: 2.x runs it past its turn, unseen."""
+    config = _config(tmp_path, bypass=True)
+    worker = native_worker.Worker(config, tmp_path)
+    cfg = json.loads(
+        native_worker.child_environment(config, None, worker.agent)["OPENCODE_CONFIG_CONTENT"]
+    )
+    refused = {"action": "subagent", "resource": "*", "effect": "deny"}
+    assert cfg["default_agent"] == worker.agent
+    assert cfg["agents"][worker.agent]["permissions"] == [
+        {"action": "*", "resource": "*", "effect": "allow"},
+        refused,  # last match wins
+    ]
     agent = opencode.mint_api_agent()
-    with pytest.raises(ValueError, match="guarded only"):
-        opencode2.api_config_content(agent, bypass=True)
-    cfg = json.loads(opencode2.api_config_content(agent))
-    assert cfg["agents"][agent]["permissions"] == opencode2.API_GUARDED_PERMISSIONS
-    assert all(r["effect"] != "allow" or r["action"] != "*" for r in cfg["permissions"])
-    assert not hasattr(opencode2, "API_BYPASS_PERMISSIONS")
+    guarded = json.loads(opencode2.api_config_content(agent))["agents"][agent]["permissions"]
+    assert guarded == [{"action": "*", "resource": "*", "effect": "ask"}, refused]
 
 
 def test_the_forced_tree_is_laid_last_over_everything(tmp_path):

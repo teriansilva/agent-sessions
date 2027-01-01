@@ -29,7 +29,7 @@ import os
 import re
 import secrets
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -268,10 +268,76 @@ def _coerce_learned(raw: object) -> tuple[dict, ...]:
 
 def bypass_preselection(project: Project) -> bool | None:
     """The project's own permission-bypass PRESELECTION (#2351), or ``None`` when it follows the
-    global default. Read only by an ATTENDED card (`ask_proposals.bypass_default`): the value a
-    session card starts from and the operator confirms. Never a launch grant on its own."""
+    global default. Read by a session card (`ask_proposals.bypass_default`) as the value it starts
+    from. A launch nobody confirms reads `bypass_grant` instead."""
     value = project.launch_defaults.get("bypass")
     return value if isinstance(value, bool) else None
+
+
+def bypass_grant(pid: str, path: Path | None = None) -> bool | None:
+    """The project's own permission setting as an unattended launch reads it (#3022,
+    `mission_dispatch.bypass_for`): its boolean, or ``None`` when it sets none and the operator's
+    default decides. Only a genuinely ABSENT value inherits: a store, an entry or a value that
+    can't be read raises `ProjectsUnreadable`, because the default it would fall back to may grant
+    what this project withheld. Blocking."""
+    entry = _strict_entries(path or _default_path()).get(pid)
+    if entry is None:
+        return None
+    if not isinstance(entry, dict):
+        raise ProjectsUnreadable(f"project {pid!r} is not an object")
+    if "launch_defaults" not in entry:
+        return None
+    block = entry["launch_defaults"]
+    if not isinstance(block, dict):
+        raise ProjectsUnreadable(f"project {pid!r} has unreadable launch defaults")
+    if "bypass" not in block:
+        return None
+    if not isinstance(block["bypass"], bool):
+        raise ProjectsUnreadable(f"project {pid!r} has an unreadable permission setting")
+    return block["bypass"]
+
+
+def _strict_entries(path: Path) -> dict:
+    """The stored entries, raw, or `ProjectsUnreadable`; a missing or empty store has none. Every
+    write truncates the file and rewrites it, and a reader inside the launch fence may not wait for
+    the store's flock (`locked_index`), so a half-written read is tried again before it counts."""
+    for attempt in range(5):
+        if attempt:
+            time.sleep(0.02)
+        try:
+            raw = json.loads(path.read_text())
+            break
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError) as e:
+            failure = str(e)
+    else:
+        raise ProjectsUnreadable(failure)
+    if raw == {}:
+        return {}
+    entries = raw.get("projects") if isinstance(raw, dict) else None
+    if not isinstance(entries, dict):
+        raise ProjectsUnreadable("the projects index has no projects table")
+    return entries
+
+
+def _stored_bypass(raw: dict) -> object:
+    """What an entry stores as its permission setting, literally; ``None`` when nothing."""
+    block = raw.get("launch_defaults")
+    return block.get("bypass") if isinstance(block, dict) else block
+
+
+def _launch_fence(changes_grant: bool):
+    """The fence a write that changes a project's permission setting commits inside (#3022), the
+    one `prefs.set_agent_defaults` uses: a mission launch reads that setting, so the change either
+    lands before the launch's last check or withdraws what it was admitted under. Agents already
+    running keep going. Taken INSIDE the store's flock (`locked_index`: that one is outermost), and
+    only for such a change. Raises `session_input.AuthorityFenceBusy` with nothing written."""
+    if not changes_grant:
+        return nullcontext()
+    from . import session_input
+
+    return session_input.policy_transaction("mission")
 
 
 def engine_preselection(project: Project) -> str:
@@ -697,8 +763,9 @@ def locked_index(path: Path | None = None):
     second lock was invented for this: the store's mutex already is the thing every project
     mutation waits on, and it is shared across instances because it is a file lock.
 
-    **Lock order: this flock is OUTERMOST.** Nothing in this module takes another app lock while
-    holding it (`ensure_alias_migration` releases it before touching the metadata sidecar). A
+    **Lock order: this flock is OUTERMOST.** This module takes the launch fence inside it, for a
+    change to a project's permission setting (`_launch_fence`), and a project's delete its memory
+    locks (`ensure_alias_migration` releases it before touching the metadata sidecar). A
     caller holding it may take the missions store's `_write_lock` and its SQLite write lock
     inside, and no code path takes those first and this second — mission code reads projects
     through the lockless `load()`. Hold it only around a short synchronous write, off the event
@@ -982,6 +1049,7 @@ def update(
                     )
         if archived is not None:
             raw["archived"] = archived
+        stored_bypass = _stored_bypass(raw)
         if launch_v is not None:
             if launch_v:
                 raw["launch_defaults"] = launch_v
@@ -1006,7 +1074,9 @@ def update(
             else:
                 raw.pop("learned", None)
         data["projects"][pid] = raw
-        _rewrite_in_place(fh, data)
+        # `is not`: a stored 1 is not True, and replacing it changes the grant.
+        with _launch_fence(_stored_bypass(raw) is not stored_bypass):
+            _rewrite_in_place(fh, data)
         return _from_raw(pid, raw)
 
 
@@ -1196,8 +1266,11 @@ def delete(pid: str, path: Path | None = None) -> None:
                     ),
                     status=500,
                 ) from None
+        # Its missions fall back to the operator's default.
+        changes_grant = _stored_bypass(data["projects"][pid]) is not None
         del data["projects"][pid]
-        _rewrite_in_place(fh, data)
+        with _launch_fence(changes_grant):
+            _rewrite_in_place(fh, data)
 
 
 # ---- resolution ----------------------------------------------------------------------

@@ -60,10 +60,9 @@ API_KINDS = frozenset(API_SOURCE_KINDS)
 #: API kinds whose adapter maps "Skip permission prompts" onto its own protocol (#1339). Any
 #: other kind refuses the field at create rather than launching under a mode it cannot honour.
 #: copilot-acp: the session's `allow_all` config option (#1565).
-#: opencode2-acp is NOT here (#2108): its bypass would be a new allow-all grant, which waits for
-#: the operator's own approval; until then `opencode2-api` is guarded only and a bypass is refused.
+#: opencode2-acp: an allow-all agent of ours, pinned to the session (#2108).
 API_BYPASS_KINDS = frozenset(
-    {"codex-app-server", "claude-stream-json", "opencode-acp", "copilot-acp"}
+    {"codex-app-server", "claude-stream-json", "opencode-acp", "opencode2-acp", "copilot-acp"}
 )
 #: Whether a native protocol takes pictures in a turn (#1332 Phase 3). Every kind decides —
 #: a test pins the keys to `API_KINDS`, so a new adapter cannot ship without saying.

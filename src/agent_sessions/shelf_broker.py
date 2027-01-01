@@ -208,8 +208,10 @@ def launch_env(
 
     ``mission_id``: the mission a dispatch or spawn launches for (the session is adopted only once
     it runs). Without one the session's CURRENT mission is asked — an interactive relaunch of a
-    session a mission holds. No mission, no capability: the tool is handed only to mission
-    sessions. Minted only for an agent whose manifest declares an MCP channel (`tools.mcp`).
+    session a mission holds — then the mission still launching it (#3022: the worker that
+    replaces the first one when the session is switched to skip permission prompts). No mission,
+    no capability: the tool is handed only to mission sessions. Minted only for an agent whose
+    manifest declares an MCP channel (`tools.mcp`).
 
     Every earlier capability of this session ends FIRST, whatever else this decides: a LAUNCH
     happens only when the session has no live master, so they belong to processes that are gone."""
@@ -235,6 +237,8 @@ def launch_env(
         mid = mission_id or missions.session_mission(session_key)
         if mid is None and phys_key != session_key:
             mid = missions.session_mission(phys_key)
+        if not mid:
+            mid = missions.launching_mission(phys_key)  # a second worker before the adoption
         if not mid:
             return {}
         cap_id = _session_tag(phys_key) + secrets.token_hex(8)
