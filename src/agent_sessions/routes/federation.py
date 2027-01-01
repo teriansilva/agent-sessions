@@ -1733,11 +1733,16 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
         async def run() -> dict:
             _remote_ids(peer_id, grant_id)
             body = await _body(request)
-            _only(body, "cwd")
+            _only(body, "cwd", "bypass")
             # THE admission point: the source is read again, with the handle's bound revision,
             # before anything is created (`continue_here.create`).
             return await continue_here.create(
-                federation, handle, peer_id, grant_id, cwd=body.get("cwd")
+                federation,
+                handle,
+                peer_id,
+                grant_id,
+                cwd=body.get("cwd"),
+                bypass=body.get("bypass", False),
             )
 
         return await guarded(run, 201)()

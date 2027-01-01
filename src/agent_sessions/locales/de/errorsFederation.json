@@ -32,6 +32,7 @@
   "continue.briefExpiredPrepareAgain": "dieses Briefing ist abgelaufen — bereite es erneut vor",
   "continue.briefNowHoldsKnown": "dieses Briefing enthält jetzt ein bekanntes Geheimnis — nichts wurde erstellt",
   "continue.cwdFolderNewSession": "cwd muss der Ordner sein, in dem die neue Sitzung startet",
+  "continue.bypassTrueFalse": "bypass muss true oder false sein",
   "continue.gone": "diese Freigabe ist nicht mehr verfügbar — nichts wurde erstellt",
   "continue.modeQuickAi": "mode muss quick oder ai sein",
   "continue.sharedTerminalContinuedHere": "ein geteiltes Terminal kann hier nicht fortgesetzt werden",

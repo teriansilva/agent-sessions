@@ -2023,11 +2023,11 @@ export const api = {
   /** An API agent's session answers as the handoff commit does (`delivery`, `detail`); when its
    *  first turn was not taken yet it also carries `retry_handle`, the handoff's own handle, to
    *  commit again with `commitHandoff` (the same brief, the same session). */
-  createFederationContinue: (peerId: string, grantId: string, handle: string, cwd: string) =>
+  createFederationContinue: (peerId: string, grantId: string, handle: string, cwd: string, bypass: boolean) =>
     mutateJson<HandoffCommitted & { retry_handle?: string }>(
       "POST",
       `/api/federation/remote/${enc(peerId)}/${enc(grantId)}/continue/${enc(handle)}/create`,
-      { cwd },
+      { cwd, ...(bypass ? { bypass } : {}) },
     ),
   federationRemote: (signal?: AbortSignal) =>
     getJsonWithDetail<{ remote: RemoteShare[] }>("/api/federation/remote", signal),

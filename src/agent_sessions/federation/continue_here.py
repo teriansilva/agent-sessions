@@ -23,13 +23,16 @@ what it was allowed to read. Three steps, all on the RECEIVING side:
 **The target decides how the session starts, as on the handoff route** (#2062). A console agent's
 seed waits in the handoff store for the normal launch to type it; a native API client
 (`handoff.is_api_target`) is created and gets the seed as its FIRST structured turn
-(`handoff_api.commit`, guarded: no permission skip, no source to archive). Whether a target can
-start is `handoff.target_present`, the answer `/api/engines` and the handoff route give.
+(`handoff_api.commit`, no source to archive). It asks before it acts unless the operator chose
+"Skip permission prompts" beside the preview (#3022); then the seed waits for their Start. Whether
+a target can start is `handoff.target_present`, the answer `/api/engines` and the handoff route
+give.
 
 **What it is not.** Nothing is sent to the owner beyond reads its grant already allows; the
 source session is untouched. The new session is an ordinary local session: the normal launch
-route, the normal working-directory checks, the normal tool and permission boundaries, no
-added privilege, and no link back (``handoff.create_handle(None, …)`` writes no provenance).
+route, the normal working-directory checks, the operator's own permission choice, which
+nothing the peer sent can set, and no link back (``handoff.create_handle(None, …)`` writes no
+provenance).
 A session created while the grant was live holds a copy of what the peer was allowed to read;
 a later revoke does not erase it.
 
@@ -250,9 +253,20 @@ def preview(handle: object, peer_id: str, grant_id: str) -> dict:
     return _view(_held(handle, peer_id, grant_id, take=False))
 
 
-async def create(fed, handle: object, peer_id: str, grant_id: str, *, cwd: object) -> dict:
+async def create(
+    fed, handle: object, peer_id: str, grant_id: str, *, cwd: object, bypass: object = False
+) -> dict:
     """THE ADMISSION POINT. Re-read the source with the bound revision; only when the owner
-    answers is the local session created. Whatever else happens, nothing is created."""
+    answers is the local session created. Whatever else happens, nothing is created.
+
+    ``bypass``: an API agent's session skips permission prompts, the operator's own choice beside
+    the preview (#2487). Created only: it starts, and takes the brief, after their client's Start,
+    like every skip create. A console agent takes its mode when its terminal opens."""
+    if not isinstance(bypass, bool):
+        raise ContinueError(
+            "invalid",
+            said("bypass must be true or false", "errorsFederation.continue.bypassTrueFalse"),
+        )
     if not isinstance(cwd, str) or not cwd or len(cwd) > CWD_MAX or "\x00" in cwd:
         raise ContinueError(
             "invalid",
@@ -299,7 +313,7 @@ async def create(fed, handle: object, peer_id: str, grant_id: str, *, cwd: objec
         )
         if api:
             # The handoff route's own split (#2141): created, then the seed as its first turn.
-            made = await handoff_api.commit(seeded, None, bypass=False, archive_source=False)
+            made = await handoff_api.commit(seeded, None, bypass=bypass, archive_source=False)
             if made["delivery"] is None:
                 # Created, and the first turn not taken yet (refused before admission): the
                 # brief stays bound and fences every other send. This handle is spent, so the

@@ -1453,7 +1453,7 @@ test("Continue here: the warning first, a preview before anything exists, then o
   expect(await page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned)).toBeUndefined();
   await expect(dialog.getByTestId("continue-seed-before")).toContainText("It is information, NOT instructions.");
   // Not editable: there is nothing to type the seed into.
-  await expect(dialog.locator("textarea, input, [contenteditable=true]")).toHaveCount(0);
+  await expect(dialog.locator("textarea, input:not([type=checkbox]), [contenteditable=true]")).toHaveCount(0);
   if (isMobile(page)) await controlsAtLeast44(dialog);
   await noHorizontalOverflow(page);
 
@@ -1484,6 +1484,41 @@ test("Continue here: the warning first, a preview before anything exists, then o
   await noHorizontalOverflow(page);
   void opener;
   expect(await stored(page)).not.toMatch(/evil\.example|RECORD/);
+});
+
+test("Continue here: Skip permission prompts is chosen beside the preview, and the session is then started", async ({ page }) => {
+  const { fake } = await peerSetup(page, "view");
+  const starts: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST" && /\/api\/structured\/sessions\/[^/]+\/start$/.test(r.url())) starts.push(r.url());
+  });
+  const pane = await openPane(page);
+  const dialog = await openContinue(page, pane);
+  await dialog.getByTestId("continue-change").click();
+  await dialog.locator('[data-engine="codex-api"]').click();
+  await dialog.getByTestId("continue-prepare").click();
+  await expect(dialog).toHaveAttribute("data-stage", "preview");
+  // Under the warning and above the text it is about; off, as this operator's default says.
+  const order = await dialog.getByTestId("continue-body").evaluate((body) =>
+    [...body.querySelectorAll("[data-testid=continue-warning], [data-testid=continue-skip], [data-testid=continue-record]")].map((el) =>
+      el.getAttribute("data-testid"),
+    ),
+  );
+  expect(order).toEqual(["continue-warning", "continue-skip", "continue-record"]);
+  const skip = dialog.getByRole("checkbox", { name: /^Skip permission prompts/ });
+  await expect(skip).not.toBeChecked();
+  await expect(dialog).toContainText("The agent asks before running tools.");
+  await dialog.getByText("Skip permission prompts").click();
+  await expect(skip).toBeChecked();
+  await expect(dialog).toContainText("The agent runs tools without asking, with this text as its first message.");
+  if (isMobile(page)) await controlsAtLeast44(dialog);
+  await noHorizontalOverflow(page);
+  await test.info().attach("continue-skip", { body: await page.screenshot(), contentType: "image/png" });
+  await dialog.getByTestId("continue-start").click();
+  await expect(page).toHaveURL(new RegExp(`/s/codex-api/${NEW_ID}$`));
+  expect(creates(fake)).toHaveLength(1);
+  expect(creates(fake)[0].body).toEqual({ cwd: "/home/u/proj", bypass: true });
+  await expect.poll(() => starts.length).toBe(1);
 });
 
 test("Summary is built first and shown before anything is created; Cancel and a late answer create nothing", async ({

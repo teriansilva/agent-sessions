@@ -4,10 +4,12 @@ import { StrictMode, useReducer, type ReactNode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, expect, test, vi } from "vitest";
 import { ConfigCtx } from "../../app/config";
+import { setRoster } from "../../app/engineRoster";
 import { ApiError } from "../../lib/api";
 import { REMOTE_ROUTE, UNKNOWN_DATE, UNKNOWN_TIME, remotePath } from "../../lib/federation";
 import { notesInit, notesReduce, threadOf } from "../../lib/federationTogether";
-import type { AppConfig } from "../../types/api";
+import rosterFixture from "../../test/roster.fixture.json";
+import type { AppConfig, EngineInfo } from "../../types/api";
 
 // Working together (#2062) in jsdom, for what the browser spec cannot plant or cannot see:
 // StrictMode's effect replay (main.tsx mounts the app under <StrictMode>) for every loader this
@@ -35,6 +37,7 @@ const api = vi.hoisted(() => ({
   prepareFederationContinue: vi.fn(),
   createFederationContinue: vi.fn(),
   commitHandoff: vi.fn(),
+  structuredStart: vi.fn(),
 }));
 vi.mock("../../lib/api", async (orig) => ({
   ...(await orig<typeof import("../../lib/api")>()),
@@ -1140,6 +1143,70 @@ test("a Continue-here create whose brief was not taken yet stays, says so, and T
   expect(api.commitHandoff).toHaveBeenCalledWith("handoff-handle-9", undefined, { bypass: false, archive_source: false });
   expect(api.createFederationContinue).toHaveBeenCalledTimes(1);
   expect(onClose).toHaveBeenCalled();
+});
+
+/** The stock roster with `claude-api` able to start, and with or without the skip mode. */
+const apiReady = (canBypass: boolean) =>
+  setRoster(
+    (rosterFixture.engines as EngineInfo[]).map((e) =>
+      e.id === "claude-api"
+        ? { ...e, present: true, supports_seed_start: true, api: { ...e.api!, can_bypass: canBypass, unavailable_reason: null } }
+        : e,
+    ),
+    [],
+  );
+
+test("Continue here on an API agent that can't skip prompts says so, and never asks for it", async () => {
+  apiReady(false);
+  api.prepareFederationContinue.mockResolvedValue({ handle: "handle-1", preview: "seed", meta: { mode: "quick" } });
+  const config = { ...CONFIG, agent_defaults: { default_engine: "claude-api", bypass: true } } as unknown as AppConfig;
+  render(
+    <ConfigCtx.Provider value={config}>
+      <MemoryRouter>
+        <ContinueHereDialog peerId={GPU} grantId={GRANT} owner="gpu-box" title="Tune" onClose={vi.fn()} />
+      </MemoryRouter>
+    </ConfigCtx.Provider>,
+  );
+  await userEvent.click(screen.getByTestId("continue-prepare"));
+  const box = (await screen.findByTestId("continue-skip")) as HTMLInputElement;
+  expect(box.checked).toBe(false);
+  expect(box).toBeDisabled();
+  expect(box.closest("label")).toHaveTextContent("It asks before running tools.");
+});
+
+test.each([
+  ["the default skips", true, false, true],
+  ["the default skips and it is unticked", true, true, false],
+  ["the default asks", false, false, false],
+  ["the default asks and it is ticked", false, true, true],
+])("Continue here's skip choice starts at the operator's default: %s", async (_name, stored, tap, sent) => {
+  apiReady(true);
+  api.prepareFederationContinue.mockResolvedValue({ handle: "handle-1", preview: "seed", meta: { mode: "quick" } });
+  api.createFederationContinue.mockResolvedValue({ ...MADE, bypass: sent, delivery: sent ? "pending_start" : "sent" });
+  api.structuredStart.mockResolvedValue({});
+  const config = { ...CONFIG, agent_defaults: { default_engine: "claude-api", bypass: stored } } as unknown as AppConfig;
+  render(
+    <ConfigCtx.Provider value={config}>
+      <MemoryRouter initialEntries={["/"]}>
+        <Routes>
+          <Route
+            path="/"
+            element={<ContinueHereDialog peerId={GPU} grantId={GRANT} owner="gpu-box" title="Tune" onClose={vi.fn()} />}
+          />
+          <Route path="/s/:engine/:native" element={<p data-testid="opened">opened</p>} />
+        </Routes>
+      </MemoryRouter>
+    </ConfigCtx.Provider>,
+  );
+  await userEvent.click(screen.getByTestId("continue-prepare"));
+  const box = await screen.findByTestId("continue-skip");
+  expect((box as HTMLInputElement).checked).toBe(stored);
+  if (tap) await userEvent.click(box);
+  await userEvent.click(screen.getByTestId("continue-start"));
+  expect(await screen.findByTestId("opened")).toBeInTheDocument();
+  expect(api.createFederationContinue).toHaveBeenCalledWith(GPU, GRANT, "handle-1", "/work", sent);
+  // A session that skips prompts waits for its start, and this client gives it.
+  expect(api.structuredStart.mock.calls).toEqual(sent ? [[MADE.id]] : []);
 });
 
 test("a Try again that is not taken again, lost, or expired keeps saying so and never makes a second session", async () => {

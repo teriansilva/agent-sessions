@@ -29,6 +29,7 @@ import {
 } from "../../lib/federationTogether";
 import type { HandoffCommitted } from "../../types/api";
 import { FolderPickerModal } from "../FolderPickerModal";
+import { handStart } from "../structured/startHandoff";
 import dlg from "../HudDialog.module.css";
 import { Led } from "../hud/Meters";
 import { useFocusContainment } from "../pulse/useModalDrawer";
@@ -113,6 +114,15 @@ export function ContinueHereDialog({
   const targets = roster.engines.filter((e) => eligibleFor(e, "handoff"));
   const fallback = resolveDefault(roster.engines, config?.agent_defaults?.default_engine ?? null, "handoff").engine;
   const engine = pickedEngine && targets.some((e) => e.id === pickedEngine) ? pickedEngine : fallback;
+  // Skip permission prompts (#2487): starts at the operator's own default for new sessions, and is
+  // decided beside the preview, where the text the agent will get is on screen. The choice belongs
+  // to the agent it was made for. An API agent that can't skip asks; a console agent always can.
+  const [skipChoice, setSkipChoice] = useState<{ engine: string; value: boolean } | null>(null);
+  const target = targets.find((e) => e.id === engine);
+  const isApi = target?.runtime === "api";
+  const canSkip = !!target && (!isApi || target.api?.can_bypass === true);
+  const skip =
+    canSkip && (skipChoice?.engine === engine ? skipChoice.value : config?.agent_defaults?.bypass === true);
   const cwd = pickedCwd ?? (config?.default_project || config?.project_roots?.[0] || "");
 
   const view = state.view;
@@ -160,9 +170,9 @@ export function ContinueHereDialog({
     flight.current?.abort();
     dispatch({ type: "back" });
   };
-  const open = (made: ContinueMade) => {
+  const open = (made: ContinueMade, bypass: boolean) => {
     navigate(`/s/${encodeURIComponent(made.engine)}/${encodeURIComponent(made.native)}`, {
-      state: { fresh: { cwd: made.cwd, bypass: false } },
+      state: { fresh: { cwd: made.cwd, bypass } },
     });
     onClose();
   };
@@ -170,7 +180,7 @@ export function ContinueHereDialog({
    *  took (or one its pane owns from here, `not_sent` / `uncertain`) opens it. Not taken yet
    *  (`null`) keeps the dialog, with Try again; withheld says so. A console session has no
    *  `delivery`: its brief is typed at launch, as before. */
-  const settle = (made: HandoffCommitted, token: number, retryHandle: string | null) => {
+  const settle = (made: HandoffCommitted, token: number, retryHandle: string | null, bypass: boolean) => {
     const where = { id: made.id, engine: made.engine, native: made.native, cwd: made.cwd };
     if (made.api && (made.delivery === null || made.delivery === undefined)) {
       dispatch({ type: "undelivered", token, made: where, retryHandle, detail: made.detail ?? null });
@@ -180,7 +190,7 @@ export function ContinueHereDialog({
       dispatch({ type: "withheld", token, made: where });
       return;
     }
-    open(where);
+    open(where, bypass);
   };
   /** THE one place a session is created: Start session, in the preview. */
   const create = async () => {
@@ -190,11 +200,14 @@ export function ContinueHereDialog({
     const current = ticket();
     dispatch({ type: "create" });
     try {
-      const made = await api.createFederationContinue(peerId, grantId, handle, cwd);
+      const made = await api.createFederationContinue(peerId, grantId, handle, cwd, isApi && skip);
       // Remembered in this tab only: the new session's strip. The server keeps no link back.
       startedFrom.set(made.id, owner);
+      // A session that skips prompts is started only now that the create's answer is here, as New
+      // session and the handoff do (#1339, #2141); the server sends the brief once it is ready.
+      if (made.delivery === "pending_start") handStart(made.id, api.structuredStart(made.id));
       if (!current()) return;
-      settle(made, token, made.retry_handle || null);
+      settle(made, token, made.retry_handle || null, skip);
     } catch (e) {
       // The real outcome, shown once: a failed create is never sent again from here. One that
       // got no usable answer may have created the session: the dialog says so and offers no
@@ -213,7 +226,8 @@ export function ContinueHereDialog({
 
   /** Try again: the handoff's own commit, for the SAME binding (the server replays it: the same
    *  session, the same brief under the same operation id). Never a new create, never a second
-   *  session; its options are the ones the create fixed. */
+   *  session; its options are the ones the create fixed. Only a session that asks can be here: one
+   *  that skips prompts takes its brief after its start, never at the create. */
   const retry = async () => {
     if (view.stage !== "undelivered" || view.retrying || !view.retryHandle) return;
     const token = state.token + 1;
@@ -240,7 +254,7 @@ export function ContinueHereDialog({
       return;
     }
     if (!current()) return;
-    settle(made, token, handle);
+    settle(made, token, handle, false);
   };
 
   const titleId = "continue-here-title";
@@ -402,6 +416,26 @@ export function ContinueHereDialog({
                   {prepared.notice}
                 </p>
               )}
+              <label className={`${styles.skip} ${skip ? styles.skipOn : ""} ${canSkip ? "" : styles.skipOff}`}>
+                <input
+                  type="checkbox"
+                  className={styles.skipBox}
+                  data-testid="continue-skip"
+                  checked={skip}
+                  disabled={busy || !canSkip}
+                  onChange={(e) => engine && setSkipChoice({ engine, value: e.target.checked })}
+                />
+                <span className={styles.skipText}>
+                  {t("peers.continue.skip")}
+                  <span className={styles.skipHint}>
+                    {!canSkip
+                      ? t("peers.continue.skipUnavailable", protect({ agent: engine ? engineLabel(engine) : "" }))
+                      : skip
+                        ? t("peers.continue.skipOn")
+                        : t("peers.continue.skipOff")}
+                  </span>
+                </span>
+              </label>
               <span className={`${dlg.label} ${share.label}`}>{t("peers.continue.firstMessage")}</span>
               {/* Text nodes only. The record is delimited and labelled; it is never markup. */}
               {parts.before && (

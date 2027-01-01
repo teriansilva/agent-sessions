@@ -32,6 +32,7 @@
   "continue.briefExpiredPrepareAgain": "this brief has expired — prepare it again",
   "continue.briefNowHoldsKnown": "this brief now holds a known secret — nothing was created",
   "continue.cwdFolderNewSession": "cwd must be the folder the new session starts in",
+  "continue.bypassTrueFalse": "bypass must be true or false",
   "continue.gone": "this share is no longer available — nothing was created",
   "continue.modeQuickAi": "mode must be quick or ai",
   "continue.sharedTerminalContinuedHere": "a shared terminal can't be continued here",

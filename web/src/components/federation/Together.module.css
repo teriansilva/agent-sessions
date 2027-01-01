@@ -207,6 +207,50 @@
 .helpFirst {
   margin-top: 0;
 }
+/* Continue here's Skip permission prompts row (#2487): the handoff dialog's option row. */
+.skip {
+  composes: nj-plate from global;
+  --nj-face: var(--bg-2);
+  --nj-edge: var(--border);
+  min-height: 44px;
+  margin: var(--sp-3) 0;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+.skip:hover,
+.skip:focus-within {
+  --nj-edge: var(--hud-dim);
+}
+.skipOn {
+  --nj-face: color-mix(in srgb, var(--hud) 9%, var(--bg-2));
+  --nj-edge: var(--hud);
+}
+.skipOff {
+  cursor: default;
+}
+.skipBox {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+}
+.skipText {
+  font-size: var(--fs-meta);
+  color: var(--text-1);
+  line-height: 1.4;
+}
+.skipHint {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--fs-label);
+  color: var(--text-2);
+  line-height: 1.4;
+}
 .tilesTwo {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }

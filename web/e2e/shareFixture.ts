@@ -786,7 +786,8 @@ export class FakeShare {
         keep(answer);
         return json(answer);
       }
-      const made = { id: `codex-api:${NEW_ID}`, engine: "codex-api", native: NEW_ID, cwd: String(body?.cwd) };
+      const made = { id: `codex-api:${NEW_ID}`, engine: "codex-api", native: NEW_ID, cwd: String(body?.cwd),
+        ...(body?.bypass === true ? { api: true, bypass: true, delivery: "pending_start" } : {}) };
       this.created.push({ ...made, handle, seed: this.prepared[handle] ?? "" });
       return json(made);
     }
@@ -1055,6 +1056,7 @@ export async function setup(
       "codex-api": {
         present: true,
         supports_new: true,
+        supports_seed_start: true,
         api: { kind: "codex-app-server", source: "codex", unavailable_reason: null, can_bypass: true },
       },
     },
@@ -1191,8 +1193,11 @@ export async function controlsAtLeast44(scope: Locator) {
   expect(n).toBeGreaterThan(0);
   for (let i = 0; i < n; i++) {
     const control = controls.nth(i);
-    const box = (await control.boundingBox())!;
-    const what = (await control.getAttribute("aria-label")) || (await control.innerText()).trim();
+    // A checkbox inside its label is tapped anywhere on the label: that is the target.
+    const row = control.and(scope.locator("label input[type=checkbox]")).locator("xpath=ancestor::label[1]");
+    const target = (await row.count()) ? row : control;
+    const box = (await target.boundingBox())!;
+    const what = (await control.getAttribute("aria-label")) || (await target.innerText()).trim();
     expect(box.height, `${what} height`).toBeGreaterThanOrEqual(TOUCH_FLOOR);
     expect(box.width, `${what} width`).toBeGreaterThanOrEqual(TOUCH_FLOOR);
   }

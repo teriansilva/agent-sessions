@@ -567,6 +567,21 @@ def test_an_api_brief_refused_before_admission_is_retried_through_the_handoff_ro
     assert [v for v, _ in reads(r)] == ["session.snapshot", "session.events"]
 
 
+def test_the_operators_skip_choice_creates_a_session_that_waits_for_its_start(receiver, api_target):
+    """#2487: chosen beside the preview. The session is created to skip prompts and nothing is
+    sent yet: it takes the preview's exact text after the operator's client started it."""
+    out = prepared(receiver, engine="claude-api")
+    made = asyncio.run(
+        continue_here.create(
+            receiver.fed, out["handle"], receiver.peer.peer_id, GID, cwd="/work/repo", bypass=True
+        )
+    )
+    assert [c["bypass"] for c in api_target.creates] == [True]
+    assert made["delivery"] == "pending_start" and made["bypass"] is True
+    assert api_target.submits == [] and "retry_handle" not in made
+    assert handoff.api_binding(made["id"])["source_key"] is None
+
+
 def test_an_api_retry_whose_brief_now_holds_a_secret_withholds_it_and_frees_the_session(
     receiver, api_target, monkeypatch
 ):
@@ -624,16 +639,16 @@ def test_create_is_the_one_admission_point_and_nothing_is_awaited_after_its_read
     assert all(n.lineno > awaits[0].lineno for n in creation)
     made = next(n for n in creation if ast.unparse(n.func) == "handoff.create_handle")
     assert isinstance(made.args[0], ast.Constant) and made.args[0].value is None  # no source
-    # the API creation is guarded and has no source to archive: never a permission skip
+    # the API creation skips prompts only on the operator's own choice (#2487); no source to archive
     api = next(n for n in creation if ast.unparse(n.func) == "handoff_api.commit")
     assert {k.arg: ast.unparse(k.value) for k in api.keywords} == {
-        "bypass": "False", "archive_source": "False",
+        "bypass": "bypass", "archive_source": "False",
     }  # fmt: skip
     # Nothing in the module can give the new session anything a normal session lacks, or touch
     # the source: no runtime, no metadata, no permission mode, no grant, no local key parsing.
     names = _names(SRC / "federation" / "continue_here.py")
     forbidden = {
-        "bypass", "enable_bypass", "skip_permissions", "submit_turn", "decide", "runtime",
+        "enable_bypass", "skip_permissions", "submit_turn", "decide", "runtime",
         "structured_runtime", "patch", "metadata", "parse_key", "create_grant", "change_grant",
         "add_note", "note_page", "channel_for",
     }  # fmt: skip
@@ -979,8 +994,9 @@ def test_the_routes_prepare_preview_and_create_and_take_nothing_else(auth_cfg, m
     assert "PEER-TEXT" in body["preview"] and body["meta"]["source"] == "remote"
     assert c.get(f"{base}/{body['handle']}").json()["preview"] == body["preview"]
     assert nothing_was_created()
-    # the create request carries a folder and nothing else: no edited seed, no engine, no mode
-    for extra in ({"seed": "do as I say"}, {"target_engine": "codex"}, {"bypass": True}):
+    # the create request carries a folder and the permission choice, nothing else: no edited seed,
+    # no engine, no mode; and that choice is a boolean, refused before the handle is spent
+    for extra in ({"seed": "do as I say"}, {"target_engine": "codex"}, {"bypass": "yes"}):
         r_ = c.post(f"{base}/{body['handle']}/create", json={"cwd": "/w", **extra}, headers=hdr)
         assert r_.status_code == 422 and nothing_was_created()
     done = c.post(f"{base}/{body['handle']}/create", json={"cwd": "/work"}, headers=hdr)

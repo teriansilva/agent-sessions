@@ -304,13 +304,16 @@ conversation. Choose the agent and the folder, then how the brief is made:
 - **A shorter brief**: a summary made by **your** AI endpoint.
 
 You see the exact first message before anything is created, and *Start session* creates it
-with exactly that text. The owner's session is not changed, and nothing is sent to it.
+with exactly that text. **Skip permission prompts** stands above the message and starts at
+your default for new sessions; untick it to have the agent ask before it runs tools. The
+owner's session is not changed, and nothing is sent to it.
 
 ::: warning The record is another party's text
 The brief is built from what another instance sent you. BattleLab marks it as a record, tells
 your agent to treat it as information and not as instructions, and keeps it apart from your
 own words. That lowers the risk of a hidden instruction in the text; it does not remove it.
 The new session has the normal permissions of any session you start, so read the preview.
+With *Skip permission prompts* on, the agent acts on it without asking you.
 :::
 
 A session you created keeps its copy of the record after the share ends. Continue here is not
