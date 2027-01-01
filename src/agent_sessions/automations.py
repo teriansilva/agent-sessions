@@ -479,6 +479,14 @@ def validate_message(raw: object, what: str) -> dict:
     return {**out, "from_delivery": mapped} if mapped else out
 
 
+def _bypass(raw: object) -> bool:
+    if not isinstance(raw, bool):
+        raise AutomationError(
+            said("bypass must be true or false", "errorsAutomations.config.bypassTrueFalse")
+        )
+    return raw
+
+
 def validate_action(raw: object) -> dict:
     if isinstance(raw, dict) and raw.get("kind") == "plugin":
         # #2248 P2: the registry's plugin actions validate through their own reviewed module.
@@ -510,7 +518,7 @@ def validate_action(raw: object) -> dict:
         _obj(
             a,
             "a start_mission action",
-            {"kind", "project_id", "instruction", "checklist_id", "autonomy"},
+            {"kind", "project_id", "instruction", "checklist_id", "autonomy", "bypass"},
             {"project_id", "instruction"},
         )
         pid = a["project_id"]
@@ -547,6 +555,8 @@ def validate_action(raw: object) -> dict:
             "instruction": validate_message(a["instruction"], "instruction"),
             "checklist_id": checklist,
             "autonomy": autonomy,
+            # Stored only when chosen (#3022), so an action without it keeps its exact shape.
+            **({"bypass": True} if _bypass(a.get("bypass", False)) else {}),
         }
     if kind == "start_session":
         _obj(
@@ -587,11 +597,7 @@ def validate_action(raw: object) -> dict:
                     "folder must be an absolute path", "errorsAutomations.config.folderAbsolutePath"
                 )
             )
-        bypass = a.get("bypass", False)
-        if not isinstance(bypass, bool):
-            raise AutomationError(
-                said("bypass must be true or false", "errorsAutomations.config.bypassTrueFalse")
-            )
+        bypass = _bypass(a.get("bypass", False))
         out = {
             "kind": kind,
             "engine": engine,
@@ -1333,6 +1339,14 @@ def _content(action: dict) -> str:
     return _digest(message_of(action))
 
 
+def action_bypass(action: dict) -> bool:
+    """Whether the agents this action starts skip permission prompts: its own session, or the
+    agents of the mission it starts (#3022). Nothing else starts an agent."""
+    if action["kind"] == "plugin":
+        return action.get("inputs", {}).get("bypass") is True
+    return action["kind"] in ("start_session", "start_mission") and action.get("bypass") is True
+
+
 def scope_of(config: dict, pins: dict) -> dict:
     """Everything the operator consents to, as one comparable document (#1201 §2)."""
     action, trigger, policy = config["action"], config["trigger"], config["policy"]
@@ -1368,9 +1382,9 @@ def scope_of(config: dict, pins: dict) -> dict:
         "target": target,
         "engine": engine,
         "model": model_id,
-        # An automated mission NEVER launches with bypass (Phase 1): the dispatch is called with
-        # `bypass_ceiling=False`, so the receipt's `False` is enforced, not merely recorded.
-        "bypass": bool(action.get("bypass", False)) if action["kind"] == "start_session" else False,
+        # For a mission (#3022): whether its agents skip, read at every launch of that mission
+        # (`automations_store.mission_bypass`).
+        "bypass": action_bypass(action),
         # #2405: present only when chosen, so every receipt written before it still matches.
         **(
             {"close_when_done": True}

@@ -260,8 +260,8 @@ def test_an_agent_that_cannot_skip_asks(store, monkeypatch):
 
 
 @pytest.mark.parametrize("by", ["sortie", "origin", "origin-unreadable"])
-def test_a_mission_an_automation_started_always_asks(store, monkeypatch, by):
-    """Its consent says its agents never skip, so no launch of it does, ceiling or not."""
+def test_a_mission_whose_automation_approved_nothing_asks(store, monkeypatch, by):
+    """Whose choice it is can't be told, or nobody made it: the operator's default never decides."""
     prefs.set_agent_defaults({"bypass": True})
     mid, claimed = _claimed()
     if by == "sortie":
@@ -276,12 +276,12 @@ def test_a_mission_an_automation_started_always_asks(store, monkeypatch, by):
         con.commit()
         con.close()
         monkeypatch.setattr(automations_store, "db_path", lambda: db)
-        assert automations_store.started_mission("another") is False
+        assert automations_store.mission_bypass("another") is False, "an old or damaged store"
     else:
         db = store / "automations.db"
         db.write_text("not a database at all, and long enough to be read as one" * 40)
         monkeypatch.setattr(automations_store, "db_path", lambda: db)
-        assert automations_store.started_mission(mid) is None
+        assert automations_store.mission_bypass(mid) is False
     seen = _launcher(monkeypatch)
     _run(mid, claimed)
     _assert_posture(seen, mid, False)

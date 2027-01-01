@@ -32,7 +32,7 @@ from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 
 from . import automations as model
-from . import brand, runs_text, stored_text, webhook_events
+from . import brand, error_text, runs_text, stored_text, webhook_events
 from .error_text import said
 from .sqlite_ids import id_batches
 
@@ -1209,7 +1209,7 @@ def mutate(
     ``fn(row)`` returns the columns to set (``None`` = nothing). A stale ``expect_revision`` is a
     :class:`Conflict`, and nothing is written. ``check(config)`` as for `create`, for a write
     that sets the config."""
-    with _tx() as con:
+    with _withdrawing(aid) as con:
         row = _get(con, aid)
         if expect_revision is not None and row["revision"] != expect_revision:
             raise Conflict()
@@ -1264,7 +1264,7 @@ def delete(
     only after this delete is durable: a failed commit leaves both, and a stop between the two
     leaves an unused template, never an automation whose template is gone. Without a call the
     delete commits as usual."""
-    with _tx() as con:
+    with _withdrawing(aid) as con:
         row = _get(con, aid)
         if expect_revision is not None and row["revision"] != expect_revision:
             raise Conflict()
@@ -3011,14 +3011,77 @@ def _origins_ro(sql: str, arg: str) -> dict[str, str] | None:
         con.close()
 
 
-def started_mission(mission_id: str) -> bool | None:
-    """Whether an automation STARTED this mission (#3022): its origin row, written by `link` before
-    the mission can launch anything. ``None`` = could not tell."""
-    found = _origins_ro(
-        "SELECT key, automation_id FROM automation_origins WHERE key = ? AND kind = 'mission'",
-        f"mission:{mission_id}",
-    )
-    return None if found is None else bool(found)
+def mission_bypass(mission_id: str) -> bool | None:
+    """Whether the agents of a mission an automation started skip permission prompts (#3022):
+    ``None`` when no automation started it (its origin row is written by `link` before the mission
+    can launch anything). Else ``True`` only when the operator approved that choice BOTH for the run
+    that started it and for the automation as it stands now: once the choice is taken back or the
+    automation deleted, its agents ask. Turning the automation off changes what it starts, not
+    this. A store that can't be read is ``False``. Read-only, so it may run in the launch fence."""
+    if not db_path().exists():
+        return None
+    con = _read_only(1.0)
+    if con is None:
+        return False
+    try:
+        con.row_factory = sqlite3.Row
+        row = con.execute(
+            "SELECT r.scope AS run_scope, a.config, a.pins, a.consented_scope "
+            "FROM automation_origins o "
+            "LEFT JOIN automation_runs r ON r.id = o.run_id "
+            "LEFT JOIN automations a ON a.id = o.automation_id "
+            "WHERE o.key = ? AND o.kind = 'mission'",
+            (f"mission:{mission_id}",),
+        ).fetchone()
+        if row is None:
+            return None
+        admitted = (_loads(row["run_scope"], None) or {}).get("consented_scope")
+        return _skips(admitted) and _skips(_approved_scope(row))
+    except Exception:  # noqa: BLE001 — an unreadable consent is not a grant
+        return False
+    finally:
+        con.close()
+
+
+def _skips(scope: object) -> bool:
+    return isinstance(scope, dict) and scope.get("bypass") is True
+
+
+def _approved_scope(row: sqlite3.Row) -> dict | None:
+    """The automation's consented scope while it still equals what its config does, else None."""
+    config, scope = _loads(row["config"], None), _loads(row["consented_scope"], None)
+    if config is None or scope is None:
+        return None
+    return scope if scope == model.scope_of(config, _loads(row["pins"], None) or {}) else None
+
+
+@contextlib.contextmanager
+def _withdrawing(aid: str):
+    """`_tx` for a write that may take back an automation's approval. When its mission agents may
+    skip permission prompts (#3022), the write commits inside the launch fence, as a change of the
+    operator's own setting does (`prefs.set_agent_defaults`): a mission's launch reads that approval
+    there, so the change lands before the launch's last check or withdraws what it was admitted
+    under. The fence is taken first, as by a launch that records its step inside it."""
+    from . import session_input
+
+    def grants(con: sqlite3.Connection) -> bool:
+        r = con.execute("SELECT consented_scope FROM automations WHERE id=?", (aid,)).fetchone()
+        scope = _loads(r["consented_scope"], None) if r is not None else None
+        return _skips(scope) and scope.get("action") != "start_session"
+
+    fenced = False
+    while True:
+        try:
+            with (
+                session_input.policy_transaction("mission") if fenced else contextlib.nullcontext(),
+                _tx() as con,
+            ):
+                if fenced or not grants(con):
+                    yield con
+                    return
+        except session_input.AuthorityFenceBusy as e:
+            raise StoreError(error_text.of(e), 503) from e
+        fenced = True
 
 
 def launchers_of(keys) -> dict[str, str] | None:

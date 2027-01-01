@@ -285,7 +285,7 @@ test("mission settings say which permission setting mission agents follow", () =
   renderPanel(block(), () => {}, "mission");
   const line = screen.getByTestId("orchestrator-mission-bypass");
   expect(line).toHaveTextContent(/Mission agents follow your permission setting/);
-  expect(line).toHaveTextContent(/Missions an automation starts always ask/);
+  expect(line).toHaveTextContent(/A mission an automation starts follows that automation’s own setting/);
   expect(within(line).queryByRole("link")).toBeNull();
   expect(screen.queryByLabelText(/idle for/i)).toBeNull();
   expect(screen.queryByLabelText(/check every/i)).toBeNull();

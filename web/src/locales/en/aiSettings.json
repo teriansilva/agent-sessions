@@ -177,7 +177,7 @@
   "orch.yoloSession": "Even on <0>YOLO</0>, HQ types text <1>you wrote</1>: your default nudge below. The AI decides when to send it. Picking an option waits for your approval. Answering a question or starting a new session always waits for your approval.",
   "orch.yoloMission": "Even on <0>YOLO</0>, HQ types text <1>you wrote</1>: an objective’s direction, filled with facts it checked itself, or your default nudge below. The AI decides when to send it. Picking an option waits for your approval, unless a mission lets HQ answer its sessions’ menus (set per mission, in Follow-through). Answering a question or starting a new session always waits for your approval.",
   "orch.yoloException": "<0>One exception, which you turned on:</0> an AI-written direction the model rates {confidence} or higher is sent on its own, with nobody reading it first.",
-  "orch.missionBypass": "Mission agents follow your permission setting for new sessions and missions, or the project’s own. Missions an automation starts always ask.",
+  "orch.missionBypass": "Mission agents follow your permission setting for new sessions and missions, or the project’s own. A mission an automation starts follows that automation’s own setting.",
   "orch.confidence": "Act above confidence",
   "orch.confidenceHint": "Below this, HQ asks you instead of acting. Unsure means ask — never guess.",
   "orch.judge": "Judge an objective met at or above",

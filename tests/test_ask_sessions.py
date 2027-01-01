@@ -292,49 +292,98 @@ def test_a_session_proposal_is_a_card_and_a_pending_entry_and_nothing_starts(app
     assert set(listed[1]) == {"agents", "note"}
 
 
-def test_the_starting_bypass_value_is_the_new_session_default_not_the_unattended_grant(
-    app, ai, world, monkeypatch
-):
-    prefs.set_agent_defaults({"bypass": True})
-    # The unattended grant says no; the card's starting value is the attended default regardless.
-    monkeypatch.setattr(prefs, "unattended_bypass_granted", lambda path=None: False)
-    _cid, got = _propose(app, ai)
-    assert got["turn"]["proposals"][0]["bypass_default"] is True
+def _stored(entries) -> None:
+    """Write the projects store: ``entries``, or the file's raw text."""
+    path = projects._default_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(entries if isinstance(entries, str) else json.dumps({"projects": entries}))
 
 
-def _project_default(monkeypatch, value):
-    """The projects store as read by the card's resolver: project p1 with its own bypass
-    preselection (`None`: it follows the global default)."""
+def _project_default(value) -> None:
+    """Project p1 with its own permission setting (`None`: it follows the global default)."""
     ld = {} if value is None else {"bypass": value}
-    stored = {"p1": projects.Project(id="p1", name="api", launch_defaults=ld)}
-    monkeypatch.setattr(projects, "load", lambda *a, **kw: stored)
-    return stored
+    _stored({"p1": {"name": "api", "launch_defaults": ld}})
+
+
+DAMAGED = [
+    {"p1": {"name": "api", "launch_defaults": {"bypass": "no"}}},
+    {"p1": {"name": "api", "launch_defaults": {"bypass": None}}},
+    {"p1": {"name": "api", "launch_defaults": [False]}},
+    {"p1": "damaged"},
+]
+
+
+@pytest.mark.parametrize("text", ["not json", "[]", '{"projects": []}'])
+def test_a_project_store_that_cannot_be_read_is_no_setting_to_inherit_over(text):
+    prefs.set_agent_defaults({"bypass": True})
+    assert ask_proposals.bypass_default("p1") is True  # no store: nothing set
+    _stored(text)
+    assert ask_proposals.bypass_default("p1") is False
+    assert ask_proposals.bypass_default("") is True  # no project: the operator's default
+
+
+@pytest.mark.parametrize("entries", DAMAGED)
+def test_a_damaged_project_setting_starts_at_asks_and_the_operator_can_still_skip(
+    live, ai, world, entries
+):
+    """#3031: HQ can start a session without a tap, so what can't be read never inherits a default
+    that may grant what the project withheld. The operator's own choice on the card stands."""
+    prefs.set_agent_defaults({"bypass": True})
+    _stored(entries)
+    cid, got = _propose(live, ai)
+    assert got["turn"]["proposals"][0]["bypass_default"] is False
+    pid = live.card(cid)["action_id"]
+    assert live.decide(pid, {"decision": "start", "bypass": True}).status_code == 202
+    assert live.settled(cid)["state"] == "started"
+    assert world["launches"][0]["bypass"] is True
+
+
+@pytest.mark.parametrize("value", ["yes", 1, None])
+def test_a_damaged_operator_default_starts_at_asks(app, ai, world, value):
+    path = prefs._default_path()
+    data = json.loads(path.read_text())
+    data["agent_defaults"]["bypass"] = value
+    path.write_text(json.dumps(data))
+    _cid, got = _propose(app, ai)
+    assert got["turn"]["proposals"][0]["bypass_default"] is False
+
+
+def test_a_setting_damaged_inside_the_fence_asks_again_and_spawns_nothing(live, ai, world):
+    prefs.set_agent_defaults({"bypass": True})
+    _project_default(None)
+    cid, got = _propose(live, ai)
+    assert got["turn"]["proposals"][0]["bypass_default"] is True
+    world["on_fence"] = lambda: _stored(DAMAGED[0])
+    pid = live.card(cid)["action_id"]
+    assert live.decide(pid, {"decision": "start", "bypass": True}).status_code == 202
+    card = live.settled(cid)
+    assert card["state"] == "pending" and card["notice"] == "default_changed"
+    assert card["bypass_default"] is False and world["spawned"] == []
 
 
 @pytest.mark.parametrize("own, glob", [(True, False), (False, True)])
 def test_the_starting_bypass_value_is_the_projects_own_default_when_it_sets_one(
-    app, ai, world, monkeypatch, own, glob
+    app, ai, world, own, glob
 ):
-    """#2351: a session card starts where the New session form would — the project's own
-    preselection wins over the global default, in both directions."""
+    """#2351: the project's own setting wins over the global default, in both directions."""
     prefs.set_agent_defaults({"bypass": glob})
-    _project_default(monkeypatch, own)
+    _project_default(own)
     _cid, got = _propose(app, ai)
     assert got["turn"]["proposals"][0]["bypass_default"] is own
 
 
-def test_a_project_that_follows_the_global_default_starts_from_it(app, ai, world, monkeypatch):
+def test_a_project_that_follows_the_global_default_starts_from_it(app, ai, world):
     prefs.set_agent_defaults({"bypass": True})
-    _project_default(monkeypatch, None)
+    _project_default(None)
     _cid, got = _propose(app, ai)
     assert got["turn"]["proposals"][0]["bypass_default"] is True
 
 
-def test_a_project_default_changed_before_the_tap_asks_again(live, ai, world, monkeypatch):
-    stored = _project_default(monkeypatch, False)
+def test_a_project_default_changed_before_the_tap_asks_again(live, ai, world):
+    _project_default(False)
     cid, _ = _propose(live, ai)
     pid = live.card(cid)["action_id"]
-    stored["p1"] = projects.Project(id="p1", name="api", launch_defaults={"bypass": True})
+    _project_default(True)
     r = live.decide(pid, {"decision": "start", "bypass": False})
     assert r.status_code == 409
     card = r.json()["proposal"]

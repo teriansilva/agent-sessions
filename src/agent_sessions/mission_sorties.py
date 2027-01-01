@@ -23,9 +23,9 @@ difference approves nothing and the automation asks for its approval again.
 2026-12-29). `AGENT_SESSIONS_SORTIES_UNATTENDED=0` turns them off for an install: `unattended` is
 then refused at save, at enable and at every run. Any value but `1` reads as off.
 
-**Tool prompts are unchanged.** A sortie's agents never skip permission prompts (#1613 D8): a
-request no saved rule allows waits in its session for the operator. The floor and the playbook's
-operator steps (merge, deploy) stay the operator's.
+**Tool prompts.** A sortie's agents ask, unless the operator approved this automation with *Skip
+permission prompts* (#3022, `automations_store.mission_bypass`). The playbook's operator steps
+(merge, deploy) stay the operator's either way.
 
 **Its automation's authority is re-read by the runner** (`authority`): turned off, deleted,
 edited, expired or waiting for approval revokes the sortie's standing consent, so no further step

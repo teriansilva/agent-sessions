@@ -1,6 +1,7 @@
 """Run a playbook (#2221 P3): each run starts ONE mission from a deployed procedure — a sortie.
 
-``inputs = {project_id, flow_id, team, start, close?, item?, variable?, per_item?, wake_when?}``:
+``inputs = {project_id, flow_id, team, start, close?, item?, variable?, per_item?, wake_when?,
+bypass?}``:
 
 * ``project_id`` / ``flow_id`` — one deployed, ready procedure of one project. Never the delivery's
   choice.
@@ -29,11 +30,13 @@
   ``"routine"``: the mission closes itself once it is in review with every gate met, every step
   done and nothing waiting for the operator, while this automation's consent stands
   (`mission_sorties.routine_close`).
+* ``bypass`` — true: the mission's agents skip permission prompts (#3022), consented as the
+  scope's own ``bypass``. Left out, they ask, whatever the default for new sessions says.
 
 Pinned at consent: the project's folder, the deployed procedure (playbook, revision, deployment,
 flow digest, reviewed targets) and #1951's pins of the plan with this team (their digest and the
 approval card's lines). Everything here is in the consent's target, compared for equality: any
-change is a new approval. A sortie's agents never skip tool prompts, and nothing here merges.
+change is a new approval. Nothing here merges.
 
 Read `docs/invariants/sorties.md` first.
 """
@@ -89,6 +92,7 @@ _INPUTS = {
     "variable",
     "per_item",
     "wake_when",
+    "bypass",
 }
 CLOSES = ("operator", "routine")
 _MAPPED = {"repo", "number", "revision"}
@@ -177,6 +181,8 @@ def validate_inputs(inputs: dict, mapped: dict) -> dict:
             )
         if close == "routine":
             out["close"] = close  # the default is stored as absent: older records read the same
+    if model._bypass(inputs.get("bypass", False)):
+        out["bypass"] = True  # stored only when chosen, as `close`
     item = inputs.get("item")
     if item is None:
         if mapped:
@@ -508,7 +514,8 @@ def lines(scope: dict) -> list[str]:
         )
     else:
         out.append(view_text.msg("consent.playbook.closeYours"))
-    out.append(view_text.msg("consent.playbook.neverSkip"))
+    skips = scope.get("bypass") is True
+    out.append(view_text.msg("consent.playbook.skips" if skips else "consent.playbook.asks"))
     return out
 
 

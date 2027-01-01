@@ -94,6 +94,8 @@ export type AutomationAction =
       /** A record approved before checklists were removed (#1653) may still carry one. Inert. */
       checklist_id?: string | null;
       autonomy: Autonomy;
+      /** Its agents skip permission prompts (#3022). Omitted when they ask. */
+      bypass?: boolean;
     }
   | {
       kind: "start_session";

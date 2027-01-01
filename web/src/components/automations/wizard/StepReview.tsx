@@ -7,6 +7,7 @@ import type { ReactNode } from "react";
 import { engineName } from "../../../app/engineRoster";
 import { InFlightNote, KillSwitchNotice, StateWord } from "../AutomationBits";
 import {
+  startsAgents,
   actionLabel,
   eventsWords,
   formTrigger,
@@ -126,7 +127,7 @@ export function StepReview({
                 action: actionLabel(form.actionKind).toLowerCase(),
                 trigger: trigger.label.toLowerCase(),
                 detail: trigger.detail,
-                bypass: form.actionKind === "start_session" && form.bypass ? "yes" : "no",
+                bypass: startsAgents(form.actionKind) && form.bypass ? "yes" : "no",
                 close: form.actionKind === "start_session" && form.closeWhenDone ? "yes" : "no",
                 enabled: saved.enabled ? "yes" : "no",
               })}

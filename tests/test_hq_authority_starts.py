@@ -32,6 +32,7 @@ from agent_sessions import (
     hq_authority,
     mission_structured,
     prefs,
+    projects,
 )
 from test_ask_operations import (  # noqa: F401 — fixtures are used by name
     ai,
@@ -340,6 +341,42 @@ def test_an_api_start_follows_the_permission_default(live, ai, api_world, monkey
     entry = _entry(live, cid)
     assert entry["bypass"] is True and entry["decided_by"] == "hq"
     assert api_world["bypass"] == [True]
+
+
+def _damage_project():
+    path = projects._default_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"projects": {"p1": {"launch_defaults": {"bypass": "no"}}}}))
+
+
+def test_a_damaged_project_setting_starts_asking(live, ai, api_world, monkeypatch):
+    """#3031: nobody confirms this start, so the operator's default doesn't decide for a project
+    whose own setting can't be read."""
+    _set(**STARTS)
+    _mode("console")
+    _bypass_default_on(monkeypatch)
+    _damage_project()
+    script = _start_turn(ai)
+    cid = live.new()
+    live.ask(cid, "start a session in api")
+    result = _session_result(script)
+    assert result.get("ran") == "started" and result["skips_permission_prompts"] is False, result
+    assert _entry(live, cid)["bypass"] is False and api_world["bypass"] == [False]
+
+
+def test_a_project_setting_damaged_before_the_create_starts_nothing(
+    live, ai, api_world, monkeypatch
+):
+    _set(**STARTS)
+    _mode("console")
+    _bypass_default_on(monkeypatch)
+    api_world["before_create"] = _damage_project
+    _start_turn(ai)
+    cid = live.new()
+    live.ask(cid, "start a session in api")
+    entry = _entry(live, cid)
+    assert entry["state"] == "pending" and entry["bypass_default"] is False
+    assert api_world["created"] == []
 
 
 def test_where_widening_asks_the_start_asks_too_and_hq_says_why(live, ai, api_world, monkeypatch):

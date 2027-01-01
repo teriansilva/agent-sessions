@@ -200,7 +200,7 @@ There are three public kinds: **playbooks** and **skills** (the existing feed), 
 | D5 | Specialists preselect an engine and a model and are versioned; a mission pins the version. A per-mission model override never edits the specialist | 2026-10-23 · operator ("preselected model", "model and engine") |
 | D6 | Specialists replicate; capacity replaces exclusivity. Approved alternates per role | 2026-10-23 · operator ("a pool … each specialist is replicated") |
 | D7 | Missions run on API sessions only; patrols may be terminal or API | 2026-10-23 · derived (#1472 §2), confirmed by D17 |
-| D8 | Mission agents follow the Commander's permission setting; missions an automation starts always ask. Replaces "permission bypass stays off for mission step sessions" (2026-10-23, derived) | #3022 |
+| D8 | Mission agents follow the Commander's permission setting; a mission an automation starts follows that automation's own approved choice, off by default. Replaces "permission bypass stays off for mission step sessions" (2026-10-23, derived) | #3022 |
 | D9 | Every objective names a project; mission-local procedures are allowed, under the same validation | 2026-10-23 · derived (reversible) |
 | D10 | Checklists are removed completely, with no migration | 2026-10-23 · operator ("checklists are probably redundant"); amended 2026-10-25, operator ("We don't need backwards compatibility for checklists. They can go completely.") |
 | D11 | Equipment binds to projects and lives only as long as one step's session | 2026-10-23 · derived, least privilege |

@@ -148,7 +148,7 @@ test("by hand: a project, a procedure and its team; every run waits for approval
     inputs: { project_id: PROJECT.id, flow_id: "review", team: TEAM, start: "approval" },
   });
   await expect(page.getByTestId("editor-scope-lines")).toContainText("Each run starts ONE mission");
-  await expect(page.getByTestId("editor-scope-lines")).toContainText("never bypass");
+  await expect(page.getByTestId("editor-scope-lines")).toContainText("agents ask before using a tool");
 });
 
 test("from a webhook: one pull request per run, named by three typed fields of the delivery", async ({ page }) => {
@@ -233,7 +233,13 @@ test("released: unattended warns, and the Limits step holds until the run has an
   await page.getByTestId("play-start").getByRole("button", { name: "Unattended" }).click();
   const what = page.getByTestId("play-start-what");
   await expect(what).toContainText("Agents start without asking you");
-  await expect(what).toContainText("still never skip tool prompts");
+  await expect(what).toContainText("Nothing here merges");
+  // Its agents ask until the operator says otherwise, and the choice says what it gives up (#3022).
+  const skip = page.getByTestId("mission-bypass");
+  await expect(skip).not.toBeChecked();
+  await skip.check();
+  await expect(page.getByText("Nothing stops the mission’s agents before they delete")).toBeVisible();
+  await skip.uncheck();
   await animationsSettled(page);
   await targetsAndOverflow(page, "main");
   await toStep(page, "Limits");

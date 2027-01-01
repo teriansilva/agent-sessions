@@ -102,6 +102,8 @@ describe("run_playbook", () => {
   it("sends who closes only when the mission closes itself, and the wake-only conditions", () => {
     expect((formAction(form({ playClose: "operator" })) as PluginShape).inputs).not.toHaveProperty("close");
     expect((formAction(form({ playClose: "routine" })) as PluginShape).inputs.close).toBe("routine");
+    expect((formAction(form({ bypass: false })) as PluginShape).inputs).not.toHaveProperty("bypass");
+    expect((formAction(form({ bypass: true })) as PluginShape).inputs.bypass).toBe(true);
     const wake = [
       { path: "review.state", op: "exists" as const, values: [] },
       { path: "action", op: "is" as const, values: [{ text: "reviewed", type: "text" as const }] },

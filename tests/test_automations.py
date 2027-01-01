@@ -1258,7 +1258,8 @@ def test_a_repointed_project_is_refused_and_needs_reapproval(real_project):
     pub = routes.public(store.get(aid))
     assert pub["consented_scope"]["target"]["cwd"] == os.path.realpath(real_project["a"])
     assert any(real_project["a"] in line for line in pub["scope_lines"])
-    assert "Permission bypass: off (automated missions never bypass)" in pub["scope_lines"]
+    asks = "Permission bypass: off (the mission's agents ask before using a tool)"
+    assert asks in pub["scope_lines"]
     assert "The agent is chosen by the mission planner" in pub["scope_lines"]
 
     projects.update(real_project["id"], default_folder=real_project["b"])
@@ -1270,7 +1271,7 @@ def test_a_repointed_project_is_refused_and_needs_reapproval(real_project):
     assert missions.safe_list_missions()["missions"] == []  # nothing was created at b
 
 
-# ---- review round 1: automated missions never bypass (tripwire through the REAL route) ----------
+# ---- review round 1: what a mission launch skips (tripwire through the REAL route) --------------
 
 
 @pytest.fixture
@@ -1326,7 +1327,7 @@ def test_the_manual_route_reaches_the_same_launcher_and_follows_the_setting(
     real_dispatch, real_project
 ):
     """The manual (legacy plan) route has no ceiling, so with the setting on its agent skips
-    permission prompts (#3022): the automated run's `False` above is the ceiling at work."""
+    permission prompts (#3022). An automation's mission follows its own approved choice instead."""
     from agent_sessions.routes import missions as mroutes
 
     prefs.set_agent_defaults({"bypass": True})

@@ -27,6 +27,7 @@ import {
 import type { ActionProcedures } from "../../types/actions";
 import type { ShapeField } from "../../types/webhooks";
 import styles from "../automations/automations.module.css";
+import { MissionBypass } from "../automations/MissionBypass";
 import { ConditionRow } from "../automations/wizard/StepEvents";
 import { Fold, Seg } from "../automations/wizard/bits";
 import w from "../automations/wizard/wizard.module.css";
@@ -319,6 +320,11 @@ export function RunPlaybookFields({
           </p>
         )}
       </div>
+
+      <MissionBypass
+        checked={form.bypass}
+        onChange={(v) => update((x) => ({ ...x, bypass: v }))}
+      />
 
       {listHook && (
         <div className={`${styles.field} ${styles.full}`}>

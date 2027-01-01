@@ -46,6 +46,9 @@ const TRIGGERS: Record<string, Trigger> = {
 
 const ACTIONS: Record<string, [AutomationAction, Trigger?]> = {
   start_mission: [{ kind: "start_mission", project_id: "p1", instruction: text, autonomy: "dispatch_auto_choose" }],
+  "start_mission whose agents skip": [
+    { kind: "start_mission", project_id: "p1", instruction: text, autonomy: "propose", bypass: true },
+  ],
   start_session: [{ kind: "start_session", engine: "codex-api", model: null, folder: "/repo", bypass: true, message: text }],
   "start_session as a specialist": [
     {
@@ -94,7 +97,7 @@ const ACTIONS: Record<string, [AutomationAction, Trigger?]> = {
       "run_playbook",
       {
         project_id: "p1", flow_id: "main", team: {}, start: "unattended", item: "pull_request", per_item: 7,
-        variable: "work_branch", close: "routine", wake_when: [{ path: "review.state", op: "exists" }],
+        variable: "work_branch", close: "routine", bypass: true, wake_when: [{ path: "review.state", op: "exists" }],
       },
       {
         repo: { path: "repository.html_url", type: "choice", choices: ["https://forge.example/org/app"] },

@@ -645,6 +645,12 @@
           "type": "number",
           "label": "Runs per item, ever",
           "required": false
+        },
+        {
+          "name": "bypass",
+          "type": "yes_no",
+          "label": "Skip permission prompts",
+          "required": false
         }
       ],
       "outputs": [

@@ -157,26 +157,29 @@ def can_bypass(engine: str) -> bool:
     return m is not None and m.api is not None and m.api.kind in kinds.API_BYPASS_KINDS
 
 
-def bypass_default(project_id: str = "", *, engine: str = "", index: dict | None = None) -> bool:
-    """A card's starting value for permission bypass (#2351): the PROJECT's own preselection
-    (`projects.bypass_preselection`) when it sets one, else ``agent_defaults.bypass`` — the New
-    session form's resolution, so a card starts where that form would. ``False`` for an agent
-    that can't skip prompts (``can_bypass``). Never the unattended grant: an Ask launch is
-    attended, decided on the card or confirmed on a call. ``index``: a project store the caller
-    already holds under its flock (the spawn fence), else it is read fresh. Blocking."""
+def bypass_default(project_id: str = "", *, engine: str = "") -> bool:
+    """A card's starting value for permission bypass (#2351): the PROJECT's own setting when it
+    has one, else the operator's default for new sessions. ``False`` for an agent that can't skip
+    prompts (``can_bypass``).
+
+    HQ can start the session without a tap (#2487), so this is read as a grant (#3031): only a
+    genuinely absent value inherits, and a setting that can't be read means asking. For a damaged
+    value the New session form may therefore start elsewhere; the operator can still turn skipping
+    on on the card. In the spawn fence the caller holds the project store's flock, so what is read
+    here stays true until the process exists. Blocking."""
     from . import prefs, projects
 
     if engine and not can_bypass(engine):
         return False
     if project_id:
         try:
-            entity = (projects.load() if index is None else index).get(project_id)
-        except Exception:  # noqa: BLE001 — unreadable: the global default, as the form falls back
-            entity = None
-        own = projects.bypass_preselection(entity) if entity is not None else None
+            own = projects.bypass_grant(project_id)
+        except Exception:  # noqa: BLE001 — an unreadable authority record is not a grant
+            log.warning("project %s: its permission setting could not be read", project_id)
+            return False
         if own is not None:
             return own
-    return bool(prefs.get_agent_defaults()["bypass"])
+    return prefs.unattended_bypass_granted()
 
 
 def default_model(project_id: str, engine: str) -> dict:
@@ -220,9 +223,9 @@ def default_model(project_id: str, engine: str) -> dict:
     return out
 
 
-def _row_default(row: dict, index: dict | None = None) -> bool:
+def _row_default(row: dict) -> bool:
     """``bypass_default`` for a stored card, read now."""
-    return bypass_default(str(row.get("project_id") or ""), engine=row["engine"], index=index)
+    return bypass_default(str(row.get("project_id") or ""), engine=row["engine"])
 
 
 def _real(cwd: str) -> str:
@@ -1093,14 +1096,10 @@ async def _launch(cid: str, row: dict, fd: int, registry, act=None) -> None:
         # under its flock and the brief under the registration fence, both kept until the
         # process exists. Outside it (an engine's preflight probe) they are read fresh.
         why = scope_refusal()
-        if (
-            not why
-            and _row_default(row, held["index"] if held["active"] else None)
-            != row["bypass_default"]
-        ):
-            why = DEFAULT_CHANGED
         if not why and held["active"] and held["index"] is None:
-            why = PROJECT_BUSY
+            why = PROJECT_BUSY  # before the default, which is read from the same store
+        if not why and _row_default(row) != row["bypass_default"]:
+            why = DEFAULT_CHANGED
         why = (
             why
             or _project_refusal(row, held["index"] if held["active"] else None)

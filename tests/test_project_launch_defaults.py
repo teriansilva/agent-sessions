@@ -207,13 +207,10 @@ def test_no_launch_path_reads_launch_defaults():
     readers in the server. A mission dispatch, an automation, a handoff or a playbook flow that
     read them would turn a form preference into a launch grant (``bypass``).
 
-    The one exception (#2351) is the bypass preselection alone, read through
-    `projects.bypass_preselection` by an ATTENDED Ask/call session card as the value it starts
-    from — the operator confirms it on the card or by voice, exactly as on the New session form.
-    The model and effort preselection is read the same way, through `projects.model_preselection`,
-    by the same card (`ask_proposals.default_model`): shown on the card, confirmed by its tap.
-    A mission's launches read the project's permission setting too (#3022), strictly and through
-    their own reader, `projects.bypass_grant`: the setting decides there.
+    The exceptions: the permission setting decides for a mission's launches (#3022) and is what an
+    HQ session card, which HQ may start itself, starts from (#2351, #3031). Both read it strictly,
+    through `projects.bypass_grant`. The model and effort preselection is read through
+    `projects.model_preselection` by the same card (`ask_proposals.default_model`).
     HQ takes the project's agent, `projects.engine_preselection`, when nobody named one (#2487)."""
     src = Path(__file__).resolve().parent.parent / "src" / "agent_sessions"
 
@@ -225,7 +222,6 @@ def test_no_launch_path_reads_launch_defaults():
         )
 
     assert readers(r"launch_defaults") == ["projects.py", "routes/sessions.py"]
-    assert readers(r"bypass_preselection") == ["ask_proposals.py", "projects.py"]
-    assert readers(r"projects\.bypass_grant") == ["mission_dispatch.py"]
+    assert readers(r"projects\.bypass_grant") == ["ask_proposals.py", "mission_dispatch.py"]
     assert readers(r"engine_preselection") == ["ask_orchestrator.py", "projects.py"]
     assert readers(r"model_preselection") == ["ask_proposals.py", "projects.py"]

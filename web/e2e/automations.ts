@@ -64,7 +64,7 @@ export function scopeLines(config: Json): string[] {
   if (action.kind === "start_mission") {
     lines.push(`Starts a mission in project ${action.project_id}, in /repo`);
     lines.push("The agent is chosen by the mission planner");
-    lines.push("Permission bypass: off (automated missions never bypass)");
+    lines.push("Permission bypass: off (the mission's agents ask before using a tool)");
     // #1653: a new automation has no checklist; a record approved with one says it is inert.
     if (action.checklist_id && action.checklist_id !== ":none")
       lines.push(`Checklist (removed, not used): ${action.checklist_id}`);
@@ -118,7 +118,7 @@ export function scopeLines(config: Json): string[] {
           ? "Start: unattended. Each run approves this plan itself"
           : "Start: each run waits for your approval of its plan",
       );
-      lines.push("Permission bypass: off (a playbook run's agents never bypass)");
+      lines.push("Permission bypass: off (a run's agents ask before using a tool)");
     } else lines.push("Starts no session and types into none");
   } else if (action.kind === "tell_hq") {
     // `automations.describe` for "Tell HQ" (#2221).

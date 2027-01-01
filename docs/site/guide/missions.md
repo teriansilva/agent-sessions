@@ -104,7 +104,8 @@ off, so by default a mission's agents don't stop to ask before using a tool.
 - With it off, the mission shows one card for a session that asks, and you decide each request in
   the session's own pane.
 - An agent that can't skip permission prompts asks, whatever the setting says.
-- A mission an automation started always asks.
+- A mission an automation started follows that automation's own **Skip permission prompts**, which is
+  off until you turn it on there ([Automations](/guide/automations)).
 
 The timeline records "permission bypass on" or "permission bypass off" for every launch.
 

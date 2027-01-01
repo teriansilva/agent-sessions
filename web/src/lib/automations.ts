@@ -1025,6 +1025,7 @@ export function formFromAutomation(a: Automation, tz: string): EditorForm {
       f.playVariable = String(i.variable ?? "");
       f.playPerItem = Number(i.per_item ?? PLAY_PER_ITEM_DEFAULT);
       f.playClose = i.close === "routine" ? "routine" : "operator";
+      f.bypass = i.bypass === true;
       f.playWake = ((i.wake_when ?? []) as WebhookCondition[]).map(conditionDraft);
       if (f.playItem) {
         f.playRepos = (m.repo?.choices ?? []).join("\n");
@@ -1101,6 +1102,7 @@ export function formFromAutomation(a: Automation, tz: string): EditorForm {
     if (act.kind === "start_mission") {
       f.projectId = act.project_id;
       f.autonomy = act.autonomy;
+      f.bypass = act.bypass === true;
     } else if (act.kind === "start_session") {
       f.engine = act.engine;
       f.folder = act.folder;
@@ -1183,6 +1185,7 @@ function formPlugin(f: EditorForm, plugin: PluginId): PluginAction {
     };
     // The default is stored as absent, as the server stores it.
     if (f.playClose === "routine") inputs.close = "routine";
+    if (f.bypass) inputs.bypass = true;
     const out: PluginAction = { kind: "plugin", plugin, version: 1, inputs };
     if (!fromListHook(f) || !f.playItem) return out;
     inputs.item = f.playItem;
@@ -1334,6 +1337,11 @@ function runLocalProblems(f: EditorForm): string[] {
   return out;
 }
 
+/** Whether an action starts agents, so that the form's `bypass` applies to it (#3022). */
+export function startsAgents(kind: EditorForm["actionKind"]): boolean {
+  return kind === "start_session" || kind === "start_mission" || kind === "run_playbook";
+}
+
 export function formAction(f: EditorForm): AutomationAction {
   if (isPluginId(f.actionKind)) return formPlugin(f, f.actionKind);
   const message = formMessage(f);
@@ -1343,6 +1351,8 @@ export function formAction(f: EditorForm): AutomationAction {
       project_id: f.projectId,
       instruction: message,
       autonomy: f.autonomy,
+      // Sent only when chosen, so an action without it keeps its exact shape (#3022).
+      ...(f.bypass ? { bypass: true } : {}),
     };
   if (f.actionKind === "start_session")
     // `model` is fixed to null until #1189: the server refuses any other value.

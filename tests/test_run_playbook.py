@@ -18,16 +18,20 @@ import pytest
 from fastapi.testclient import TestClient
 
 import sortie_fixture as fx
-from agent_sessions import automation_effect_lock as effect_lock
 from agent_sessions import (
+    ask_proposals,
     automation_loop,
     automation_runner,
     brand,
+    mission_dispatch,
     missions,
     notifications,
+    prefs,
+    session_input,
     webhook_actions,
     webhooks,
 )
+from agent_sessions import automation_effect_lock as effect_lock
 from agent_sessions import automations as model
 from agent_sessions import automations_store as store
 from agent_sessions import mission_sorties as sorties
@@ -175,7 +179,7 @@ def test_the_stored_shape_is_strict_and_defaults_to_the_operators_approval(world
     [
         ({"start": "now"}, None, "start must be one of"),
         ({"autonomy": "dispatch"}, None, "does not take autonomy"),
-        ({"bypass": True}, None, "does not take bypass"),
+        ({"bypass": "yes"}, None, "bypass must be true or false"),
         ({"team": {"o1.review": {"id": "reviewer"}}}, None, "needs version"),
         ({"team": {"o1.review": {"id": "reviewer", "version": 0}}}, None, "specialist version"),
         ({"team": {"o1.review": {"id": "../x", "version": 1}}}, None, "specialist id"),
@@ -298,8 +302,8 @@ def test_the_consent_shows_the_plan_the_team_and_who_approves(world):
     assert "Only these repositories: https://forge.example/org/app" in lines
     assert "at most one run going, and at most 4 runs ever" in lines
     assert "The pull request's number picks work_branch" in lines
-    assert "never skip tool prompts" in lines and "Nothing here merges" in lines
-    assert "Permission bypass: off (a playbook run's agents never bypass)" in lines
+    assert "Its agents ask before using a tool" in lines and "Nothing here merges" in lines
+    assert "Permission bypass: off (a run's agents ask before using a tool)" in lines
     assert "Starts no session" not in lines
     target = pub["scope"]["target"]
     assert target["plan"] == sorties.template(world["pid"], "review", fx.TEAM)["plan"]["digest"]
@@ -331,6 +335,81 @@ def test_any_change_of_what_a_run_does_asks_for_consent_again(world, released, c
     with pytest.raises(model.AutomationError, match="widens") as e:
         routes._patch(aid, {"revision": row["revision"], "action": action})
     assert any(words in w for w in e.value.extra["widened"]), e.value.extra["widened"]
+
+
+def _skip(aid: str, on: bool, **body) -> None:
+    row = store.get(aid)
+    action = copy.deepcopy(row["config"]["action"])
+    if on:
+        action["inputs"]["bypass"] = True
+    else:
+        action["inputs"].pop("bypass", None)
+    routes._patch(aid, {"revision": row["revision"], "action": action, **body})
+
+
+def test_skipping_prompts_is_its_own_consent_and_taking_it_back_needs_none(world):
+    """#3022: on widens, and the consent says what it gives up; off is saved as it is."""
+    aid = _made(_config(_action(world["pid"])))
+    before = store.get(aid)["consented_scope"]
+    assert before["bypass"] is False and "bypass" not in before["target"]
+    with pytest.raises(model.AutomationError, match="widens") as e:
+        _skip(aid, True)
+    assert len(e.value.extra["widened"]) == 1 and "bypass" in e.value.extra["widened"][0]
+    _skip(aid, True, consent=True, scope_digest=e.value.extra["scope_digest"])
+    row = store.get(aid)
+    assert row["consented_scope"]["bypass"] is True
+    lines = "\n".join(routes.public(row)["scope_lines"])
+    assert "Permission bypass: ON" in lines and "Nothing stops its agents before they" in lines
+    assert "ask before using a tool" not in lines
+    _skip(aid, False)
+    assert store.get(aid)["consented_scope"] == before
+
+
+@pytest.mark.parametrize("default", [True, False])
+@pytest.mark.parametrize("chosen", [True, False])
+def test_a_runs_mission_follows_its_automation_and_never_the_default(world, default, chosen):
+    """#3022: the automation's own approved choice, whatever the operator's default says."""
+    prefs.set_agent_defaults({"bypass": default})
+    aid = _made(_config(_action(world["pid"], **({"bypass": True} if chosen else {}))))
+    run_ = _manual_run(aid)
+    _execute(run_)
+    mid = store.get_run(run_["id"])["mission_id"]
+
+    def skips(engine: str = "claude-api") -> bool:
+        return mission_dispatch.bypass_for(mid, world["pid"], engine)
+
+    assert skips() is chosen
+    if not chosen:
+        # A later consent never reaches back to a run approved without it.
+        with pytest.raises(model.AutomationError) as e:
+            _skip(aid, True)
+        _skip(aid, True, consent=True, scope_digest=e.value.extra["scope_digest"])
+        assert skips() is False
+        return
+    assert skips("codex") is ask_proposals.can_bypass("codex")
+    epoch = session_input.current_policy_epoch("mission")
+    _skip(aid, False)
+    assert skips() is False, "taken back: what has not started asks"
+    assert session_input.current_policy_epoch("mission") == epoch + 1, "inside the launch fence"
+
+
+def test_a_deleted_automation_grants_nothing_and_a_busy_fence_keeps_it(world, monkeypatch):
+    aid = _made(_config(_action(world["pid"], bypass=True)))
+    run_ = _manual_run(aid)
+    _execute(run_)
+    mid = store.get_run(run_["id"])["mission_id"]
+    assert mission_dispatch.bypass_for(mid, world["pid"], "claude-api") is True
+
+    def busy(scope=None):
+        raise session_input.AuthorityFenceBusy("busy")
+
+    with monkeypatch.context() as m:
+        m.setattr(session_input, "policy_transaction", busy)
+        with pytest.raises(store.StoreError) as e:
+            store.delete(aid)
+        assert e.value.status == 503 and store.get(aid)
+    store.delete(aid)
+    assert mission_dispatch.bypass_for(mid, world["pid"], "claude-api") is False
 
 
 def test_a_narrower_per_item_count_still_asks(world):

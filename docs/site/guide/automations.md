@@ -134,9 +134,14 @@ letting it expire withdraws that consent: no further step starts. A session that
 running keeps running until you stop it.
 
 This works with a schedule as well as with a webhook. To rule out unattended runs on a whole
-install, start the server with `AGENT_SESSIONS_SORTIES_UNATTENDED=0`. Either way, a run's agents never skip tool prompts (a
-request that no saved rule allows waits for you), nothing a run does merges or deploys, and the
-playbook's operator steps stay yours.
+install, start the server with `AGENT_SESSIONS_SORTIES_UNATTENDED=0`. Either way, the playbook's operator steps, such as a merge, stay yours.
+
+**Skip permission prompts.** Off, a run's agents ask before using a tool, and a request that no saved
+rule allows waits for you. On, nothing stops them before they delete, send or spend something with
+their tools. It is this automation's own choice: your default for new sessions and missions doesn't
+reach it. Turning it on asks for your approval. Turning it off reaches every agent of its missions
+that has not started yet; switch one that is running in its own session. **Start a mission** has the
+same choice, for the mission HQ plans from it. An agent that can't skip prompts asks either way.
 
 **One run per item.** With a webhook from the list, a run can be about **one pull request** or
 **one issue**. You write the repository addresses an item may come from, one per line, and name

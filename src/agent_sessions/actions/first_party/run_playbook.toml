@@ -46,6 +46,11 @@ name = "per_item"
 type = "number"
 label = "Runs per item, ever"
 
+[[inputs]]
+name = "bypass"
+type = "yes_no"
+label = "Skip permission prompts"
+
 [[outputs]]
 name = "mission"
 type = "mission"

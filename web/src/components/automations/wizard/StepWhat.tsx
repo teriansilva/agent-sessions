@@ -18,6 +18,7 @@ import { engineLabel, rosterReady, runsInTerminal } from "../../../app/engineRos
 import { said } from "../../../lib/i18n/said";
 import { useT } from "../../../lib/i18n/useT";
 import { settingsPath } from "../../../routes/settingsTabs";
+import { MissionBypass } from "../MissionBypass";
 import { LegacyTerminalStamp, SwitchToApiButton } from "../SwitchToApi";
 import {
   AUTONOMY_WORDS,
@@ -261,6 +262,7 @@ export function StepWhat({
               {t("automationWizard.action.autonomyHint")}
             </p>
           </div>
+          <MissionBypass checked={form.bypass} onChange={(v) => set("bypass", v)} />
         </div>
       )}
 

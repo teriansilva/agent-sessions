@@ -52,16 +52,18 @@ def bypass_for(mission_id: str, project_id: object, engine: str) -> bool:
     """Whether a mission's agent on ``engine`` starts skipping permission prompts (#3022): the
     operator's own setting, the project's when it has one, else the default for new sessions AND
     missions (`agent_defaults.bypass`). Nobody confirms each launch, so every reading fails closed:
-    a setting that can't be read is not a grant. An agent that can't skip asks, and so does every
-    agent of a mission an automation started: the automation's consent says they never skip.
-    Blocking."""
+    a setting that can't be read is not a grant. An agent that can't skip asks. A mission an
+    automation started follows that automation's own approved choice instead. Blocking."""
     from . import ask_proposals, automations_store, projects
 
     try:
-        if not ask_proposals.can_bypass(engine) or missions.sortie(mission_id) is not None:
+        if not ask_proposals.can_bypass(engine):
             return False
-        if automations_store.started_mission(mission_id) is not False:
-            return False
+        automated = automations_store.mission_bypass(mission_id)
+        if automated is not None:
+            return automated
+        if missions.sortie(mission_id) is not None:
+            return False  # a run's mission without its origin row: whose choice is unknown
         if project_id:
             own = projects.bypass_grant(str(project_id))
             if own is not None:

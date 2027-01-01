@@ -77,11 +77,11 @@ class Project:
     # API; legacy entities may have "" and fall back to ``folders[0]`` on read (see ``_from_raw``).
     default_folder: str = ""
     # What a NEW session in this project starts with (#1508): any of ``engine``, ``model``,
-    # ``effort``, ``bypass``; an absent key follows the global ``agent_defaults``. Only ever a
-    # PRESELECTION — on the New session form, and as an Ask/call session card's starting value
-    # (bypass through `bypass_preselection`, #2351; model and effort through
-    # `model_preselection`). No unattended launch path reads it (pinned by a test), and every
-    # launch still sends what the operator confirmed.
+    # ``effort``, ``bypass``; an absent key follows the global ``agent_defaults``. A
+    # PRESELECTION on the New session form and for an HQ session card's agent, model and effort.
+    # ``bypass`` is also the operator's permission setting for a mission's launches (#3022) and a
+    # session HQ starts (#3031), which read it strictly (`bypass_grant`). The readers are pinned
+    # by a test.
     launch_defaults: dict = field(default_factory=dict)
     # What HQ sends here (#2728, epic #2494 P2): the Commander's own words, read by HQ's routing.
     # Written only by the Commander (the PATCH refuses in-process requests). "" = says nothing.
@@ -266,20 +266,12 @@ def _coerce_learned(raw: object) -> tuple[dict, ...]:
     return tuple(out[:LEARNED_MAX])
 
 
-def bypass_preselection(project: Project) -> bool | None:
-    """The project's own permission-bypass PRESELECTION (#2351), or ``None`` when it follows the
-    global default. Read by a session card (`ask_proposals.bypass_default`) as the value it starts
-    from. A launch nobody confirms reads `bypass_grant` instead."""
-    value = project.launch_defaults.get("bypass")
-    return value if isinstance(value, bool) else None
-
-
 def bypass_grant(pid: str, path: Path | None = None) -> bool | None:
-    """The project's own permission setting as an unattended launch reads it (#3022,
-    `mission_dispatch.bypass_for`): its boolean, or ``None`` when it sets none and the operator's
-    default decides. Only a genuinely ABSENT value inherits: a store, an entry or a value that
-    can't be read raises `ProjectsUnreadable`, because the default it would fall back to may grant
-    what this project withheld. Blocking."""
+    """The project's own permission setting as a launch nobody confirms reads it (#3022
+    `mission_dispatch.bypass_for`, #3031 `ask_proposals.bypass_default`): its boolean, or ``None``
+    when it sets none and the operator's default decides. Only a genuinely ABSENT value inherits:
+    a store, an entry or a value that can't be read raises `ProjectsUnreadable`, because the
+    default it would fall back to may grant what this project withheld. Blocking."""
     entry = _strict_entries(path or _default_path()).get(pid)
     if entry is None:
         return None
