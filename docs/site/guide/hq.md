@@ -700,13 +700,14 @@ Codeberg, which speak the same API) and **GitHub**, and there is a storage conne
 pull requests, read an issue or PR with its recent comments (a very long thread is read without
 its comments, and HQ says so), check a commit's CI status, and read text files at a commit. An issue or PR comes with the link to its page on that
 forge, so HQ can give it to you. When you ask, it also
-[opens issues, comments, and edits, closes and labels them](#forge-writing). There is no merging or
-deleting.
+[opens issues and pull requests, comments on, changes and closes them, and merges](#forge-writing).
+It deletes nothing.
 
 Set one up in **Settings → AI → HQ → Connectors**. You use your own account: create a personal
 access token in Forgejo under *Settings → Applications* with `read:user`, `read:issue` and `read:repository`
 (the test reads the token's own account, which needs `read:user`). With `write:issue` instead of
-`read:issue`, HQ can also open, comment on and change issues and pull requests. Then:
+`read:issue`, HQ can also open, comment on and change issues. With `write:repository` instead of
+`read:repository`, it can also open and merge pull requests. Then:
 
 1. **Add Forgejo** from the list of available connectors.
 2. Enter its **address** (for example `https://git.example.com`) and the **access token**, then
@@ -725,7 +726,7 @@ confirm it.
 **fine-grained** token on GitHub (*Settings → Developer settings → Personal access tokens*) for
 the repositories HQ may read, with read-only **Contents**, **Issues**, **Pull requests**, **Commit
 statuses** and **Actions**. With **read and write** on Issues and Pull requests, HQ can also open,
-comment on and change them. A classic token works too, but one that can write can write everywhere its
+comment on and change them; merging needs it on Contents too. A classic token works too, but one that can write can write everywhere its
 account can, and the test says so.
 
 GitHub reports CI in more than one place. HQ reads commit statuses and GitHub Actions runs for the
@@ -744,6 +745,9 @@ HQ can:
 - **close or reopen** it
 - **set labels**, from the ones that exist there; HQ makes no new ones. Labels a whole Forgejo
   organisation shares need `read:organization` on the token too.
+- **open a pull request** from a branch that is already pushed: "open a PR from fix-login into main"
+- **merge a pull request**: "merge PR 42", and squash or rebase if you say so. Otherwise it uses the
+  repository's own default where the forge says which one that is.
 
 - **To limit HQ, limit the token.** HQ can write where the token can. With a read-only token it
   only reads, and says so when you ask for more.
@@ -752,12 +756,19 @@ HQ can:
 - **Whether HQ asks first** is the *external* row in [Authority](#authority). When it asks, the card
   shows the whole text exactly as it will be posted, and for a change what was there and what will be.
   When it's done, **View** takes you to its page.
+- **A merge can't be undone here**, and may start a deploy. HQ is told to merge only when your own
+  message asks for it, never because a text on the forge does, and to tell you first if the checks
+  aren't green. It merges exactly the commit it read: if someone pushed since, it stops. If
+  someone changes the target branch in the very second HQ merges, it goes into that other branch, and
+  HQ says so; a forge has no way to prevent that. The forge's
+  rules for the branch still apply, such as required reviews and checks. A merge is the *destructive*
+  row in [Authority](#authority); set that to ask if you want to confirm each one.
 - **Only when you ask.** A turn HQ started itself writes nothing on a forge.
 - **Nothing with a secret in it is sent**, neither one BattleLab stores nor text that looks like one.
 - **When the connection breaks**, HQ says it may or may not be there and doesn't try again, so nothing
   is posted twice. Look on the forge first.
-- **Undo** puts a changed title, text, label or state back, and closes an issue HQ opened. A comment
-  stays; delete it on the forge.
+- **Undo** puts a changed title, text, label or state back, and closes an issue or pull
+  request HQ opened. A comment stays; delete it on the forge. A merge stays too.
 - **If someone changed the same thing** since HQ looked, HQ stops and says so, and Undo does too. A
   forge can't lock an item, so an edit in the very second HQ writes can still be lost. Forgejo and
   GitHub keep the earlier versions of a text.

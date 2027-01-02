@@ -5,6 +5,7 @@ CI only). What stands there afterwards is read by a client of the test's own."""
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import time
 from urllib.parse import urlsplit
@@ -12,6 +13,8 @@ from urllib.parse import urlsplit
 import httpx
 import pytest
 
+from agent_sessions import ask_forge, connector_http
+from agent_sessions.connectors import store
 from drive_harness import result
 from test_ask_operations import ai, answer, call, live  # noqa: F401
 from test_connectors_real_servers import BASE, SERVERS, servers  # noqa: F401
@@ -186,3 +189,97 @@ def test_changes_stand_there_and_undo_puts_them_back(live, ai, real):
             assert time.monotonic() < end, _cards(live, cid)[-1]
             time.sleep(0.2)
     assert now() == was
+
+
+def pushed(real: Forge, branch: str, name: str, *, new: bool) -> str:
+    """A commit that adds a file on ``branch``, made from main when ``new``: its sha."""
+    at = {"branch": "main", "new_branch": branch} if new else {"branch": branch}
+    made = {**at, "content": "aGkK", "message": f"add {name}"}
+    got = real.do("POST", f"/repos/{real.repo}/contents/{name}", 201, json=made)
+    return got["commit"]["sha"]
+
+
+def found(real: Forge, title: str) -> None:
+    for _ in range(60):
+        rows = real.do("GET", f"/repos/issues/search?q={title}&type=pulls&state=open", 200)
+        if any(i["repository"]["full_name"] == real.repo for i in rows):
+            return
+        time.sleep(0.5)
+    raise AssertionError("the server's search never found the pull request")
+
+
+def mergeable(real: Forge, n: int) -> dict:
+    """The server checks a new pull request for conflicts in the background."""
+    for _ in range(60):
+        pr = real.do("GET", f"/repos/{real.repo}/pulls/{n}", 200)
+        if pr["mergeable"]:
+            return pr
+        time.sleep(0.5)
+    raise AssertionError(pr)
+
+
+def merges(live, ai, real: Forge, n: int, title: str, **kw):
+    ref = {"connector_index": 0, "item_ref": f"issue:{real.repo}#{n}"}
+    script = ai(
+        call("list_connectors", {}, cid="l"),
+        call("connector_search", {"connector_index": 0, "kind": "pulls", "query": title}, cid="s"),
+        call("connector_read", ref, cid="read"),
+        call("propose_forge", {**ref, "action": "merge", **kw}, cid="m"),
+        answer("ok"),
+    )
+    assert live.ask(live.new(), "merge it").status_code == 200
+    return result(script, "m")
+
+
+def test_a_pull_request_is_opened_and_merged_at_the_commit_hq_read(live, ai, real):
+    connect(live, real, "write")
+    head = pushed(real, "fix/clock", "clock.txt", new=True)
+    opened = {"action": "open_pull", "item_ref": f"repo:{real.repo}", "title": "Clockwork",
+              "text": TEXT, "from_branch": "fix/clock"}  # fmt: skip
+    script = ask(live, ai, real, ("a", opened), ("b", opened))
+    assert result(script, "a").get("ran") == "done", result(script, "a")
+    again = result(script, "b")
+    assert again.get("ran") == "failed" and "already a pull request" in again["outcome"], again
+    pr = mergeable(real, 2)
+    assert (pr["title"], pr["body"], pr["head"]["sha"], pr["base"]["ref"]) == (
+        "Clockwork", TEXT, head, "main",
+    )  # fmt: skip
+    found(real, "Clockwork")
+
+    # A merge of a commit that isn't the newest any more: the server itself refuses it.
+    newer = pushed(real, "fix/clock", "more.txt", new=False)
+    for _ in range(60):
+        if mergeable(real, 2)["head"]["sha"] == newer:
+            break
+        time.sleep(0.5)
+    inst = store.read()["instances"][0]
+    bound = ask_forge._bound(inst["id"], ask_forge._connection(inst))
+    o, _, r = real.repo.partition("/")
+    old = {"Do": "merge", "head_commit_id": head}
+    sent = connector_http._forge_write(
+        bound, "merge_forgejo", {"o": o, "r": r, "n": "2"}, old, lambda _f: None
+    )
+    got = asyncio.run(sent)
+    assert (got["outcome"], got["status"]) == ("failed", 409), got
+    assert real.do("GET", f"/repos/{real.repo}/pulls/2", 200)["merged"] is False
+
+    done = merges(live, ai, real, 2, "Clockwork", method="squash")
+    assert done.get("ran") == "done", done
+    after = real.do("GET", f"/repos/{real.repo}/pulls/2", 200)
+    assert after["merged"] is True and after["head"]["sha"] == newer
+    names = {f["name"] for f in real.do("GET", f"/repos/{real.repo}/contents?ref=main", 200)}
+    assert {"clock.txt", "more.txt"} <= names
+
+
+def test_a_protected_branch_is_not_merged_into(live, ai, real):
+    connect(live, real, "write")
+    pushed(real, "fix/clock", "clock.txt", new=True)
+    rule = {"rule_name": "main", "required_approvals": 1}
+    real.do("POST", f"/repos/{real.repo}/branch_protections", 201, json=rule)
+    made = {"title": "Clockwork", "head": "fix/clock", "base": "main"}
+    real.do("POST", f"/repos/{real.repo}/pulls", 201, json=made)
+    mergeable(real, 2)
+    found(real, "Clockwork")
+    got = merges(live, ai, real, 2, "Clockwork")
+    assert got.get("ran") == "failed" and "a rule of the branch" in got["outcome"], got
+    assert real.do("GET", f"/repos/{real.repo}/pulls/2", 200)["merged"] is False

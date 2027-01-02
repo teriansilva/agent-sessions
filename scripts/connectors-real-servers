@@ -94,10 +94,11 @@ docker run --detach --rm --name "$RUN-nc" --network "$RUN" --env-file "$WORK/nc.
 docker run --detach --rm --name "$RUN-imap" --env-file "$WORK/imap.env" \
   --volume "$WORK/tls:/etc/dovecot/ssl:ro" --tmpfs /srv/vmail:size=256m,uid=1000,gid=1000,mode=0700 \
   --publish 127.0.0.1::31993 --publish 127.0.0.1::31143 "$DOVECOT" >/dev/null
+# exec: its git hooks lie there, and a pull request counts as merged only once one ran.
 docker run --detach --rm --name "$RUN-forge" \
   --env FORGEJO__security__INSTALL_LOCK=true --env FORGEJO__database__DB_TYPE=sqlite3 \
   --env FORGEJO__server__OFFLINE_MODE=true --env FORGEJO__mailer__ENABLED=false \
-  --tmpfs /var/lib/gitea:size=512m,uid=1000,gid=1000,mode=0755 \
+  --tmpfs /var/lib/gitea:exec,size=512m,uid=1000,gid=1000,mode=0755 \
   --publish 127.0.0.1::3000 "$FORGEJO" >/dev/null
 
 # Synapse with accounts the tests make themselves (its registration secret), talking to nobody: no
@@ -172,13 +173,13 @@ for i in $(seq 1 120); do
   [ "$i" -lt 120 ] || { echo "Forgejo did not come up" >&2; exit 1; }
   sleep 1
 done
-# One account with three tokens: the test's own, one HQ may write issues with, one that only reads.
+# One account with three tokens: the test's own, one HQ may write with, one that only reads.
 forgejo() { docker exec "$RUN-forge" forgejo admin user "$@"; }
 forgejo create --username jordan --email jordan@example.org --random-password \
   --must-change-password=false >/dev/null
 forge_token() { forgejo generate-access-token --username jordan --token-name "$1" --scopes "$2" --raw; }
 FORGE_OWN="$(forge_token own all)"
-FORGE_WRITE="$(forge_token write read:user,write:issue,read:repository)"
+FORGE_WRITE="$(forge_token write read:user,write:issue,write:repository)"
 FORGE_READ="$(forge_token read read:user,read:issue,read:repository)"
 export FORGE_OWN FORGE_WRITE FORGE_READ FORGE_ORIGIN="http://127.0.0.1:$FORGE_PORT"
 

@@ -987,14 +987,24 @@ FORGE_WRITES = {
     "title_text": ("PATCH", "/repos/{o}/{r}/issues/{n}", ("title", "body")),
     "state": ("PATCH", "/repos/{o}/{r}/issues/{n}", ("state",)),
     "labels": ("PUT", "/repos/{o}/{r}/issues/{n}/labels", ("labels",)),
+    "pull": ("POST", "/repos/{o}/{r}/pulls", ("title", "body", "head", "base")),
+    # A merge names the exact commit: the forge itself refuses a branch that moved on.
+    "merge_forgejo": ("POST", "/repos/{o}/{r}/pulls/{n}/merge", ("Do", "head_commit_id")),
+    "merge_github": ("PUT", "/repos/{o}/{r}/pulls/{n}/merge", ("merge_method", "sha")),
 }
+#: How a pull request can be merged, and which row does it on which forge. Its answer has no number
+#: (Forgejo's is empty): whether it merged is read from the pull request afterwards.
+FORGE_MERGE_METHODS = ("merge", "squash", "rebase")
+FORGE_MERGES = {"forgejo-api": "merge_forgejo", "github-rest": "merge_github"}
 #: The ones that change an item: their answer says how it stands now.
 FORGE_CHANGES = frozenset({"title", "text", "title_text", "state", "labels"})
 FORGE_BASES = {"forgejo-api": "/api/v1", "github-rest": ""}
 _FORGE_PATH_RE = re.compile(
     r"(?:/api/v1)?/repos/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}"
-    r"/issues(?:/[1-9][0-9]{0,9}(?:/comments|/labels)?)?"
+    r"/(?:issues(?:/[1-9][0-9]{0,9}(?:/comments|/labels)?)?|pulls(?:/[1-9][0-9]{0,9}/merge)?)"
 )
+#: A branch of the repository itself: never another's (``owner:branch``), never a revision.
+FORGE_BRANCH_RE = re.compile(r"(?!-)(?!.*(?:\.\.|@\{))[^\s:~^?*\[\\\x00-\x20\x7f]{1,250}")
 #: A forge answers with what it stored, so its reply is as long as the text and more.
 _FORGE_REPLY_MAX = 1024 * 1024
 #: Encryption's own requests (#3016), by the step `matrix_crypto` names. Each passes the same
@@ -1215,8 +1225,10 @@ async def _send_once(
     (#1839, 2026-11-01; `docs/invariants/connectors.md`): closing it would mean holding the app-wide
     registration fence across network I/O."""
     url = f"{bound.origin}{path}"
+    # A forge merges, and runs its hooks, before it answers.
+    slow = forge in FORGE_MERGES.values()
     try:
-        async with asyncio.timeout(TOTAL_TIMEOUT_S):
+        async with asyncio.timeout(FILE_TIMEOUT_S if slow else TOTAL_TIMEOUT_S):
             dest = await net_vetting.vet(
                 url,
                 resolve=_resolve,
@@ -1247,7 +1259,9 @@ async def _send_once(
 
                 extensions["trace"] = trace
             async with httpx.AsyncClient(
-                timeout=httpx.Timeout(READ_TIMEOUT_S, connect=CONNECT_TIMEOUT_S),
+                timeout=httpx.Timeout(
+                    FILE_TIMEOUT_S if slow else READ_TIMEOUT_S, connect=CONNECT_TIMEOUT_S
+                ),
                 transport=_TRANSPORT,
                 trust_env=False,
                 follow_redirects=False,
@@ -1292,6 +1306,8 @@ async def _send_once(
             "message_id": "",
             "status": status,
         }
+    if forge in FORGE_MERGES.values():
+        return {"outcome": "sent", "code": "", "message_id": ""}
     try:
         reply = json.loads(bytes(buf))
     except (ValueError, UnicodeDecodeError, RecursionError):
@@ -1471,6 +1487,12 @@ def _forge_value(key: str, value: object) -> bool:
         return value in ("open", "closed")
     if key == "labels":
         return isinstance(value, list) and all(type(v) in (int, str) and v for v in value)
+    if key in ("Do", "merge_method"):
+        return value in FORGE_MERGE_METHODS
+    if key in ("head_commit_id", "sha"):
+        return isinstance(value, str) and bool(re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", value))
+    if key in ("head", "base"):
+        return isinstance(value, str) and bool(FORGE_BRANCH_RE.fullmatch(value))
     return isinstance(value, str)
 
 
@@ -1485,6 +1507,7 @@ async def _forge_write(
         not bound.for_forge
         or bound.adapter not in FORGE_BASES
         or set(body) != set(keys)
+        or (what in FORGE_MERGES.values() and what != FORGE_MERGES[bound.adapter])
         or not all(_forge_value(k, v) for k, v in body.items())
         or not _FORGE_PATH_RE.fullmatch(path)
     ):

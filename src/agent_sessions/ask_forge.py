@@ -1,6 +1,7 @@
 """HQ writes to the Commander's connected Forgejo or GitHub (#2998, epic #2494): open an issue,
 comment on an issue or a pull request, change its title or text, close or reopen it, set its labels,
-and the Commander's Undo of each except a comment.
+open a pull request from a branch that is there, merge one, and the Commander's Undo of each
+except a comment and a merge.
 
 **Switched by** ``kinds.FORGE_WRITE_APPROVED``. Off, the tool is not offered and refuses, and no
 write gets the credential.
@@ -17,8 +18,14 @@ the step stops if what it changes is different by then (`_seen`). Neither forge 
 check that itself, so an edit that lands between that read and the write is overwritten; both keep
 the history of a text. HQ replaces a whole text only if it read it whole; else it names the part.
 
+**A merge is of the commit HQ read.** Its card names the commit, the branch it goes into and how
+it is merged. The request carries the commit, so the forge itself refuses a branch that moved on,
+and its own rules for the branch decide. The forge's yes isn't enough, and a lost one isn't the
+end: the pull request is read again, and only one that says merged at that commit is done. Neither
+forge lets the request name the target: one changed after the last look is merged into, and said.
+
 **Undo works from the entry's own record**: the draft holds what was there and what HQ put there,
-``made`` how the item stood right after. An issue HQ opened is closed.
+``made`` how the item stood right after. An issue or pull request HQ opened is closed.
 
 **One request, never repeated** (``connector_http._forge_write``). A lost answer, or anything that
 goes wrong after the request may have left, is ``unconfirmed``: a forge has no key that would make a
@@ -57,6 +64,7 @@ GROUP = "forge"
 TOOL = "propose_forge"
 ISSUE, COMMENT, EDIT = "forge.issue", "forge.comment", "forge.edit"
 CLOSE, REOPEN, LABELS = "forge.close", "forge.reopen", "forge.labels"
+PULL, MERGE = "forge.pull", "forge.merge"
 UNDO = "forge.undo"
 ACTIONS = {
     "open_issue": ISSUE,
@@ -65,10 +73,16 @@ ACTIONS = {
     "close": CLOSE,
     "reopen": REOPEN,
     "set_labels": LABELS,
+    "open_pull": PULL,
+    "merge": MERGE,
 }
+#: The steps that put up something new, by the row of `connector_http.FORGE_WRITES`.
+OPENS = {ISSUE: "issue", PULL: "pull"}
 STEPS = frozenset(ACTIONS.values())
-#: What Undo can take back. A comment stays.
-UNDOABLE = STEPS - {COMMENT}
+#: What Undo can take back. A comment and a merge stay.
+UNDOABLE = STEPS - {COMMENT, MERGE}
+#: How often, and how far apart, a pull request is asked whether it can be merged, and is.
+MERGED_LOOKS, MERGED_WAIT_S = 3, 1.0
 #: A state change: what it was, what it becomes.
 STATES = {CLOSE: ("open", "closed"), REOPEN: ("closed", "open")}
 LABELS_MAX = 20
@@ -89,7 +103,7 @@ FAILED_CODES = frozenset(
     {
         "forbidden", "rejected", "not_found", "issues_off", "archived", "invalid", "too_large",
         "rate_limited", "moved", "unreachable", "write_disabled", "stale", "secret_now",
-        "changed", "blocked", "label_gone",
+        "changed", "blocked", "label_gone", "no_pull", "merge_blocked", "head_moved",
     }
 )  # fmt: skip
 
@@ -307,6 +321,73 @@ def _strings(part: dict) -> list[str]:
     return [s for v in part.values() for s in (v if isinstance(v, list) else [v])]
 
 
+def _branch(value: object, key: str) -> str:
+    name = value.strip() if isinstance(value, str) else ""
+    if not connector_http.FORGE_BRANCH_RE.fullmatch(name):
+        raise Refused(f"refused: {key} is the name of a branch of that repository")
+    return name
+
+
+async def _new_pull(listed: dict, args: dict, at: dict) -> dict:
+    """``{head, base}`` of a pull request to open: two branches the repository has now."""
+    o, r = at["o"], at["r"]
+    head = _branch(args.get("from_branch"), "from_branch")
+    try:
+        bound = await asyncio.to_thread(connector_hq._bound_now, listed)
+        base = args.get("into_branch") or (await forge_items.repo(bound, o, r))["default_branch"]
+        base = _branch(base, "into_branch")
+        if head == base:
+            raise Refused("refused: a pull request goes from one branch into another")
+        for name in (head, base):
+            if not await forge_items.has_branch(bound, o, r, name):
+                raise Refused(
+                    f"refused: that repository has no branch “{name}”. HQ makes none; it has to "
+                    "be pushed first"
+                )
+    except connector_http.ConnectorError as e:
+        raise connector_hq._error(e) from None
+    return {"head": head, "base": base}
+
+
+async def _merge_of(turn: connector_hq.TurnConnectors, listed: dict, args: dict, at: dict) -> dict:
+    """``{commit, base, method}`` of a merge: the commit HQ was shown, if it still is the newest."""
+    o, r, method = at["o"], at["r"], args.get("method")
+    try:
+        bound = await asyncio.to_thread(connector_hq._bound_now, listed)
+        if not (await forge_items.item(bound, o, r, int(at["n"])))["pull"]:
+            raise Refused("refused: that is an issue, not a pull request")
+        for look in range(MERGED_LOOKS):
+            if look:
+                await asyncio.sleep(MERGED_WAIT_S)
+            now = await forge_items.pull(bound, o, r, int(at["n"]))
+            # Forgejo also says "can't" while it is still checking, right after a push.
+            if not (now["conflict"] and now["open"] and not now["draft"]):
+                break
+        seen = turn.versions.get((args["connector_index"], f"head {args['item_ref']}"))
+        why = (
+            "it is merged already" if now["merged"]
+            else "it is closed; reopen it first" if not now["open"]
+            else "it is marked as a draft" if now["draft"]
+            else "you haven't read it as it is now; read it with connector_read first"
+            if seen != now["head"]
+            else "the forge says it can't be merged now: a conflict, or it is still checking"
+            if now["conflict"]
+            else ""
+        )  # fmt: skip
+        if why:
+            raise Refused(f"refused: {why}")
+        methods = (await forge_items.repo(bound, o, r))["methods"]
+    except connector_http.ConnectorError as e:
+        raise connector_hq._error(e) from None
+    if method is None and methods:
+        method = methods[0]
+    if method not in methods:
+        raise Refused(
+            f"refused: method is one that repository allows: {', '.join(methods) or 'none'}"
+        )
+    return {"commit": now["head"], "base": _branch(now["base"], "its target"), "method": method}
+
+
 async def prepare(turn: connector_hq.TurnConnectors, args: dict, *, own: bool) -> dict:
     """What `propose_forge` stages: ``{op, target, title, fields, draft, index}``. ``own``: HQ
     started this turn itself. Raises ``Refused``."""
@@ -320,20 +401,26 @@ async def prepare(turn: connector_hq.TurnConnectors, args: dict, *, own: bool) -
     idx, listed = connector_hq._listed(turn, args)
     if listed["category"] != "versioning":
         raise Refused("refused: that connector is not a forge")
-    _kind, at = connector_hq._ref(turn, idx, args, ("repo",) if op_id == ISSUE else ("issue",))
+    _kind, at = connector_hq._ref(turn, idx, args, ("repo",) if op_id in OPENS else ("issue",))
     repo = f"{at['o']}/{at['r']}"
     draft: dict | None = None
-    if op_id not in (ISSUE, COMMENT):
+    text = ""
+    if op_id == MERGE:
+        title = f"{repo}#{at['n']}"
+        fields = {"repo": repo, "number": int(at["n"]), **await _merge_of(turn, listed, args, at)}
+    elif op_id not in (*OPENS, COMMENT):
         was, to = await _change(turn, listed, op_id, args, at)
-        title, text = f"{repo}#{at['n']}", ""
+        title = f"{repo}#{at['n']}"
         fields = {"repo": repo, "number": int(at["n"]), "seen": _seen(was)}
         if op_id == EDIT:
             fields["what"] = "_".join(to)
         if op_id not in STATES:
             draft = {"item": title, "was": was, "to": to}
-    elif op_id == ISSUE:
+    elif op_id in OPENS:
         title = _title(args.get("title"))
         fields = {"repo": repo, "title": title}
+        if op_id == PULL:
+            fields |= await _new_pull(listed, args, at)
         text = _text(args.get("text"), needed=False)
     else:
         title = f"{repo}#{at['n']}"
@@ -348,7 +435,10 @@ async def prepare(turn: connector_hq.TurnConnectors, args: dict, *, own: bool) -
         raise Refused(
             "refused: HQ can't write through that connector now; list again", "not_available"
         )
-    if not await asyncio.to_thread(_clean, title, text, *_strings((draft or {}).get("to", {}))):
+    named = [str(fields[k]) for k in ("head", "base") if k in fields]
+    if not await asyncio.to_thread(
+        _clean, title, text, *named, *_strings((draft or {}).get("to", {}))
+    ):
         raise Refused(NOT_CLEAN, "credential")
     if draft is not None and not await asyncio.to_thread(_clean, *_strings(draft["was"])):
         raise Refused(
@@ -356,7 +446,7 @@ async def prepare(turn: connector_hq.TurnConnectors, args: dict, *, own: bool) -
             "it; it has to be changed on the forge",
             "credential",
         )
-    if op_id in (ISSUE, COMMENT):
+    if op_id in (*OPENS, COMMENT):
         draft = {"text": text}
     return {
         "op": op_id,
@@ -471,6 +561,34 @@ async def _put(bound, at: dict, to: dict, seen: int, check) -> dict:
     return {**got, "now": after}
 
 
+async def _merge(bound, at: dict, fields: dict, check) -> dict:
+    """Merge the commit the card names into the branch it names, and look whether it is merged."""
+    o, r, n = at["o"], at["r"], int(at["n"])
+    now = await forge_items.pull(bound, o, r, n)
+    if now["head"] != fields["commit"]:
+        return {"outcome": "failed", "code": "head_moved"}
+    if now["base"] != fields["base"] or not now["open"]:
+        return {"outcome": "failed", "code": "changed"}
+    what = connector_http.FORGE_MERGES[bound.adapter]
+    how, commit = connector_http.FORGE_WRITES[what][2]
+    body = {how: fields["method"], commit: fields["commit"]}
+    got = await connector_http._forge_write(bound, what, at, body, check)
+    if got["outcome"] == "failed":
+        # 405: the branch's rules, a conflict or the method. 409: the head is another by now.
+        said = {405: "merge_blocked", 409: "head_moved", 412: "merge_blocked", 422: "merge_blocked"}
+        return {**got, "code": said.get(got.get("status"), got["code"])}
+    # Yes, or no clear answer: it may be merged, so nothing below ends as "failed". The request
+    # named the commit, so a pull request that reads merged at it settles a lost answer too.
+    for look in range(MERGED_LOOKS):
+        if look:
+            await asyncio.sleep(MERGED_WAIT_S)
+        with contextlib.suppress(connector_http.ConnectorError):
+            now = await forge_items.pull(bound, o, r, n)
+            if now["merged"] and now["head"] == fields["commit"]:
+                return {**got, "outcome": "sent", "code": "", "into": now["base"]}
+    return {**got, "outcome": "unconfirmed", "code": got["code"] or "other_answer"}
+
+
 async def _write(iid: str, facts: dict, repo: str, number: int, texts, work, *, counted=True):
     """Run ``work(bound, at, check)`` as the connector's one write now: what it answered, or the
     entry's end when nothing left."""
@@ -521,21 +639,43 @@ def _done(key: str, fields: dict, facts: dict, number: int, made: dict, **more) 
 
 async def _run(op_id: str, cid, target, fields, facts, app, operator) -> dict:
     """Write it once and say how it ended."""
+    from . import ask_operations as ops
+
     content = fields.get("_content") or {}
     number = fields.get("number", 0)
-    if op_id in (ISSUE, COMMENT):
-        issue = op_id == ISSUE
+    if op_id == MERGE:
+        got = await _write(
+            target, facts, fields["repo"], number, (fields["base"],),
+            lambda bound, at, check: _merge(bound, at, fields, check),
+        )  # fmt: skip
+        if "state" in got:
+            return got
+        more = {"into": fields["base"], "commit": fields["commit"][:10]}
+        if got["into"] != fields["base"]:
+            # Its target was changed after HQ's last look. Neither forge lets a merge name its
+            # target, so this can't be stopped, only said: it is not what the card asked for.
+            said = {**more, "now": got["into"], "repo": fields["repo"], "number": str(number)}
+            where = _c("cardsForge.forge.mergedElsewhere", **said, **_at(facts))
+            return {"state": ops.UNCONFIRMED, "outcome": where}
+        return _done("cardsForge.forge.merged", fields, facts, number, {"comment": 0}, **more)
+    if op_id in (*OPENS, COMMENT):
         text = str(content.get("text") or "")
-        body = {"title": fields["title"], "body": text} if issue else {"body": text}
+        body = {"title": fields["title"], "body": text} if op_id in OPENS else {"body": text}
+        if op_id == PULL:
+            body |= {"head": fields["head"], "base": fields["base"]}
 
         async def work(bound, at, check):
-            return await connector_http._forge_write(bound, op_id.split(".")[1], at, body, check)
+            what = OPENS.get(op_id, "comment")
+            sent = await connector_http._forge_write(bound, what, at, body, check)
+            if op_id == PULL and sent.get("status") in (409, 422):
+                return {**sent, "code": "no_pull"}
+            return sent
 
         got = await _write(target, facts, fields["repo"], number, body.values(), work)
         if "state" in got:
             return got
         new = int(got["message_id"])
-        if issue:
+        if op_id in OPENS:
             return _done("cardsForge.forge.opened", fields, facts, new, {"comment": 0})
         return _done("cardsForge.forge.commented", fields, facts, number, {"comment": new})
 
@@ -561,7 +701,7 @@ async def _undo(cid, target, fields, facts, app, operator) -> dict:
     if act is None:
         return gone
     op_id, made = act["op"], act["made"]
-    if op_id == ISSUE:
+    if op_id in OPENS:
         to, seen = {"state": "closed"}, _seen({"state": "open"})
     elif op_id in STATES:
         to, seen = {"state": STATES[op_id][0]}, made["seen"]
@@ -577,7 +717,7 @@ async def _undo(cid, target, fields, facts, app, operator) -> dict:
     )  # fmt: skip
     if "state" in got:
         return got
-    key = "cardsForge.forge.undoneClosed" if op_id == ISSUE else "cardsForge.forge.undone"
+    key = "cardsForge.forge.undoneClosed" if op_id in OPENS else "cardsForge.forge.undone"
     return _done(key, act["fields"], facts, made["number"], {})
 
 
@@ -610,7 +750,13 @@ def _describe(op_id: str, fields: dict, facts: dict) -> str:
     said = {"repo": fields["repo"], **_at(facts)}
     if op_id == ISSUE:
         return _c("cardsForge.forge.issueDescribe", title=fields["title"], **said)
+    if op_id == PULL:
+        ends = {"from": fields["head"], "into": fields["base"]}
+        return _c("cardsForge.forge.pullDescribe", title=fields["title"], **ends, **said)
     said["number"] = str(fields["number"])
+    if op_id == MERGE:
+        how = {"into": fields["base"], "method": fields["method"]}
+        return _c("cardsForge.forge.mergeDescribe", commit=fields["commit"][:10], **how, **said)
     if op_id == EDIT:
         return _c("cardsForge.forge.editDescribe", what=fields["what"], **said)
     key = {COMMENT: "comment", CLOSE: "close", REOPEN: "reopen", LABELS: "labels"}[op_id]
@@ -632,13 +778,22 @@ def forge_ops() -> tuple[Operation, ...]:
         (CLOSE, "close", "Close on the forge", "Close it", (*at, "seen")),
         (REOPEN, "reopen", "Reopen on the forge", "Reopen it", (*at, "seen")),
         (LABELS, "set_labels", "Change labels", "Change them", (*at, "seen")),
+        (
+            PULL,
+            "open_pull",
+            "Open a pull request",
+            "Open the pull request",
+            ("repo", "title", "head", "base"),
+        ),
+        (MERGE, "merge", "Merge a pull request", "Merge it", (*at, "commit", "base", "method")),
         (UNDO, "undo", "Forge", "Undo", ()),
     )
     return tuple(
         Operation(
-            op_id, GROUP, action, label, verb, "reversible" if op_id == UNDO else "external",
+            op_id, GROUP, action, label, verb,
+            {UNDO: "reversible", MERGE: "destructive"}.get(op_id, "external"),
             "forge", fields, _no_route, partial(_describe, op_id), _no_route,
-            draft=op_id in (ISSUE, COMMENT, EDIT, LABELS),
+            draft=op_id in (*OPENS, COMMENT, EDIT, LABELS),
             run=_undo if op_id == UNDO else partial(_run, op_id),
         )
         for op_id, action, label, verb, fields in rows

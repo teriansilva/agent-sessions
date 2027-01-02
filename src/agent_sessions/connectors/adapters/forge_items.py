@@ -2,6 +2,8 @@
 looks at right before it changes one. The same for `forgejo-api` and `github-rest`.
 
 * ``GET …/repos/{o}/{r}/issues/{n}`` — the item alone, never its comments
+* ``GET …/repos/{o}/{r}/pulls/{n}`` — a pull request: its head commit, where it goes, its state
+* ``GET …/repos/{o}/{r}`` and ``…/branches/{branch}`` — how it merges, and whether a branch is there
 * ``GET …/repos/{o}/{r}/labels`` and, on Forgejo, ``…/orgs/{o}/labels`` — the labels it may get
 """
 
@@ -11,7 +13,7 @@ import hashlib
 
 from ... import connector_http
 from ...connector_http import FORGE_BASES, Bound, ConnectorError
-from .common import seg, valid_name
+from .common import SHA_RE, seg, valid_name
 
 LABEL_PAGES_MAX = 6
 
@@ -41,7 +43,7 @@ def labels(adapter: str, rows: object) -> dict[str, int | str]:
 
 
 def parse(adapter: str, raw: object) -> dict:
-    """``{title, text, state, labels, merged}`` of a forge's answer. Raises ConnectorError."""
+    """``{title, text, state, labels, pull, merged}`` of a forge's answer. Raises ConnectorError."""
     if not (
         isinstance(raw, dict)
         and isinstance(raw.get("title"), str)
@@ -54,6 +56,7 @@ def parse(adapter: str, raw: object) -> dict:
         "text": lines(raw.get("body")),
         "state": raw["state"],
         "labels": labels(adapter, raw.get("labels")),
+        "pull": raw.get("pull_request") is not None,
         "merged": bool(pull.get("merged") or pull.get("merged_at")),
     }
 
@@ -67,6 +70,61 @@ def _repo(bound: Bound, o: str, r: str) -> str:
 async def item(bound: Bound, o: str, r: str, n: int) -> dict:
     raw = await connector_http._request(bound, "GET", f"{_repo(bound, o, r)}/issues/{int(n)}")
     return parse(bound.adapter, raw)
+
+
+async def pull(bound: Bound, o: str, r: str, n: int) -> dict:
+    """``{open, merged, draft, conflict, head, base}`` of a pull request: ``head`` its newest
+    commit, ``base`` the branch it goes into."""
+    raw = await connector_http._request(bound, "GET", f"{_repo(bound, o, r)}/pulls/{int(n)}")
+    got = raw if isinstance(raw, dict) else {}
+    ends = [got.get(k) if isinstance(got.get(k), dict) else {} for k in ("head", "base")]
+    head, base = ends[0].get("sha"), ends[1].get("ref")
+    if not (
+        isinstance(head, str)
+        and SHA_RE.fullmatch(head)
+        and isinstance(base, str)
+        and base
+        and got.get("state") in ("open", "closed")
+    ):
+        raise ConnectorError("bad_reply", "the forge answered something other than a pull request")
+    return {
+        "open": got["state"] == "open",
+        "merged": got.get("merged") is True,
+        "draft": got.get("draft") is True,
+        "conflict": got.get("mergeable") is False,
+        "head": head,
+        "base": base,
+    }
+
+
+async def repo(bound: Bound, o: str, r: str) -> dict:
+    """``{default_branch, methods}``: the ways the repository lets a pull request be merged, its own
+    default first. A forge that doesn't say allows them all; its answer to the merge decides."""
+    raw = await connector_http._request(bound, "GET", _repo(bound, o, r))
+    got = raw if isinstance(raw, dict) else {}
+    flags = {
+        "merge": ("allow_merge_commits", "allow_merge_commit"),
+        "squash": ("allow_squash_merge",),
+        "rebase": ("allow_rebase", "allow_rebase_merge"),
+    }
+    methods = [
+        m
+        for m in connector_http.FORGE_MERGE_METHODS
+        if not any(got.get(flag) is False for flag in flags[m])
+    ]
+    methods.sort(key=lambda m: m != got.get("default_merge_style"))
+    branch = got.get("default_branch")
+    return {"default_branch": branch if isinstance(branch, str) else "", "methods": methods}
+
+
+async def has_branch(bound: Bound, o: str, r: str, name: str) -> bool:
+    try:
+        await connector_http._request(bound, "GET", f"{_repo(bound, o, r)}/branches/{seg(name)}")
+    except ConnectorError as e:
+        if e.code == "not_found":
+            return False
+        raise
+    return True
 
 
 async def repo_labels(bound: Bound, o: str, r: str) -> tuple[dict[str, int | str], set[str]]:

@@ -263,6 +263,12 @@ async def read_issue(bound: Bound, o: str, r: str, n: int) -> dict:
         out["pull"] = {
             "head_sha": sha(head.get("sha") if isinstance(head, dict) else None),
             "merged": bool(pr.get("merged")) if isinstance(pr, dict) else False,
+            "draft": isinstance(pr, dict) and pr.get("draft") is True,
+            **{
+                to: end["ref"]
+                for to, end in (("from", head), ("into", pr.get("base") if pr else None))
+                if isinstance(end, dict) and isinstance(end.get("ref"), str)
+            },
         }
     return out
 

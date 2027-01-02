@@ -48,7 +48,14 @@ _CALENDAR = (
     "calendar.contact_change",
 )
 
-_FORGE = ("forge.issue", "forge.edit", "forge.close", "forge.reopen", "forge.labels")
+_FORGE = (
+    "forge.issue",
+    "forge.edit",
+    "forge.close",
+    "forge.reopen",
+    "forge.labels",
+    "forge.pull",
+)
 
 #: A project's name or colour is undone only through the store's own precondition (`if_name` /
 #: `if_color`, compared under its lock), so a change landing after the last read still wins. A

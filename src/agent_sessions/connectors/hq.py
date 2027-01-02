@@ -572,6 +572,10 @@ async def read(turn: TurnConnectors, args: dict) -> tuple[dict, dict]:
                 sha = issue["pull"]["head_sha"]
                 payload["head_sha"] = sha
                 payload["merged"] = issue["pull"]["merged"]
+                payload["draft"] = issue["pull"]["draft"]
+                for end in ("from", "into"):
+                    if end in issue["pull"]:
+                        payload[end] = _guard(issue["pull"][end], 250, secrets)
                 payload["refs"] = [f"ci:{o}/{r}@{sha}", f"dir:{o}/{r}@{sha}:"]
             length = len(issue["body"]) + sum(len(c["body"]) for c in issue["comments"])
         elif kind == "ci":
@@ -631,6 +635,8 @@ async def read(turn: TurnConnectors, args: dict) -> tuple[dict, dict]:
         turn.versions[(idx, args["item_ref"])] = (
             forge_items.text_version(issue["body"]) if whole else ""
         )
+        # ... and merge only the commit it was shown.
+        turn.versions[(idx, f"head {args['item_ref']}")] = (issue["pull"] or {}).get("head_sha", "")
     return result, {"count": 1, "length": length}
 
 

@@ -54,11 +54,13 @@ AUTH_SCOPES = frozenset(
         "read:issue",
         "read:repository",
         "write:issue",
+        "write:repository",
         "contents:read",
         "issues:read",
         "issues:write",
         "pull_requests:read",
         "pull_requests:write",
+        "contents:write",
         "commit_statuses:read",
         "actions:read",
         "app-password",
@@ -95,9 +97,10 @@ STORAGE_WRITE_APPROVED = True
 #: The adapters that can write files (#2875).
 STORAGE_WRITERS = frozenset({"nextcloud"})
 
-#: Writing to the Commander's forge (#2998): open an issue, comment on or change an
-#: issue or a pull request, as the account whose token is connected. Changing existing ones was
-#: approved by the Commander's own comment 177354 on #3028. False switches it all off:
+#: Writing to the Commander's forge (#2998): open an issue or a pull request, comment on or change
+#: one, merge a pull request, as the account whose token is connected. Changing existing ones was
+#: approved by the Commander's own comment 177354 on #3028, opening and merging pull requests by
+#: comment 177658 on #3052. False switches it all off:
 #: `store.forge_writable` is always False, so the transport never gets the credential for it.
 #: True: a connected forge is one HQ writes to, wherever its token may; there is no second switch or
 #: repository list.

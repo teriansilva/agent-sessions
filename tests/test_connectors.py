@@ -206,7 +206,13 @@ def test_the_forgejo_setup_hint_names_every_scope_the_adapter_needs():
     """The probe reads ``/api/v1/user`` (``read:user``); a token made from a hint without it fails
     the test with "token does not have at least one of required scope(s): [read:user]"."""
     m = manifest.bundled()["forgejo"]
-    assert set(m.scopes) == {"read:user", "read:issue", "read:repository", "write:issue"}
+    assert set(m.scopes) == {
+        "read:user",
+        "read:issue",
+        "read:repository",
+        "write:issue",
+        "write:repository",
+    }
     assert set(m.scopes) <= kinds.AUTH_SCOPES
     for scope in m.scopes:
         assert scope in m.setup

@@ -17,7 +17,7 @@ mode = "operator"
 [auth]
 kind = "token-header"
 scheme = "token"
-scopes = ["read:issue", "write:repository"]
+scopes = ["read:issue", "write:admin"]
 
 [capabilities]
 read = ["repos", "issues", "pulls", "ci", "files"]

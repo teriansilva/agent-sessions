@@ -223,6 +223,9 @@ CLASS_OF: dict[str, str] = {
     "forge.close": "external",
     "forge.reopen": "external",
     "forge.labels": "external",
+    "forge.pull": "external",
+    # into the branch it goes to, at the exact commit HQ read; no Undo
+    "forge.merge": "destructive",
     # its Undo: only his tap stages it (`ask_undo`)
     "forge.undo": "external",
     # single entries in the Commander's own calendar and contacts (#2881), never one with guests,

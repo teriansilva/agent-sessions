@@ -378,6 +378,7 @@ def test_a_runner_backed_destructive_entry_never_acts():
 def test_every_destructive_entry_but_the_runner_can_reach_the_act_path():
     destructive = sorted(k for k, v in hq_authority.CLASS_OF.items() if v == "destructive")
     assert destructive == [
+        "forge.merge",
         "memory.delete",
         "playbook.edit",
         "project.archive",
@@ -393,9 +394,10 @@ def test_every_destructive_entry_but_the_runner_can_reach_the_act_path():
     # A setup's Undo (#2792) has a runner: it is staged only by the Commander's Undo tap and
     # confirmed as that tap, never by HQ (`test_hq_setups`).
     # Deleting or saving over a file (#2979) has one too: a card in Advanced, done at once in
-    # console mode (`_act_refusal`, `test_hq_storage`).
+    # console mode (`_act_refusal`, `test_hq_storage`); so has a merge (#2998).
     card_in_advanced = {
-        "secret.store_attachment", "storage.delete", "storage.replace", "workflow.undo",
+        "forge.merge", "secret.store_attachment", "storage.delete", "storage.replace",
+        "workflow.undo",
     }  # fmt: skip
     for op_id in destructive:
         op = ask_operations.CATALOG[op_id]

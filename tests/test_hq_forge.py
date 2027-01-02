@@ -173,7 +173,7 @@ def test_the_card_shows_the_whole_text_and_the_tap_sends_exactly_it(live, ai, wi
         {"action": "comment", "item_ref": "issue:ops/app#1", "text": "x" * 60_001},
         {"action": "open_issue", "item_ref": "repo:ops/app", "title": "two\nlines"},
         {"action": "open_issue", "item_ref": "repo:ops/app", "text": "no title"},
-        {"action": "merge", "item_ref": "issue:ops/app#2", "text": "x"},
+        {"action": "delete", "item_ref": "issue:ops/app#2", "text": "x"},
         {"connector_index": 4, "action": "comment", "item_ref": "issue:ops/app#1", "text": "x"},
     ],
 )
@@ -194,21 +194,30 @@ def test_the_transport_sends_only_what_its_table_names(wire):
 
     from dataclasses import replace
 
+    mine = connector_http.FORGE_MERGES[bound.adapter]
+    (other,) = set(connector_http.FORGE_MERGES.values()) - {mine}
+    own, keys = (connector_http.FORGE_WRITES[w][2] for w in (mine, other))
     refused = [
         write(at={**at, "r": "../../user"}),
         write(at={**at, "n": "1/lock"}),
         write(body={"body": "x", "state": "closed"}),
         write(what="state", body={"state": "deleted"}),
         write(what="labels", body={"labels": [{"id": 1}]}),
+        write(what="pull", body={"title": "t", "body": "", "head": "you:fix", "base": "main"}),
+        write(what=other, body=dict(zip(keys, ("merge", "a" * 40), strict=True))),
+        write(what=mine, body=dict(zip(own, ("merge", "main"), strict=True))),
+        write(what=mine, body=dict(zip(own, ("manually-merged", "a" * 40), strict=True))),
         write(b=replace(bound, for_forge=False)),
         write(b=replace(bound, adapter="nextcloud")),
     ]
-    assert [r["code"] for r in refused] == ["refused"] * 7
+    assert [r["code"] for r in refused] == ["refused"] * 11
     assert wire.got == []
     # What there is: nothing deletes, and an item's own fields are the only ones it can set.
     assert {(m, *keys) for m, _p, keys in connector_http.FORGE_WRITES.values()} == {
         ("POST", "title", "body"), ("POST", "body"), ("PATCH", "title"), ("PATCH", "body"),
         ("PATCH", "title", "body"), ("PATCH", "state"), ("PUT", "labels"),
+        ("POST", "title", "body", "head", "base"), ("POST", "Do", "head_commit_id"),
+        ("PUT", "merge_method", "sha"),
     }  # fmt: skip
     assert write()["outcome"] == "sent"
 

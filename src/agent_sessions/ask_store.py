@@ -2393,9 +2393,9 @@ def _admit_made(op: str, made: object, secrets: list[str]) -> dict | None:
 
 
 def _admit_forge_made(op: str, made: object, secrets: list[str]) -> dict:
-    """What a forge confirmed (#2998): the issue's number, for a comment its id, and for a change
-    which values the item has since (`ask_forge._seen`)."""
-    new = op in {"forge.issue", "forge.comment"}
+    """What a forge confirmed (#2998): the issue's or pull request's number, for a
+    comment its id, and for a change which values the item has since (`ask_forge._seen`)."""
+    new = op in {"forge.issue", "forge.comment", "forge.pull", "forge.merge"}
     if not (
         (new or op in {"forge.edit", "forge.close", "forge.reopen", "forge.labels"})
         and isinstance(made, dict)
