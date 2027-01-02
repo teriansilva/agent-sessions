@@ -16,6 +16,7 @@ import { CONFIG, commonMocks } from "./mission-directions";
 import { mockRoster } from "./roster";
 import { TOUCH_FLOOR } from "./touchTarget";
 import { animationsSettled } from "./nightjarShell";
+import { openPeople, roomAction, roomShare } from "./roomPane";
 
 const NOW = Math.floor(Date.now() / 1000);
 const RID = "0123456789abcdef0123456789abcdef";
@@ -129,7 +130,7 @@ test("the host invites a paired instance, sees it in the room, and ends its acce
   });
 
   await page.goto(roomPath(RID));
-  await page.getByTestId("room-invite").click();
+  await roomShare(page, "invite");
   const dialog = page.getByTestId("room-invite-dialog");
   await expect(dialog.getByRole("combobox")).toHaveValue(PEER);
   await expect(dialog.getByTestId("room-invite-warning")).toContainText("here: pixel");
@@ -139,10 +140,11 @@ test("the host invites a paired instance, sees it in the room, and ends its acce
     { method: "POST", path: `/api/rooms/${RID}/peers`, body: { peer_id: PEER, expires_in: 30 * 86400, history: false } },
   ]);
 
+  await openPeople(page);
   const row = page.locator(`[data-peer="${PEER}"]`);
   await expect(row).toContainText("Stephan's lab");
   await expect(row).toContainText(/peer · until/);
-  await fits(page, [row.getByTestId("peer-menu"), page.getByTestId("room-invite")]);
+  await fits(page, [row.getByTestId("peer-menu")]);
 
   await row.getByTestId("peer-menu").click();
   await page.getByRole("menuitem", { name: "End access…" }).click();
@@ -304,6 +306,7 @@ test("a room with more members than the page lists says so, and its message box 
   await expect(box).toBeInViewport();
   await page.screenshot({ path: info.outputPath("large-room.png") });
   await expect(page.getByRole("button", { name: "Send", exact: true })).toBeInViewport();
+  await openPeople(page);
   await expect(page.getByText(/the room may have more/)).toBeVisible();
   await fits(page, []);
 });
@@ -324,9 +327,9 @@ test("access ended shows the ended board and the list no longer offers the room"
 test("Leave asks first and returns to the rooms list", async ({ page }) => {
   await peerSide(page);
   await page.goto(peerRoomPath(PEER, RID));
-  const leave = page.getByTestId("peer-room-leave");
-  await fits(page, [leave]);
-  await leave.click();
+  await expect(page.getByTestId("peer-room-page")).toBeVisible();
+  if (narrow(page)) await fits(page, [page.getByTestId("head-actions-menu")]);
+  await roomAction(page, "leave");
   await page.getByRole("dialog").getByRole("button", { name: "Leave" }).click();
   await expect(page).toHaveURL(new RegExp(`${ROOMS_PATH}$`));
 });

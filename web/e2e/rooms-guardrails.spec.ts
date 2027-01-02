@@ -14,6 +14,7 @@ import { CONFIG, commonMocks } from "./mission-directions";
 import { animationsSettled } from "./nightjarShell";
 import { mockRoster } from "./roster";
 import { TOUCH_FLOOR } from "./touchTarget";
+import { openPeople, roomShare } from "./roomPane";
 
 type Json = Record<string, unknown>;
 
@@ -144,6 +145,7 @@ test("Add a bot is a modal; the folder picker opens above it; the bot's guardrai
 }) => {
   const st = await host(page);
   await page.goto(roomPath(RID));
+  await openPeople(page);
   const opener = page.getByTestId("room-add");
   await opener.click();
   const dialog = page.getByTestId("room-add-bot");
@@ -185,6 +187,7 @@ test("Add a bot is a modal; the folder picker opens above it; the bot's guardrai
 test("the room's guardrails from the side panel, a bot's from its menu", async ({ page }) => {
   const st = await host(page);
   await page.goto(roomPath(RID));
+  await openPeople(page);
   const panel = page.getByTestId("room-guardrails");
   await expect(panel.getByTestId("room-guardrails-gist")).toContainText("None");
   await panel.getByTestId("room-guardrails-edit").click();
@@ -214,7 +217,7 @@ test("the room's guardrails from the side panel, a bot's from its menu", async (
 test("Invite a peer: Earlier messages is a choice of two, not a stray checkbox", async ({ page }) => {
   const st = await host(page);
   await page.goto(roomPath(RID));
-  await page.getByTestId("room-invite").click();
+  await roomShare(page, "invite");
   const dialog = page.getByTestId("room-invite-dialog");
   await expect(dialog.getByRole("checkbox")).toHaveCount(0);
   const history = dialog.getByTestId("room-invite-history");

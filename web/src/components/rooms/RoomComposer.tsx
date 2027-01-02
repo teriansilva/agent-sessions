@@ -1,12 +1,12 @@
 /** The room's message box (#2547): who the message goes to, and the API chat's own compose
- *  options. Files (picker and paste), a saved template (Insert), the sent-messages list
+ *  box and options (its classes too, so they look and fold alike). Files (picker and paste), a saved template (Insert), the sent-messages list
  *  (restore a recent message) and hold-to-talk are the API chat's pieces, reused, so the two
  *  boxes cannot drift apart.
  *
  *  A pasted file, a template and dictated speech carry no typed `@`: the To row is what
  *  addresses them. Nothing here is sent twice: one press is one request, and a send pressed
  *  while dictation still owes the box words waits for them. */
-import { BookMarked, History, Mic, Paperclip } from "lucide-react";
+import { BookMarked, History, Mic, Paperclip, Send, Zap } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -35,7 +35,9 @@ import { KeyBar, type KeyAction } from "../terminal/KeyBar";
 import { SentMessagesModal } from "../terminal/SentMessagesModal";
 import { useDictation } from "../terminal/useDictation";
 import page from "../artifacts/artifacts.module.css";
+import pane from "../structured/StructuredPane.module.css";
 import { dropMention, fileName, mentionAt, recipients, sendLabel, suggest } from "./roomModel";
+import { useAutoGrow } from "./useAutoGrow";
 import styles from "./rooms.module.css";
 
 /** The server's cap (`native_attachments.MAX_ATTACHMENTS`), checked here to say so early. */
@@ -81,6 +83,7 @@ export function RoomComposer({
 
   const boxRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  useAutoGrow(boxRef, text);
   /** The draft as it is NOW, for a send that finishes after more was typed. */
   const draft = useRef("");
   /** Slots taken by files held and files on their way, counted before any await so two pastes
@@ -331,14 +334,15 @@ export function RoomComposer({
 
   return (
     <form
-      className={styles.compose}
+      className={compose.compose}
+      data-testid="room-composer"
       onSubmit={(e) => {
         e.preventDefault();
         void send();
       }}
     >
+      <div className={compose.fields}>
       {canAddress.length > 0 && (
-        <div className={styles.toLine}>
         <div className={styles.toRow} role="group" aria-label={t("rooms.composer.to")} data-testid="room-to">
           <span className={styles.toLabel} aria-hidden="true">
             {t("rooms.composer.to")}
@@ -363,17 +367,6 @@ export function RoomComposer({
               );
             })
           )}
-        </div>
-        <button
-          type="button"
-          className={styles.toChip}
-          aria-pressed={sendNow}
-          title={t("rooms.composer.sendNowTitle")}
-          onClick={() => onSendNow(!sendNow)}
-          data-testid="room-send-now"
-        >
-          {t("rooms.composer.sendNow")}
-        </button>
         </div>
       )}
       {(files.length > 0 || uploading > 0) && (
@@ -405,11 +398,10 @@ export function RoomComposer({
           )}
         </div>
       )}
-      <label className={styles.box}>
-        <span className={styles.srOnly}>{t("rooms.composer.message")}</span>
         <textarea
           ref={boxRef}
-          className={page.optInput}
+          className={compose.textarea}
+          aria-label={t("rooms.composer.message")}
           rows={2}
           value={text}
           placeholder={canAddress.length ? t("rooms.composer.placeholder") : t("rooms.composer.placeholderNote")}
@@ -427,19 +419,32 @@ export function RoomComposer({
           }}
           data-testid="room-box"
         />
-      </label>
-      <div className={styles.composeRow}>
-        <div className={styles.composeTools}>
+      </div>
+      <div className={`${compose.row} ${pane.composeRow}`}>
+        <div className={`${pane.composeTools} ${styles.tools}`}>
           <KeyBar actions={actions} />
+          {canAddress.length > 0 && (
+            <button
+              type="button"
+              className={pane.alwaysChip}
+              aria-pressed={sendNow}
+              title={t("rooms.composer.sendNowTitle")}
+              onClick={() => onSendNow(!sendNow)}
+              data-testid="room-send-now"
+            >
+              <Zap size={14} aria-hidden />
+              <span className={pane.alwaysLabel}>{t("rooms.composer.sendNow")}</span>
+            </button>
+          )}
         </div>
-        <span className={styles.composeNote} role="status" data-testid="room-compose-note">
+        <span className={`${compose.spacer} ${pane.composeNote}`} role="status" data-testid="room-compose-note">
           {said(t, note)}
         </span>
         {dictSupported && (
           <button
             type="button"
             ref={micBtnRef}
-            className={`${styles.micBtn} ${
+            className={`${pane.micGlyph} ${
               dictListening
                 ? `${compose.mic} ${compose.micOn}`
                 : dictFinalizing
@@ -471,11 +476,14 @@ export function RoomComposer({
         )}
         <button
           type="submit"
-          className={`${page.primary} ${styles.sendBtn}`}
+          className={`${compose.send} shine`}
           disabled={busy || empty}
           data-testid="room-send"
         >
-          {sending ? t("rooms.composer.sending") : sendLabel(goesTo.length)}
+          <Send size={15} aria-hidden />
+          <span className={pane.actionLabel}>
+            {sending ? t("rooms.composer.sending") : sendLabel(goesTo.length)}
+          </span>
         </button>
       </div>
       <input

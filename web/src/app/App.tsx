@@ -149,6 +149,7 @@ import { useBrandWizardGate } from "../components/brand/brandWizardGate";
 import { MakeItYoursCtx } from "../components/brand/MakeItYoursContext";
 import { DesktopRelay } from "../components/shell/DesktopRelay";
 import { OperatorMenu } from "../components/shell/OperatorMenu";
+import { onShowRoomSessions } from "../lib/showRoomSessions";
 import { useOperatorAvatarSrc } from "../lib/operatorAvatar";
 import { RelayChip } from "../components/shell/RelayChip";
 import { FooterTelemetry } from "../components/shell/FooterTelemetry";
@@ -367,9 +368,20 @@ function Layout() {
     !config?.must_change_password &&
     !setupDismissed;
   // Close the mobile drawer whenever the route changes (e.g. a row was tapped).
+  // "Show its sessions" in a room is the exception: it leaves the room FOR the list.
+  const listWanted = useRef(false);
+  useEffect(
+    () =>
+      onShowRoomSessions(() => {
+        listWanted.current = true;
+        setCollapsed(false);
+      }),
+    [],
+  );
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setNavOpen(false);
+    // The desktop ignores `navOpen`, so this needs no width of its own.
+    setNavOpen(listWanted.current);
+    listWanted.current = false;
   }, [location.pathname]);
 
   // Same-route nav targets — New session (Link to={SESSIONS_PATH}), the already-active session row, and

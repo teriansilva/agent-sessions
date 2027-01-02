@@ -9,6 +9,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { ApiError } from "../lib/api";
 import { ROOM_ROUTE, roomPath } from "../lib/routes";
 import type { Room, RoomDispatch, RoomMessage, RoomPage } from "../types/rooms";
+import { onShowRoomSessions } from "../lib/showRoomSessions";
 import RoomView from "./Room";
 
 vi.mock("../lib/api", async (importOriginal) => {
@@ -118,12 +119,81 @@ function open(r: Room, p: RoomPage) {
   );
 }
 
+/** jsdom measures nothing, so the bar is folded or not by luck of the viewport: press the action
+ *  wherever it is. */
+async function roomAction(id: string) {
+  await screen.findByRole("heading", { level: 1 });
+  const chip = () => document.querySelector<HTMLElement>(`[data-head-action="${id}"]`);
+  const fold = () =>
+    document.querySelector<HTMLElement>('[data-testid="head-actions-menu"], [data-head-more]');
+  await waitFor(() => expect(chip() ?? fold()).not.toBeNull());
+  const on = chip();
+  if (on) return userEvent.click(on);
+  await userEvent.click(fold()!);
+  await waitFor(() => expect(document.querySelector(`[data-head-menu-item="${id}"]`)).not.toBeNull());
+  await userEvent.click(document.querySelector<HTMLElement>(`[data-head-menu-item="${id}"]`)!);
+}
+/** The people are behind a button: closed until asked for. */
+async function openPeople() {
+  await roomAction("people");
+  return screen.findByTestId("room-people");
+}
+async function shareItem(id: "invite" | "public-link") {
+  if (document.querySelector('[data-head-action="share"]')) await roomAction("share");
+  else await userEvent.click(document.querySelector<HTMLElement>('[data-testid="head-actions-menu"], [data-head-more]')!);
+  await waitFor(() => expect(document.querySelector(`[data-head-menu-item="${id}"]`)).not.toBeNull());
+  await userEvent.click(document.querySelector<HTMLElement>(`[data-head-menu-item="${id}"]`)!);
+}
+
 afterEach(() => vi.clearAllMocks());
+
+test("the people are closed until asked for, and close again", async () => {
+  open(room(), pageOf([]));
+  await screen.findByTestId("room-empty");
+  expect(screen.queryByTestId("room-people")).toBeNull();
+  expect(await openPeople()).toBeInTheDocument();
+  await userEvent.click(document.querySelector<HTMLElement>("[data-rail-close]")!);
+  expect(screen.queryByTestId("room-people")).toBeNull();
+});
+
+test("what a press in the people sheet did is said in the sheet, not behind it", async () => {
+  open(room(), pageOf([]));
+  await screen.findByTestId("room-empty");
+  await openPeople();
+  mocked.removeRoomBot.mockResolvedValue(undefined as never);
+  await userEvent.click(screen.getByRole("button", { name: "Options for @pixel" }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: "Remove from room" }));
+  await userEvent.click(
+    within(await screen.findByRole("dialog", { name: /Remove @pixel/ })).getByRole("button", { name: "Remove" }),
+  );
+  await waitFor(() =>
+    expect(within(screen.getByTestId("room-rail-body")).getByRole("status")).toHaveTextContent("pixel"),
+  );
+  expect(document.querySelectorAll('p[role="status"]')).toHaveLength(1); // moved, not copied
+});
+
+test("Show its sessions puts the list on this room; a room with no session here doesn't offer it", async () => {
+  const asked = vi.fn();
+  const stop = onShowRoomSessions(asked);
+  try {
+    const first = open(room(), pageOf([]));
+    await screen.findByTestId("room-empty");
+    await roomAction("sessions");
+    expect(asked).toHaveBeenCalledWith(RID);
+    first.unmount();
+    open(room({ members: [room().members[0]] }), pageOf([]));
+    await screen.findByTestId("room-empty");
+    await roomAction("people"); // opens the fold where there is one
+    expect(document.querySelector('[data-head-action="sessions"], [data-head-menu-item="sessions"]')).toBeNull();
+  } finally {
+    stop();
+  }
+});
 
 test("an empty room says so and offers to add a bot", async () => {
   open(room({ members: [room().members[0]] }), pageOf([]));
   expect(await screen.findByTestId("room-empty")).toHaveTextContent("Nobody else is here yet");
-  expect(screen.getByTestId("room-add")).toBeInTheDocument();
+  expect(screen.getByTestId("room-empty-add")).toBeInTheDocument();
   expect(screen.queryByRole("group", { name: "To" })).toBeNull();
   expect(screen.getByTestId("room-send")).toHaveTextContent("Post as a note");
 });
@@ -194,6 +264,7 @@ test("an archived room is read-only: no composer, no Add a bot; Restore and Dele
   open(room({ archived: 1_800_000_500 }), pageOf([msg(1, ME, "notes")]));
   expect(await screen.findByText(/This room is archived/)).toBeInTheDocument();
   expect(screen.queryByTestId("room-box")).toBeNull();
+  await openPeople();
   expect(screen.queryByTestId("room-add")).toBeNull();
   expect(screen.getByRole("button", { name: "Restore" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Delete" })).toBeInTheDocument();
@@ -201,6 +272,7 @@ test("an archived room is read-only: no composer, no Add a bot; Restore and Dele
 
 test("removing a bot asks first and says its session stays", async () => {
   open(room(), pageOf([]));
+  await openPeople();
   await userEvent.click(await screen.findByRole("button", { name: "Options for @pixel" }));
   await userEvent.click(await screen.findByRole("menuitem", { name: "Remove from room" }));
   const dialog = await screen.findByRole("dialog", { name: /Remove @pixel/ });
@@ -479,7 +551,7 @@ test("a picked bot that left meanwhile: the refusal is shown and the room is rea
 
 test("people are slim rows; a bot's options are in its menu, which exists only while open", async () => {
   open(two(), pageOf([]));
-  const list = await screen.findByTestId("room-people");
+  const list = await openPeople();
   expect(within(list).getAllByRole("listitem")).toHaveLength(3);
   expect(within(list).queryByRole("button", { name: "Remove from room" })).toBeNull();
   expect(document.querySelector('[role="menu"]')).toBeNull();
@@ -502,6 +574,7 @@ test("people are slim rows; a bot's options are in its menu, which exists only w
 
 test("who a bot answers is changed from its menu", async () => {
   open(two(), pageOf([]));
+  await openPeople();
   await userEvent.click(await screen.findByRole("button", { name: "Options for @quill" }));
   mocked.patchRoomBot.mockResolvedValue(undefined as never);
   await userEvent.click(await screen.findByRole("menuitem", { name: /Answer only me/ }));
@@ -512,13 +585,14 @@ test("who a bot answers is changed from its menu", async () => {
 
 test("a right click on a bot's row opens the same menu", async () => {
   open(two(), pageOf([]));
-  const row = (await screen.findByTestId("room-people")).querySelector('[data-bot="pixel"]')!;
+  const row = (await openPeople()).querySelector('[data-bot="pixel"]')!;
   await userEvent.pointer({ keys: "[MouseRight]", target: row });
   expect(await screen.findByRole("menu", { name: "Options for @pixel" })).toBeInTheDocument();
 });
 
 test("in an archived room a bot's menu only opens its session", async () => {
   open(two({ archived: 1_800_000_500 }), pageOf([msg(1, ME, "notes")]));
+  await openPeople();
   await userEvent.click(await screen.findByRole("button", { name: "Options for @pixel" }));
   const menu = await screen.findByRole("menu");
   expect(within(menu).getAllByRole("menuitem").map((i) => i.textContent)).toEqual([
@@ -679,17 +753,18 @@ test("after archive and restore the bot still says what its session says about a
   };
   open(skipping(), pageOf([]));
   const row = () => document.querySelector('[data-bot="pixel"]') as HTMLElement;
+  await openPeople();
   await waitFor(() => expect(row()).toHaveTextContent("skips approvals"));
   mocked.patchRoom.mockResolvedValue(stale({ archived: 1_800_000_500 }));
   mocked.room.mockResolvedValue(skipping({ archived: 1_800_000_500 }));
-  await userEvent.click(screen.getByRole("button", { name: "Archive" }));
-  await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Archive" }));
+  await roomAction("archive");
+  await userEvent.click(within(await screen.findByRole("dialog", { name: /Archive/ })).getByRole("button", { name: "Archive" }));
   await screen.findByText(/This room is archived/);
   await waitFor(() => expect(row()).toHaveTextContent("skips approvals"));
   expect(row()).not.toHaveTextContent("asks you before tools");
   mocked.patchRoom.mockResolvedValue(stale());
   mocked.room.mockResolvedValue(skipping());
-  await userEvent.click(screen.getByRole("button", { name: "Restore" }));
+  await roomAction("restore");
   await screen.findByTestId("room-box");
   await waitFor(() => expect(row()).toHaveTextContent("skips approvals"));
 });
@@ -700,6 +775,7 @@ test("a bot whose session can't be read says approvals unknown, never asks first
     { ...r, members: r.members.map((m) => (m.kind === "bot" ? { ...m, skip_approvals: null } : m)) },
     pageOf([]),
   );
+  await openPeople();
   const row = await waitFor(() => {
     const el = document.querySelector('[data-bot="pixel"]');
     expect(el).not.toBeNull();
@@ -737,7 +813,8 @@ test("Invite a peer offers the paired instances and sends what was chosen", asyn
   });
   mocked.inviteRoomPeer.mockResolvedValue(peerMember);
   open(room(), pageOf([]));
-  await userEvent.click(await screen.findByTestId("room-invite"));
+  await screen.findByTestId("room-empty");
+  await shareItem("invite");
   const dialog = await screen.findByTestId("room-invite-dialog");
   expect(dialog).toHaveTextContent("Invite a paired instance into “Landing page”");
   expect(await within(dialog).findByRole("option", { name: "Stephan's lab" })).toBeInTheDocument();
@@ -763,7 +840,8 @@ test("Invite with no paired instance points to Settings → Peers", async () => 
     default_expires_in: 7 * 86400,
   });
   open(room(), pageOf([]));
-  await userEvent.click(await screen.findByTestId("room-invite"));
+  await screen.findByTestId("room-empty");
+  await shareItem("invite");
   expect(await screen.findByTestId("room-invite-no-peers")).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Open Settings → Peers" })).toHaveAttribute(
     "href",
@@ -775,7 +853,7 @@ test("Invite with no paired instance points to Settings → Peers", async () => 
 test("a peer is a row of its own; End access asks first and ends its grant", async () => {
   const r = room({ members: [...room().members, peerMember] });
   open(r, pageOf([msg(4, "m_peer", "Can you check the tablet width?")]));
-  const list = await screen.findByTestId("room-people");
+  const list = await openPeople();
   expect(within(list).getByText(/peer · here now · until/)).toBeInTheDocument();
   expect(screen.getByText(/shared with 1 instance/)).toBeInTheDocument();
   const said = screen.getByText("Can you check the tablet width?").closest("article")!;

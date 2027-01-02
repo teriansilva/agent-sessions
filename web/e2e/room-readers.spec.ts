@@ -6,6 +6,7 @@ import { roomPath } from "../src/lib/routes";
 import { animationsSettled } from "./nightjarShell";
 import { mockStructuredGuidance } from "./structuredGuidanceFixture";
 import { TOUCH_FLOOR } from "./touchTarget";
+import { openPeople } from "./roomPane";
 
 const RID = "0123456789abcdef0123456789abcdef";
 const NOW = Math.floor(Date.now() / 1000);
@@ -108,6 +109,7 @@ test("the page reports what was on screen, never what was only fetched or in a h
 test("someone who starts reading along joins the people list", async ({ page }) => {
   const state = await room(page, 1);
   await page.goto(roomPath(RID));
+  await openPeople(page);
   const people = page.getByTestId("room-people");
   await expect(people).toContainText("Tom");
   await expect(people).not.toContainText("Alex");

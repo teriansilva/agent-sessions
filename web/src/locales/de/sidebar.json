@@ -10,8 +10,6 @@
   "agentFilter.runtimePty": "Terminal-Sitzungen",
   "agentFilter.agent": "Agent",
   "agentFilter.specialist": "Spezialist",
-  "agentFilter.room": "Raum",
-  "agentFilter.anyRoom": "Jeder Raum",
   "agentFilter.runsAs": "Läuft als",
   "subagentMode.nested": "Verschachtelt",
   "subagentMode.nestedDesc": "Unter ihrer Hauptsitzung, eingeklappt bis zum Öffnen",
@@ -227,5 +225,9 @@
   "status.subagentTitle": "Ein Subagent braucht dich",
   "list.loadMoreFailed": "Weitere Sitzungen konnten nicht geladen werden.",
   "list.signIn": "Bitte melde dich an.",
-  "list.loadFailed": "Sitzungen konnten nicht geladen werden."
+  "list.loadFailed": "Sitzungen konnten nicht geladen werden.",
+  "agentFilter.anyRoomCount": "In irgendeinem Raum ({n})",
+  "agentFilter.selectedRoom": "Gewählter Raum",
+  "filters.byRoom": "Nach Raum filtern",
+  "filters.notInRoom": "In keinem Raum"
 }

@@ -10,8 +10,6 @@
   "agentFilter.runtimePty": "Terminal sessions",
   "agentFilter.agent": "Agent",
   "agentFilter.specialist": "Specialist",
-  "agentFilter.room": "Room",
-  "agentFilter.anyRoom": "Any room",
   "agentFilter.runsAs": "Runs as",
   "subagentMode.nested": "Nested",
   "subagentMode.nestedDesc": "Under their main session, collapsed until opened",
@@ -227,5 +225,9 @@
   "status.subagentTitle": "A subagent needs you",
   "list.loadMoreFailed": "Failed to load more sessions.",
   "list.signIn": "Please sign in.",
-  "list.loadFailed": "Failed to load sessions."
+  "list.loadFailed": "Failed to load sessions.",
+  "agentFilter.anyRoomCount": "In any room ({n})",
+  "agentFilter.selectedRoom": "Selected room",
+  "filters.byRoom": "Filter by room",
+  "filters.notInRoom": "Not in a room"
 }

@@ -22,6 +22,7 @@ import { CONFIG, commonMocks } from "./mission-directions";
 import { mockRoster } from "./roster";
 import { TOUCH_FLOOR } from "./touchTarget";
 import { animationsSettled } from "./nightjarShell";
+import { roomShare } from "./roomPane";
 
 type Json = Record<string, unknown>;
 
@@ -167,8 +168,7 @@ test("the operator makes a Can write link to the room: who visitors can wake, th
   const server = new Server();
   await operator(page, server);
   await page.goto(roomPath(RID));
-  const open = page.getByTestId("room-public-link");
-  await open.click();
+  await roomShare(page, "public-link");
   const dialog = page.getByTestId("room-link-dialog");
   await expect(dialog).toBeVisible();
   await dialog.getByTestId("room-link-mode-send").click();

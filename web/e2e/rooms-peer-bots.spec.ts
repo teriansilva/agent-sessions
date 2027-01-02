@@ -16,6 +16,7 @@ import { CONFIG, commonMocks } from "./mission-directions";
 import { mockRoster } from "./roster";
 import { TOUCH_FLOOR } from "./touchTarget";
 import { animationsSettled } from "./nightjarShell";
+import { closePeople, openPeople, roomShare } from "./roomPane";
 
 const NOW = Math.floor(Date.now() / 1000);
 const RID = "0123456789abcdef0123456789abcdef";
@@ -175,6 +176,7 @@ async function peerSide(page: Page, allowed: PeerState["allowed"] = 3): Promise<
 test("the peer adds its own bot, changes who it answers, and takes it out", async ({ page }) => {
   const st = await peerSide(page);
   await page.goto(peerRoomPath(PEER, RID));
+  await openPeople(page);
   const add = page.getByTestId("my-bot-add");
   await expect(page.getByTestId("my-bots-allowed")).toHaveText("0 of 3 allowed");
   await expect(add).toBeEnabled();
@@ -232,6 +234,7 @@ test("the peer adds its own bot, changes who it answers, and takes it out", asyn
 test("a host that allows no bots says so and Add my bot stays off", async ({ page }) => {
   await peerSide(page, 0);
   await page.goto(peerRoomPath(PEER, RID));
+  await openPeople(page);
   await expect(page.getByTestId("my-bots-note")).toContainText(
     "Marcus' BattleLab hasn't allowed bots from paired instances in this room.",
   );
@@ -344,6 +347,7 @@ test("the host invites with Their bots, sees the peer's bot under its owner, and
   });
 
   await page.goto(roomPath(RID));
+  await openPeople(page);
   // The peer's bot, under its owner, in full; the owner's line counts its bots.
   const owner = page.locator(`[data-peer="${PEER}"]`);
   await expect(owner).toContainText("1 of 3 bots");
@@ -362,13 +366,14 @@ test("the host invites with Their bots, sees the peer's bot under its owner, and
   // The owner's ⋯ menu: how many bots it may bring. Lowering says new ones are refused.
   await owner.getByTestId("peer-menu").click();
   await page.getByRole("menuitem", { name: /^Up to 1/ }).click();
-  await expect(page.getByRole("status").first()).toContainText("may bring up to 1 bot now");
+  await expect(page.getByTestId("room-status")).toContainText("may bring up to 1 bot now");
   expect(calls.filter((c) => c.path.endsWith("/bots") && c.method === "PATCH").map((c) => c.body)).toEqual([
     { bots: 1 },
   ]);
 
   // The invite offers Their bots.
-  await page.getByTestId("room-invite").click();
+  await closePeople(page);
+  await roomShare(page, "invite");
   const dialog = page.getByTestId("room-invite-dialog");
   const theirBots = dialog.getByTestId("room-invite-bots");
   await expect(theirBots.getByRole("button", { name: "None" })).toHaveAttribute("aria-pressed", "true");
@@ -383,6 +388,7 @@ test("the host invites with Their bots, sees the peer's bot under its owner, and
     bots: 3,
   });
 
+  await openPeople(page);
   await row.getByTestId("peer-bot-menu").click();
   await page.getByRole("menuitem", { name: "Remove from room…" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
@@ -398,6 +404,7 @@ test("my bot's own guardrails: written in the Add dialog, edited from its menu, 
   const st = await peerSide(page);
   await page.route("**/api/templates**", (r) => r.fulfill({ json: { templates: [] } }));
   await page.goto(peerRoomPath(PEER, RID));
+  await openPeople(page);
   await page.getByTestId("my-bot-add").click();
   // A modal dialog now, not a form in the side panel.
   const dialog = page.getByTestId("peer-add-bot");

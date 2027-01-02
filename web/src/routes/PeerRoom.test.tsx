@@ -79,6 +79,15 @@ beforeEach(() => {
   mocked.remoteRoomEvents.mockResolvedValue(events());
 });
 afterEach(() => vi.clearAllMocks());
+/** One of the bar's actions. jsdom measures nothing, so none is folded into the menu. */
+const press = async (id: string) =>
+  userEvent.click(
+    await waitFor(() => {
+      const el = document.querySelector<HTMLElement>(`[data-head-action="${id}"]`);
+      expect(el).toBeEnabled();
+      return el!;
+    }),
+  );
 
 function open() {
   return render(
@@ -116,10 +125,12 @@ test("a full member list says the room may have more; a shorter one does not", a
   mocked.remoteRoomEvents.mockResolvedValue(events([], { members: many(199) }));
   const { unmount } = open();
   await screen.findByRole("group", { name: "To" });
+  await press("people");
   expect(screen.queryByText(/the room may have more/)).toBeNull();
   unmount();
   mocked.remoteRoomEvents.mockResolvedValue(events([], { members: many(200) }));
   open();
+  await press("people");
   expect(await screen.findByText(/the room may have more/)).toBeInTheDocument();
 });
 
@@ -222,7 +233,7 @@ test("Leave asks first, then goes back to the rooms list", async () => {
   const user = userEvent.setup();
   mocked.leaveRemoteRoom.mockResolvedValue({ left: true });
   open();
-  await user.click(await screen.findByTestId("peer-room-leave"));
+  await press("leave");
   await user.click(screen.getByRole("button", { name: "Leave" }));
   expect(await screen.findByText("rooms list")).toBeInTheDocument();
   expect(mocked.leaveRemoteRoom).toHaveBeenCalledWith(PEER, RID);

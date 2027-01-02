@@ -247,10 +247,6 @@ export function PeopleList({
 
   return (
     <>
-      <h2 className={styles.peopleHead}>
-        {t("rooms.room.inThisRoom")}{" "}
-        <span>{list.length + people.length + visiting.length + guests.length + 1}</span>
-      </h2>
       {!archived && people.length + guests.length > 0 && (
         <p className={page.note}>{t("structured.receipt.othersSee")}</p>
       )}

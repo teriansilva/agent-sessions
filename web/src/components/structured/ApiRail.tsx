@@ -14,8 +14,8 @@
  *  Status colour carries state only and always sits beside its word. A server only CONFIGURED
  *  (named by the client's configuration, nothing measured) gets no LED: a hollow mark and the
  *  word, so it never reads as healthy. */
-import { useEffect, useLayoutEffect, useRef, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
-import { Check, X } from "lucide-react";
+import { type ReactNode } from "react";
+import { Check } from "lucide-react";
 import type {
   StructuredCounts,
   StructuredEnvironment,
@@ -29,6 +29,7 @@ import { Markdown } from "./Markdown";
 import { allowedClasses, CLASS_LABEL, CLASS_ORDER, hasScope } from "../specialists/scope";
 import { t as tr } from "../../lib/i18n/runtime";
 import { useT } from "../../lib/i18n/useT";
+import { PaneRail } from "./PaneRail";
 import styles from "./ApiRail.module.css";
 
 export type RailTab = "session" | "plan" | "tools";
@@ -483,71 +484,27 @@ export function ApiRail({
   const plan = native?.plan;
   const environment = native?.environment;
   const counts = native?.counts;
-  const rootRef = useRef<HTMLDivElement>(null);
   const { done, total } = planCounts(plan);
   const toolCount =
     (environment?.mcp?.length ?? 0) + (environment?.skills?.length ?? 0) + (environment?.commands?.length ?? 0);
-  // A sheet is modal over its pane: focus moves into it, Tab stays in it, Escape closes it (the
-  // pane hands focus back to the control that opened it).
-  // A modal sheet makes the rest of its pane inert while it is open — not a Tab stop, not a
-  // pointer target, not read — and gives it back exactly as it was (Hermes on #1811).
-  const wrapRef = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const wrap = wrapRef.current;
-    const host = wrap?.parentElement;
-    if (mode !== "sheet" || !wrap || !host) return;
-    const changed = [...host.children].filter(
-      (el): el is HTMLElement => el !== wrap && el instanceof HTMLElement && !el.inert,
-    );
-    for (const el of changed) el.inert = true;
-    return () => {
-      for (const el of changed) el.inert = false;
-    };
-  }, [mode]);
-  useEffect(() => {
-    if (mode !== "sheet") return;
-    rootRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
-  }, [mode]);
-  const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === "Escape") {
-      e.stopPropagation();
-      onClose();
-      return;
-    }
-    if (mode !== "sheet" || e.key !== "Tab") return;
-    const focusable = [
-      ...(rootRef.current?.querySelectorAll<HTMLElement>(
-        'button:not([disabled]), [href], [tabindex]',
-      ) ?? []),
-      // Only real Tab stops: a roving tab list's inactive tab (tabIndex -1) is not one, and
-      // counting it let Shift+Tab out of the modal sheet (Hermes on #1811).
-    ].filter((el) => el.tabIndex >= 0 && !el.closest("[inert]") && el.offsetParent !== null);
-    if (!focusable.length) return;
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    if (e.shiftKey && document.activeElement === first) {
-      e.preventDefault();
-      last.focus();
-    } else if (!e.shiftKey && document.activeElement === last) {
-      e.preventDefault();
-      first.focus();
-    }
-  };
   const updated = Math.max(plan?.entries_at ?? 0, plan?.document_at ?? 0) || null;
-  const rail = (
-    <div
-      ref={rootRef}
-      className={`${styles.rail} ${mode === "sheet" ? styles.sheet : styles.dock}`}
-      data-testid="api-rail"
-      data-mode={mode}
-      role={mode === "sheet" ? "dialog" : "complementary"}
-      aria-modal={mode === "sheet" ? true : undefined}
-      aria-label={t("structuredRail.rail.label")}
-      style={mode === "dock" ? ({ "--rail-w": `${width}px` } as CSSProperties) : undefined}
-      onKeyDown={onKey}
-    >
-      {mode === "sheet" && <span className={styles.grip} aria-hidden="true" />}
-      <div className={styles.head}>
+  return (
+    <PaneRail
+      mode={mode}
+      width={width}
+      label={t("structuredRail.rail.label")}
+      closeLabel={t("structuredRail.rail.closeLabel")}
+      testId="api-rail"
+      bodyLabel={
+        tab === "session"
+          ? t("structuredRail.tab.session")
+          : tab === "plan"
+            ? t("structuredRail.tab.plan")
+            : t("structuredRail.tab.tools")
+      }
+      bodyRole="tabpanel"
+      onClose={onClose}
+      head={
         <Tabs<RailTab>
           className={styles.tabs}
           label={t("structuredRail.rail.label")}
@@ -567,42 +524,9 @@ export function ApiRail({
             },
           ]}
         />
-        <button
-          type="button"
-          className={styles.close}
-          aria-label={t("structuredRail.rail.closeLabel")}
-          title={t("structuredRail.rail.close")}
-          onClick={onClose}
-        >
-          <X size={16} aria-hidden="true" />
-        </button>
-      </div>
-      <div
-        className={styles.body}
-        data-testid="api-rail-body"
-        role="tabpanel"
-        aria-label={
-          tab === "session"
-            ? t("structuredRail.tab.session")
-            : tab === "plan"
-              ? t("structuredRail.tab.plan")
-              : t("structuredRail.tab.tools")
-        }
-        tabIndex={0}
-      >
-        {tab === "session" ? (
-          session
-        ) : tab === "plan" ? (
-          <PlanTab plan={plan} />
-        ) : (
-          <>
-            <ScopeBlock specialist={snap?.specialist ?? null} />
-            <SkillsBlock skills={snap?.skills} />
-            <ToolsTab environment={environment} counts={counts} live={!!native?.worker} />
-          </>
-        )}
-      </div>
-      <div className={styles.foot}>
+      }
+      foot={
+        <>
         {tab === "session" ? (
           <>
             {/* Neutral in every state (Hermes on #2567): an empty brief never reads as a live recap. */}
@@ -634,14 +558,20 @@ export function ApiRail({
             <span>{t("structuredRail.foot.calls")}</span>
           </>
         )}
-      </div>
-    </div>
-  );
-  if (mode === "dock") return rail;
-  return (
-    <div ref={wrapRef} className={styles.scrimWrap} data-testid="api-rail-sheet">
-      <div className={styles.scrim} aria-hidden="true" onClick={onClose} />
-      {rail}
-    </div>
+        </>
+      }
+    >
+        {tab === "session" ? (
+          session
+        ) : tab === "plan" ? (
+          <PlanTab plan={plan} />
+        ) : (
+          <>
+            <ScopeBlock specialist={snap?.specialist ?? null} />
+            <SkillsBlock skills={snap?.skills} />
+            <ToolsTab environment={environment} counts={counts} live={!!native?.worker} />
+          </>
+        )}
+    </PaneRail>
   );
 }

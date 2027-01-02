@@ -27,7 +27,7 @@ import type {
   SessionTagFacet,
 } from "../../types/api";
 import { clusterName, clusterProjectName, projectName } from "./scopeNames";
-import { agentPatch, agentValue, groupsOf } from "./agentFilter";
+import { agentPatch, agentValue, groupsOf, roomOptions } from "./agentFilter";
 import styles from "./Filters.module.css";
 
 interface Props {
@@ -122,14 +122,14 @@ function scopeLabel(filters: Filters, facets: Props["facets"], t: T): string {
 
 /** What the folded header says is in force, so a collapsed block can never hide a filter that is
  *  quietly narrowing the list. The scope has its own chip; this is Active/Archived/Shared and how
- *  many of search, agent and tag are set — "+N" beside a scope chip, "N filters" without one. In the
+ *  many of search, agent, room and tag are set — "+N" beside a scope chip, "N filters" without one. In the
  *  Shared scope (#2198) only its own search counts: the local filters are not in force there. */
 function summary(filters: Filters, scoped: boolean, t: T): string {
   const tab = scopeOf(filters);
   const n = (
     tab === "shared"
       ? [filters.sharedQ]
-      : [filters.q, agentValue(filters), filters.tag, originChoice(filters) !== DEFAULT_ORIGIN]
+      : [filters.q, agentValue(filters), filters.room, filters.tag, originChoice(filters) !== DEFAULT_ORIGIN]
   ).filter(Boolean).length;
   const parts = [TAB_LABEL[tab](t)];
   if (n) parts.push(scoped ? `+${n}` : t("sidebar.filters.count", { count: n, n: String(n) }));
@@ -166,12 +166,14 @@ export function FiltersBar({
   const tags = facets.tags ?? [];
   const origin = originChoice(filters);
   const agentGroups = groupsOf(facets, filters);
+  const rooms = roomOptions(facets.rooms, filters.room);
   const hasFilter = shared
     ? !!sharedQ
     : !!(
         filters.q ||
         !isEmptySelection(selectionOf(filters)) ||
         agentValue(filters) ||
+        filters.room ||
         mission ||
         tag ||
         origin !== DEFAULT_ORIGIN
@@ -329,7 +331,7 @@ export function FiltersBar({
               selected value stays listed even when no session in scope carries it any more. */}
           {shared ? null : (
             <div className={styles.selects}>
-              {/* One menu, four groups (#2527): Agent, Specialist, Room, Runs as. A group with
+              {/* One menu, three groups (#2527): Agent, Specialist, Runs as. A group with
                   one value or none is not offered, except the value that is selected. */}
               {agentGroups.length > 0 && (
                 <select
@@ -387,6 +389,25 @@ export function FiltersBar({
               ) : null}
             </div>
           )}
+          {/* Rooms: a room's sessions are left out of the list until a room is picked here. Its own
+              menu, so it can be found, and it combines with the agent menu above. */}
+          {!shared && rooms.length > 0 ? (
+            <div className={styles.selects}>
+              <select
+                aria-label={t("sidebar.filters.byRoom")}
+                value={filters.room ?? ""}
+                onChange={(e) => onChange({ room: e.target.value })}
+                data-testid="filter-room"
+              >
+                <option value="">{t("sidebar.filters.notInRoom")}</option>
+                {rooms.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : null}
           {/* The tag filter (#2338) gets its own row: a third select in the agent/mission row
               would truncate every label in a 300px sidebar. Offered while a session in scope has
               a tag, and while one is selected; the selected tag stays listed even when no session

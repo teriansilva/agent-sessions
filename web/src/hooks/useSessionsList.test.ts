@@ -3,6 +3,7 @@ import { beforeEach, expect, test, vi } from "vitest";
 import { api } from "../lib/api";
 import { createElement, type ReactNode } from "react";
 import { ConfigCtx } from "../app/config";
+import { showRoomSessions } from "../lib/showRoomSessions";
 import type { AppConfig, Session, SessionsPage } from "../types/api";
 import {
   offersOrigin,
@@ -1074,6 +1075,22 @@ test("the list leaves out a room's bots unless a room is picked in the Room filt
   });
   await waitFor(() =>
     expect(mockSessions.mock.calls.at(-1)?.[0]).toMatchObject({ room: "0123456789abcdef0123456789abcdef" }),
+  );
+});
+
+test("Show its sessions replaces the filters in force with that room", async () => {
+  mockSessions.mockResolvedValue(pageOf([]));
+  const { result } = renderHook(() => useSessionsList());
+  await waitFor(() => expect(mockSessions).toHaveBeenCalled());
+  await act(async () => result.current.update({ q: "export", projects: ["p-a"], engine: "codex" }));
+  await act(async () => showRoomSessions("r1"));
+  await waitFor(() => expect(mockSessions.mock.calls.at(-1)?.[0]).toMatchObject({ room: "r1" }));
+  const asked = mockSessions.mock.calls.at(-1)?.[0];
+  expect([asked?.q, asked?.project, asked?.engine]).toEqual(["", undefined, undefined]);
+  // The room and the agent menu don't clear each other.
+  await act(async () => result.current.update({ engine: "claude" }));
+  await waitFor(() =>
+    expect(mockSessions.mock.calls.at(-1)?.[0]).toMatchObject({ room: "r1", engine: "claude" }),
   );
 });
 

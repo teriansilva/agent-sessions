@@ -15,6 +15,7 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 
 import { DASHBOARD_PATH, ROOMS_PATH, peerRoomPath, roomPath } from "../src/lib/routes";
+import { openPeople } from "./roomPane";
 import { findOverflow, findUntranslated, usePseudoLocale } from "./i18nSweep";
 import { ROSTER, mockRoster } from "./roster";
 import { HQ_ROSTER } from "./hqRoster";
@@ -379,6 +380,7 @@ const SCREENS: Screen[] = [
     ready: async (page) => {
       await expect(page.getByText(BOT_ANSWER)).toBeVisible();
       await expect(page.locator('[data-dispatch="not_sent"]')).toContainText(REFUSAL);
+      await openPeople(page);
       await expect(page.locator(`[data-peer="${PEER}"]`)).toBeVisible();
     },
   },
@@ -389,6 +391,7 @@ const SCREENS: Screen[] = [
     ready: async (page) => {
       await expect(page.getByText(PEER_NOTE)).toBeVisible();
       await expect(page.getByTestId("peer-room-joined")).toBeVisible();
+      await openPeople(page);
     },
   },
 ];

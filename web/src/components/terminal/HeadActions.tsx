@@ -133,6 +133,9 @@ export interface HeadActionsProps {
    *  a pane whose session row is not known yet, and every host that passes `foldInto: "external"`
    *  (which ignores this). */
   merged?: MergedMenuHost;
+  /** The fold's accessible name where the bar is not a session's (a room). Default: the session
+   *  names it has always had. */
+  menuLabel?: string;
 }
 
 /** Pane-head actions with measurement-driven overflow (#783).
@@ -168,8 +171,10 @@ export interface HeadActionsProps {
  *  `overflowRef` after every commit, so the chrome reads the CURRENT fold at menu-open time
  *  without a single extra render. The chips that fit stay chips; the rest are reachable only
  *  through that one menu, which is the point: a window never shows two menus. */
-export function HeadActions({ actions, className, btnClassName, labelClassName, collapsed = false, reservePx, reserveRef, foldInto = "self", overflowRef, allRef, barRef, merged }: HeadActionsProps) {
+export function HeadActions({ actions, className, btnClassName, labelClassName, collapsed = false, reservePx, reserveRef, foldInto = "self", overflowRef, allRef, barRef, merged, menuLabel }: HeadActionsProps) {
   const t = useT();
+  const foldName =
+    menuLabel ?? (collapsed ? t("terminal.headActions.menuCollapsed") : t("terminal.headActions.more"));
   const wrapRef = useRef<HTMLDivElement>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -512,8 +517,8 @@ export function HeadActions({ actions, className, btnClassName, labelClassName, 
             className={btnClassName}
             aria-haspopup="menu"
             aria-expanded={merged ? merged.expanded : open}
-            aria-label={collapsed ? t("terminal.headActions.menuCollapsed") : t("terminal.headActions.more")}
-            title={collapsed ? t("terminal.headActions.menuCollapsed") : t("terminal.headActions.more")}
+            aria-label={foldName}
+            title={foldName}
             onClick={(e) => (merged ? merged.toggle(e.currentTarget) : setOpen((o) => !o))}
             data-testid={collapsed ? "head-actions-menu" : undefined}
             data-head-more=""
@@ -529,7 +534,7 @@ export function HeadActions({ actions, className, btnClassName, labelClassName, 
                 ref={menuRef}
                 className={menu.headMenu}
                 role="menu"
-                aria-label={collapsed ? t("terminal.headActions.menuCollapsed") : t("terminal.headActions.more")}
+                aria-label={foldName}
                 style={{ top: pos.top, right: pos.right, maxHeight: pos.maxHeight }}
               >
                 {overflow.map((a, i) =>

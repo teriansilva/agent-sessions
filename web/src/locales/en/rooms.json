@@ -308,5 +308,13 @@
   "send.note": "Post as a note",
   "send.toBots": "{count, plural, one {Send to {n} bot} other {Send to {n} bots}}",
   "model.aBot": "a bot",
-  "model.addressedTo": "to {to}"
+  "model.addressedTo": "to {to}",
+  "pane.actions": "Actions for this room",
+  "pane.people": "People {n}",
+  "pane.peopleShow": "Show who is in this room",
+  "pane.peopleHide": "Hide who is in this room",
+  "pane.peopleTitle": "Who is in this room, its bots and its guardrails",
+  "pane.share": "Share this room",
+  "pane.sessions": "Show its sessions",
+  "pane.sessionsTitle": "Show this room's sessions in the session list"
 }

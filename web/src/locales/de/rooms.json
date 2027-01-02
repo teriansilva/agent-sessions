@@ -308,5 +308,13 @@
   "send.note": "Als Notiz posten",
   "send.toBots": "{count, plural, one {An {n} Bot senden} other {An {n} Bots senden}}",
   "model.aBot": "ein Bot",
-  "model.addressedTo": "an {to}"
+  "model.addressedTo": "an {to}",
+  "pane.actions": "Aktionen für diesen Raum",
+  "pane.people": "Teilnehmer {n}",
+  "pane.peopleShow": "Anzeigen, wer in diesem Raum ist",
+  "pane.peopleHide": "Ausblenden, wer in diesem Raum ist",
+  "pane.peopleTitle": "Wer in diesem Raum ist, seine Bots und seine Leitplanken",
+  "pane.share": "Diesen Raum teilen",
+  "pane.sessions": "Seine Sitzungen zeigen",
+  "pane.sessionsTitle": "Die Sitzungen dieses Raums in der Sitzungsliste zeigen"
 }

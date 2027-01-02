@@ -12,6 +12,7 @@ import { ACROSS_MS, dumpLogs, twoOperators } from "./federationJourney";
 import { startFederationPair, type FederationPair } from "./federationPair";
 import { HOOK_TIMEOUT_MS } from "./harness";
 import { ROOMS_PATH } from "../src/lib/routes";
+import { closePeople, openPeople, roomShare } from "./roomPane";
 
 test.setTimeout(180_000);
 test.skip(!PY_STACK_AVAILABLE, "needs the Python stack (uv)");
@@ -41,7 +42,7 @@ test("a peer's invitation and its bot show on pages that are already open, and b
     const create = alpha.getByRole("dialog");
     await create.getByRole("textbox").fill("Checkout redesign");
     await create.getByRole("button", { name: "Create room" }).click();
-    await alpha.getByTestId("room-add").click();
+    await alpha.getByTestId("room-empty-add").click();
     await alpha.getByTestId("bot-nickname").fill("pixel");
     await alpha.getByRole("radio", { name: "A folder" }).click();
     await alpha.getByTestId("bot-folder").fill(pair.a.workdir);
@@ -51,7 +52,7 @@ test("a peer's invitation and its bot show on pages that are already open, and b
     await expect(to.getByRole("button", { name: "@pixel" })).toBeVisible({ timeout: ACROSS_MS });
 
     // alpha invites beta, which may bring bots.
-    await alpha.getByTestId("room-invite").click();
+    await roomShare(alpha, "invite");
     const invite = alpha.getByTestId("room-invite-dialog");
     await invite.getByTestId("room-invite-bots").getByRole("button", { name: "Up to 3" }).click();
     await invite.getByTestId("room-invite-submit").click();
@@ -59,6 +60,7 @@ test("a peer's invitation and its bot show on pages that are already open, and b
 
     // The invitation appears in beta's open list; beta brings its own bot.
     await beta.getByRole("link", { name: "Checkout redesign" }).click({ timeout: ACROSS_MS });
+    await openPeople(beta);
     await expect(beta.getByTestId("my-bot-add")).toBeEnabled({ timeout: ACROSS_MS });
     await beta.getByTestId("my-bot-add").click();
     const form = beta.getByTestId("peer-add-bot");
@@ -69,6 +71,8 @@ test("a peer's invitation and its bot show on pages that are already open, and b
     await form.getByRole("radio", { name: "Everyone in the room" }).click();
     await form.getByTestId("bot-add").click();
     await expect(beta.locator('[data-my-bot="scout"]')).toBeVisible({ timeout: ACROSS_MS });
+
+    await closePeople(beta);
 
     // alpha's open room learns of it, and one message reaches both bots.
     await expect(to.getByRole("button", { name: "@scout" })).toBeVisible({ timeout: ACROSS_MS });

@@ -20,16 +20,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
+  Bot,
   ExternalLink,
+  LogOut,
   MessageSquare,
   MoreHorizontal,
   Paperclip,
+  Send,
   ShieldCheck,
   UserMinus,
 } from "lucide-react";
 
 import { ApiError, api } from "../lib/api";
 import { useBrand } from "../app/brand";
+import { useConfig } from "../app/config";
+import { useOperatorAvatarSrc } from "../lib/operatorAvatar";
+import { useApiLogProps } from "../theme/apiLookStore";
 import { keep, said, type Said } from "../lib/i18n/said";
 import { useT } from "../lib/i18n/useT";
 import { PEER_ID_RE, ROOMS_PATH, ROOM_ID_RE } from "../lib/routes";
@@ -61,6 +67,13 @@ import { ReadBy } from "../components/chat/ReadBy";
 import { type Reads, readerRows, roomReceipt } from "../components/chat/receipt";
 import { useSeen } from "../components/chat/useSeen";
 import { AddBot } from "../components/rooms/AddBot";
+import { MessageBlock } from "../components/rooms/MessageBlock";
+import { RoomPane } from "../components/rooms/RoomPane";
+import { operatorAvatarSpec } from "../components/chat/avatarSpec";
+import type { HeadAction } from "../components/terminal/HeadActions";
+import chat from "../components/chat/ChatPane.module.css";
+import pane from "../components/structured/StructuredPane.module.css";
+import { useAutoGrow } from "../components/rooms/useAutoGrow";
 import { MenuPopover, type MenuAnchor, type RowMenuEntry } from "../components/sidebar/RowMenu";
 import {
   type OutboxEntry,
@@ -454,6 +467,12 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
     }
   };
 
+  const logLook = useApiLogProps();
+  const config = useConfig();
+  const avatarSrc = useOperatorAvatarSrc(config?.avatar);
+  const myAvatar = operatorAvatarSpec(avatarSrc, config?.operator_name || config?.username);
+  const boxRef = useRef<HTMLTextAreaElement>(null);
+  useAutoGrow(boxRef, draft);
   const title = head?.title ?? entry?.title ?? t("peerRooms.room.titleFallback");
 
   if (!valid || gone) {
@@ -481,315 +500,43 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
   const me = members.find((m) => m.mine && m.kind === "peer");
   const add = addMyBot(myBots, hostName);
   const menuBot = botMenu ? mine.find((b) => b.id === botMenu.id) : undefined;
+  const actions: HeadAction[] =
+    head === null
+      ? []
+      : [
+          {
+            id: "add-bot",
+            label: t("peerRooms.room.addMyBot"),
+            aria: t("peerRooms.room.addMyBot"),
+            title: add.note || t("peerRooms.room.addMyBot"),
+            hint: add.hint ?? undefined,
+            icon: <Bot size={13} aria-hidden="true" />,
+            disabled: !add.can || !me,
+            run: (from) => setAdding({ returnTo: from ?? null }),
+          },
+          {
+            id: "leave",
+            label: t("peerRooms.room.leaveRoom"),
+            aria: t("peerRooms.room.leaveRoom"),
+            title: t("peerRooms.room.leaveRoom"),
+            icon: <LogOut size={13} aria-hidden="true" />,
+            disabled: !me,
+            run: (from) => setLeaving({ returnTo: from ?? null }),
+          },
+        ];
   return (
-    <div className={styles.roomPage} data-testid="peer-room-page">
-      <header className={styles.head}>
-        <div className={styles.headText}>
-          <p className={page.kicker}>
-            <span className="nj-notch" aria-hidden="true" />
-            <Link to={ROOMS_PATH}>{t("peerRooms.room.rooms")}</Link> <span aria-hidden="true">//</span>{" "}
-            <b>{t("peerRooms.room.hostedBy", { host: hostName })}</b>
-          </p>
-          <h1 className={page.h1}>{title}</h1>
-        </div>
-      </header>
-      {(error || readError) && (
-        <p className={`${page.error} ${styles.banner}`} role="alert">
-          {said(t, error || readError)}
-        </p>
-      )}
-      <p className={`${page.status} ${styles.banner}`} role="status">
-        {said(t, status)}
-      </p>
-      {head === null ? (
-        offline || readError ? (
-          <p className={`${page.note} ${styles.banner}`} data-testid="peer-room-offline">
-            {offline
-              ? t("peerRooms.room.offline", { host: hostName })
-              : t("peerRooms.room.readFailed")}
-          </p>
-        ) : (
-          <Loader kind="acquire" label={t("peerRooms.room.loading")} testId="room-loading" />
-        )
-      ) : (
-        <div className={styles.room}>
-          <section className={styles.talk} aria-label={t("peerRooms.room.conversation")}>
-            <div ref={msgsRef} className={styles.msgs} data-testid="room-messages">
-              {moreBefore ? (
-                <button type="button" className={page.ghost} onClick={() => void loadOlder()}>
-                  {t("peerRooms.room.showEarlier")}
-                </button>
-              ) : (
-                head.read_from > 1 && (
-                  <p className={styles.joined} data-testid="peer-room-joined">
-                    {t("peerRooms.room.joined")}
-                  </p>
-                )
-              )}
-              {withheld > 0 && (
-                <p className={page.note}>
-                  {t("peerRooms.room.withheld", { count: withheld, n: String(withheld) })}
-                </p>
-              )}
-              {messages.length === 0 && outbox.length === 0 && (
-                <div className={styles.empty} data-testid="room-empty">
-                  <b>{t("peerRooms.room.empty.title")}</b>
-                  <span>
-                    {pickable.length
-                      ? t("peerRooms.room.empty.pick")
-                      : t("peerRooms.room.empty.write")}
-                  </span>
-                </div>
-              )}
-              {messages.map((m) => {
-                const byMe = m.author.mine && m.author.kind !== "bot";
-                const asked = bySeq.get(m.seq) ?? [];
-                const receipt = roomReceipt(
-                  asked.map((d) => d.state),
-                  true, // the host is always there
-                  m.seq,
-                  reads?.people,
-                );
-                const sentTo = m.to.map((h) => names.get(h)).filter(Boolean);
-                const myBot =
-                  m.author.mine && m.author.kind === "bot"
-                    ? mineByName.get(m.author.name ?? "")
-                    : undefined;
-                const mySession = myBot?.session_key ? sessionPathFromKey(myBot.session_key) : null;
-                return (
-                  <article
-                    key={m.seq}
-                    className={`${styles.msg}${m.author.kind === "bot" ? ` ${styles.bot}` : ""}`}
-                    data-seq={m.seq}
-                  >
-                    <p className={styles.who}>
-                      <b>{remoteAuthor(m, hostName)}</b>
-                      {m.author.kind === "host" && <Stamp>{t("peerRooms.room.stamp.host")}</Stamp>}
-                      {m.author.kind === "bot" &&
-                        (m.author.mine ? (
-                          <Stamp tone="ok">{t("peerRooms.room.stamp.yourBot")}</Stamp>
-                        ) : (
-                          <Stamp>{t("peerRooms.room.stamp.botOf", { host: hostName })}</Stamp>
-                        ))}
-                      {!byMe && (
-                        <time dateTime={new Date(m.ts * 1000).toISOString()}>{clock(m.ts)}</time>
-                      )}
-                      {sentTo.length > 0 && (
-                        <span className={styles.sentTo}>
-                          {t("peerRooms.room.sentTo", { names: sentTo.map((n) => `@${n}`).join(" ") })}
-                        </span>
-                      )}
-                    </p>
-                    {m.author.mine && m.author.kind === "bot" && (
-                      <p className={styles.did} data-testid="my-bot-answer">
-                        {t("peerRooms.room.runsHere")}
-                        {mySession && (
-                          <>
-                            {" · "}
-                            <Link to={mySession}>{t("peerRooms.room.openSession")}</Link>
-                          </>
-                        )}
-                      </p>
-                    )}
-                    {m.text && (
-                      <FoldedText text={m.text} newest={m.seq === messages[messages.length - 1].seq}>
-                      {m.author.kind === "bot" ? (
-                        // A bot answers in Markdown (#2527), through the same safe renderer: no
-                        // raw HTML, no image loads, http(s)/mailto links only.
-                        <div className={styles.txtMd} data-testid="room-bot-markdown">
-                          <Markdown text={m.text} />
-                        </div>
-                      ) : (
-                        <p className={styles.txt}>{m.text}</p>
-                      )}
-                      </FoldedText>
-                    )}
-                    {m.files.length > 0 && (
-                      <div className={styles.msgFiles} data-testid="room-files">
-                        {m.files.map((name, i) => (
-                          <span key={i} className={compose.pill} title={t("peerRooms.room.fileNameOnly", { name })}>
-                            <Paperclip size={14} aria-hidden />
-                            <span className={compose.pn}>{t("peerRooms.room.fileNameOnly", { name })}</span>
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                    {byMe && (
-                      <ReadBy
-                        time={<time dateTime={new Date(m.ts * 1000).toISOString()}>{clock(m.ts)}</time>}
-                        state={receipt}
-                        label={receiptWords(t, receipt)}
-                        rows={readerRows(
-                          m.seq,
-                          reads?.people ?? [],
-                          asked.map((d) => ({
-                            key: d.bot,
-                            name: names.get(d.bot) || "a bot",
-                            state: d.state,
-                          })),
-                          (r) => r.name ?? hostName,
-                        )}
-                        more={reads?.more}
-                        words={readerWords(t)}
-                      />
-                    )}
-                    {asked.map((d) => {
-                      const line = remoteDispatchLine(d.state);
-                      if (!line) return null;
-                      return (
-                        <div
-                          key={d.bot}
-                          className={underWay(d) ? styles.onIt : styles.dispatch}
-                          data-dispatch={d.state}
-                        >
-                          {underWay(d) ? (
-                            <OnIt nick={names.get(d.bot) || t("peerRooms.room.aBot")} line={line} />
-                          ) : (
-                            <p className={styles.who}>
-                              <b>{names.get(d.bot) || t("peerRooms.room.aBot")}</b>
-                              <Stamp tone={line.tone}>{line.label}</Stamp>
-                            </p>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </article>
-                );
-              })}
-              {outbox.map((e) => {
-                const line = outboxLine(e, hostName);
-                return (
-                  <article
-                    key={e.key}
-                    className={styles.msg}
-                    data-outbox={e.state}
-                    data-testid="peer-room-outbox"
-                  >
-                    <p className={styles.who}>
-                      <b>{t("peerRooms.room.you")}</b>
-                      <time dateTime={new Date(e.ts * 1000).toISOString()}>{clock(e.ts)}</time>
-                      {e.toNames.length > 0 && (
-                        <span className={styles.sentTo}>
-                          {t("peerRooms.room.sentTo", { names: e.toNames.map((n) => `@${n}`).join(" ") })}
-                        </span>
-                      )}
-                      {e.state !== "sending" && <Stamp tone="warn">{line.stamp}</Stamp>}
-                    </p>
-                    <p className={styles.txt}>{e.text}</p>
-                    <MessageFoot>
-                      <Receipt state={e.state === "sending" ? "pending" : "unknown"} label={line.stamp} live />
-                    </MessageFoot>
-                    {line.text && <p className={styles.dtxt}>{line.text}</p>}
-                    {e.state !== "sending" && (
-                      <div className={styles.dacts}>
-                        {e.state === "unconfirmed" ? (
-                          <button
-                            type="button"
-                            className={styles.rowBtn}
-                            onClick={() => void check(e.key)}
-                          >
-                            {t("peerRooms.room.checkAgain")}
-                          </button>
-                        ) : (
-                          <>
-                            <button
-                              type="button"
-                              className={styles.rowBtn}
-                              onClick={() => void send(e, true)}
-                            >
-                              {t("peerRooms.room.sendAgain")}
-                            </button>
-                            <button
-                              type="button"
-                              className={styles.rowBtn}
-                              onClick={() => {
-                                putOutbox((have) => have.filter((x) => x.key !== e.key));
-                                setStatus(keep("peerRooms.room.stoppedTracking"));
-                              }}
-                            >
-                              {t("peerRooms.room.stopTracking")}
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    )}
-                  </article>
-                );
-              })}
-              <div ref={endRef} />
-            </div>
-            <form
-              className={styles.compose}
-              onSubmit={(ev) => {
-                ev.preventDefault();
-                submit();
-              }}
-              data-testid="peer-room-composer"
-            >
-              {bots.length > 0 && (
-                <div className={styles.toRow} role="group" aria-label={t("peerRooms.room.to")}>
-                  <span className={styles.toLabel} aria-hidden="true">
-                    {t("peerRooms.room.to")}
-                  </span>
-                  {bots.map((b) =>
-                    pickableSet.has(b.handle) ? (
-                      <button
-                        key={b.handle}
-                        type="button"
-                        className={styles.toChip}
-                        aria-pressed={goesTo.includes(b.handle)}
-                        onClick={() =>
-                          setTo((have) =>
-                            have.includes(b.handle)
-                              ? have.filter((h) => h !== b.handle)
-                              : [...have, b.handle],
-                          )
-                        }
-                      >
-                        @{b.name}
-                      </button>
-                    ) : (
-                      <span key={b.handle} className={styles.toOff} title={t("peerRooms.room.onlyOwnerTitle")}>
-                        {t("peerRooms.room.onlyOwner", { name: b.name ?? "" })}
-                      </span>
-                    ),
-                  )}
-                </div>
-              )}
-              <textarea
-                className={`nj-field ${styles.peerInput}`}
-                value={draft}
-                rows={2}
-                maxLength={20000}
-                placeholder={
-                  offline
-                    ? t("peerRooms.room.hostOffline", { host: hostName })
-                    : t("peerRooms.room.writePlaceholder")
-                }
-                aria-label={t("peerRooms.room.message")}
-                onChange={(ev) => setDraft(ev.target.value)}
-                onKeyDown={(ev) => {
-                  if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey)) {
-                    ev.preventDefault();
-                    submit();
-                  }
-                }}
-              />
-              <div className={page.btnRow}>
-                <button type="submit" className={page.primary} disabled={!draft.trim()}>
-                  {goesTo.length === 1
-                    ? t("peerRooms.room.sendTo", { name: String(names.get(goesTo[0])) })
-                    : goesTo.length > 1
-                      ? t("peerRooms.room.sendToBots", { n: String(goesTo.length) })
-                      : t("peerRooms.room.send")}
-                </button>
-              </div>
-            </form>
-          </section>
-          <aside className={styles.side} aria-label={t("peerRooms.room.inThisRoom")}>
-            <h2 className={styles.peopleHead}>
-              {t("peerRooms.room.inThisRoom")} <span>{members.length}{members.length >= MEMBERS_SHOWN ? "+" : ""}</span>
-            </h2>
+    <RoomPane
+      testId="peer-room-page"
+      error={error || readError ? said(t, error || readError) : ""}
+      status={said(t, status)}
+      title={title}
+      fact={t("peerRooms.room.hostedBy", { host: hostName })}
+      actions={actions}
+      people={
+        head && {
+          count: `${members.length}${members.length >= MEMBERS_SHOWN ? "+" : ""}`,
+          body: (
+            <>
             {members.length >= MEMBERS_SHOWN && <p className={page.note}>{t("peerRooms.room.moreMembers")}</p>}
             {reads && <p className={page.note}>{t("structured.receipt.othersSee")}</p>}
             <ul className={styles.people} data-testid="room-people">
@@ -916,23 +663,15 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
                   </span>
                 )}
             </div>
-            <div className={page.btnRow}>
-              <button
-                type="button"
-                className={page.ghost}
-                onClick={(ev) => setLeaving({ returnTo: ev.currentTarget })}
-                data-testid="peer-room-leave"
-                disabled={!me}
-              >
-                {t("peerRooms.room.leaveRoom")}
-              </button>
-            </div>
             <p className={page.note}>
               {t("peerRooms.room.sideNote", { host: hostName })}
             </p>
-          </aside>
-        </div>
-      )}
+            </>
+          ),
+        }
+      }
+      dialogs={
+        <>
       {adding && (
         <AddBot
           room={null}
@@ -1030,7 +769,320 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
           </p>
         </ConfirmDialog>
       )}
-    </div>
+        </>
+      }
+    >
+      {head === null ? (
+        offline || readError ? (
+          <p className={styles.notice} data-testid="peer-room-offline">
+            {offline
+              ? t("peerRooms.room.offline", { host: hostName })
+              : t("peerRooms.room.readFailed")}
+          </p>
+        ) : (
+          <Loader kind="acquire" label={t("peerRooms.room.loading")} testId="room-loading" />
+        )
+      ) : (
+          <section className={styles.talk} aria-label={t("peerRooms.room.conversation")}>
+            <div ref={msgsRef} className={chat.log} data-testid="room-messages" {...logLook}>
+              {moreBefore ? (
+                <button type="button" className={page.ghost} onClick={() => void loadOlder()}>
+                  {t("peerRooms.room.showEarlier")}
+                </button>
+              ) : (
+                head.read_from > 1 && (
+                  <p className={styles.joined} data-testid="peer-room-joined">
+                    {t("peerRooms.room.joined")}
+                  </p>
+                )
+              )}
+              {withheld > 0 && (
+                <p className={page.note}>
+                  {t("peerRooms.room.withheld", { count: withheld, n: String(withheld) })}
+                </p>
+              )}
+              {messages.length === 0 && outbox.length === 0 && (
+                <div className={`${chat.center} ${styles.empty}`} data-testid="room-empty">
+                  <b>{t("peerRooms.room.empty.title")}</b>
+                  <span>
+                    {pickable.length
+                      ? t("peerRooms.room.empty.pick")
+                      : t("peerRooms.room.empty.write")}
+                  </span>
+                </div>
+              )}
+              {messages.map((m) => {
+                const byMe = m.author.mine && m.author.kind !== "bot";
+                const asked = bySeq.get(m.seq) ?? [];
+                const receipt = roomReceipt(
+                  asked.map((d) => d.state),
+                  true, // the host is always there
+                  m.seq,
+                  reads?.people,
+                );
+                const sentTo = m.to.map((h) => names.get(h)).filter(Boolean);
+                const myBot =
+                  m.author.mine && m.author.kind === "bot"
+                    ? mineByName.get(m.author.name ?? "")
+                    : undefined;
+                const mySession = myBot?.session_key ? sessionPathFromKey(myBot.session_key) : null;
+                return (
+                  <MessageBlock
+                    key={m.seq}
+                    side={m.author.kind === "bot" ? "bot" : byMe ? "mine" : "person"}
+                    avatar={
+                      m.author.kind === "bot"
+                        ? { kind: "agent" }
+                        : byMe
+                          ? myAvatar
+                          : m.author.kind === "host"
+                            ? { kind: "peer" }
+                            : { kind: "who", name: remoteAuthor(m, hostName) }
+                    }
+                    name={remoteAuthor(m, hostName)}
+                    facts={
+                      <>
+                        {m.author.kind === "host" && <Stamp>{t("peerRooms.room.stamp.host")}</Stamp>}
+                        {m.author.kind === "bot" &&
+                          (m.author.mine ? (
+                            <Stamp tone="ok">{t("peerRooms.room.stamp.yourBot")}</Stamp>
+                          ) : (
+                            <Stamp>{t("peerRooms.room.stamp.botOf", { host: hostName })}</Stamp>
+                          ))}
+                        {!byMe && (
+                          <time className={pane.messageTimestamp} dateTime={new Date(m.ts * 1000).toISOString()}>
+                            {clock(m.ts)}
+                          </time>
+                        )}
+                        {sentTo.length > 0 && (
+                          <span className={styles.sentTo}>
+                            {t("peerRooms.room.sentTo", { names: sentTo.map((n) => `@${n}`).join(" ") })}
+                          </span>
+                        )}
+                      </>
+                    }
+                    data-seq={m.seq}
+                  >
+                    {m.author.mine && m.author.kind === "bot" && (
+                      <p className={styles.did} data-testid="my-bot-answer">
+                        {t("peerRooms.room.runsHere")}
+                        {mySession && (
+                          <>
+                            {" · "}
+                            <Link to={mySession}>{t("peerRooms.room.openSession")}</Link>
+                          </>
+                        )}
+                      </p>
+                    )}
+                    {m.text && (
+                      <FoldedText text={m.text} newest={m.seq === messages[messages.length - 1].seq}>
+                      {m.author.kind === "bot" ? (
+                        // A bot answers in Markdown (#2527), through the same safe renderer: no
+                        // raw HTML, no image loads, http(s)/mailto links only.
+                        <div className={styles.txtMd} data-testid="room-bot-markdown">
+                          <Markdown text={m.text} />
+                        </div>
+                      ) : (
+                        <div className={`${chat.txt} ${chat.prose}`}>{m.text}</div>
+                      )}
+                      </FoldedText>
+                    )}
+                    {m.files.length > 0 && (
+                      <div className={styles.msgFiles} data-testid="room-files">
+                        {m.files.map((name, i) => (
+                          <span key={i} className={compose.pill} title={t("peerRooms.room.fileNameOnly", { name })}>
+                            <Paperclip size={14} aria-hidden />
+                            <span className={compose.pn}>{t("peerRooms.room.fileNameOnly", { name })}</span>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    {byMe && (
+                      <ReadBy
+                        time={<time dateTime={new Date(m.ts * 1000).toISOString()}>{clock(m.ts)}</time>}
+                        state={receipt}
+                        label={receiptWords(t, receipt)}
+                        rows={readerRows(
+                          m.seq,
+                          reads?.people ?? [],
+                          asked.map((d) => ({
+                            key: d.bot,
+                            name: names.get(d.bot) || "a bot",
+                            state: d.state,
+                          })),
+                          (r) => r.name ?? hostName,
+                        )}
+                        more={reads?.more}
+                        words={readerWords(t)}
+                      />
+                    )}
+                    {asked.map((d) => {
+                      const line = remoteDispatchLine(d.state);
+                      if (!line) return null;
+                      return (
+                        <div
+                          key={d.bot}
+                          className={underWay(d) ? styles.onIt : styles.dispatch}
+                          data-dispatch={d.state}
+                        >
+                          {underWay(d) ? (
+                            <OnIt nick={names.get(d.bot) || t("peerRooms.room.aBot")} line={line} />
+                          ) : (
+                            <p className={styles.who}>
+                              <b>{names.get(d.bot) || t("peerRooms.room.aBot")}</b>
+                              <Stamp tone={line.tone}>{line.label}</Stamp>
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </MessageBlock>
+                );
+              })}
+              {outbox.map((e) => {
+                const line = outboxLine(e, hostName);
+                return (
+                  <MessageBlock
+                    key={e.key}
+                    side="mine"
+                    avatar={myAvatar}
+                    name={t("peerRooms.room.you")}
+                    facts={
+                      <>
+                        <time className={pane.messageTimestamp} dateTime={new Date(e.ts * 1000).toISOString()}>
+                          {clock(e.ts)}
+                        </time>
+                        {e.toNames.length > 0 && (
+                          <span className={styles.sentTo}>
+                            {t("peerRooms.room.sentTo", { names: e.toNames.map((n) => `@${n}`).join(" ") })}
+                          </span>
+                        )}
+                        {e.state !== "sending" && <Stamp tone="warn">{line.stamp}</Stamp>}
+                      </>
+                    }
+                    data-outbox={e.state}
+                    data-testid="peer-room-outbox"
+                  >
+                    <div className={`${chat.txt} ${chat.prose}`}>{e.text}</div>
+                    <MessageFoot>
+                      <Receipt state={e.state === "sending" ? "pending" : "unknown"} label={line.stamp} live />
+                    </MessageFoot>
+                    {line.text && <p className={styles.dtxt}>{line.text}</p>}
+                    {e.state !== "sending" && (
+                      <div className={styles.dacts}>
+                        {e.state === "unconfirmed" ? (
+                          <button
+                            type="button"
+                            className={styles.rowBtn}
+                            onClick={() => void check(e.key)}
+                          >
+                            {t("peerRooms.room.checkAgain")}
+                          </button>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              className={styles.rowBtn}
+                              onClick={() => void send(e, true)}
+                            >
+                              {t("peerRooms.room.sendAgain")}
+                            </button>
+                            <button
+                              type="button"
+                              className={styles.rowBtn}
+                              onClick={() => {
+                                putOutbox((have) => have.filter((x) => x.key !== e.key));
+                                setStatus(keep("peerRooms.room.stoppedTracking"));
+                              }}
+                            >
+                              {t("peerRooms.room.stopTracking")}
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </MessageBlock>
+                );
+              })}
+              <div ref={endRef} />
+            </div>
+            <form
+              className={compose.compose}
+              onSubmit={(ev) => {
+                ev.preventDefault();
+                submit();
+              }}
+              data-testid="peer-room-composer"
+            >
+              <div className={compose.fields}>
+              {bots.length > 0 && (
+                <div className={styles.toRow} role="group" aria-label={t("peerRooms.room.to")}>
+                  <span className={styles.toLabel} aria-hidden="true">
+                    {t("peerRooms.room.to")}
+                  </span>
+                  {bots.map((b) =>
+                    pickableSet.has(b.handle) ? (
+                      <button
+                        key={b.handle}
+                        type="button"
+                        className={styles.toChip}
+                        aria-pressed={goesTo.includes(b.handle)}
+                        onClick={() =>
+                          setTo((have) =>
+                            have.includes(b.handle)
+                              ? have.filter((h) => h !== b.handle)
+                              : [...have, b.handle],
+                          )
+                        }
+                      >
+                        @{b.name}
+                      </button>
+                    ) : (
+                      <span key={b.handle} className={styles.toOff} title={t("peerRooms.room.onlyOwnerTitle")}>
+                        {t("peerRooms.room.onlyOwner", { name: b.name ?? "" })}
+                      </span>
+                    ),
+                  )}
+                </div>
+              )}
+              <textarea
+                ref={boxRef}
+                className={compose.textarea}
+                value={draft}
+                rows={2}
+                maxLength={20000}
+                placeholder={
+                  offline
+                    ? t("peerRooms.room.hostOffline", { host: hostName })
+                    : t("peerRooms.room.writePlaceholder")
+                }
+                aria-label={t("peerRooms.room.message")}
+                onChange={(ev) => setDraft(ev.target.value)}
+                onKeyDown={(ev) => {
+                  if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey)) {
+                    ev.preventDefault();
+                    submit();
+                  }
+                }}
+              />
+              </div>
+              <div className={`${compose.row} ${pane.composeRow}`}>
+                <span className={`${compose.spacer} ${pane.composeNote}`} />
+                <button type="submit" className={`${compose.send} shine`} disabled={!draft.trim()}>
+                  <Send size={15} aria-hidden />
+                  <span className={pane.actionLabel}>
+                  {goesTo.length === 1
+                    ? t("peerRooms.room.sendTo", { name: String(names.get(goesTo[0])) })
+                    : goesTo.length > 1
+                      ? t("peerRooms.room.sendToBots", { n: String(goesTo.length) })
+                      : t("peerRooms.room.send")}
+                  </span>
+                </button>
+              </div>
+            </form>
+          </section>
+      )}
+    </RoomPane>
   );
 }
 

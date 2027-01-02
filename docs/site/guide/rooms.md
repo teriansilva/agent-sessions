@@ -11,6 +11,16 @@ Open **Sessions → Rooms**.
 Choose **New room** and name it. The room starts with only you in it. You can use it for notes
 alone, or add bots at any time.
 
+## The room's page
+
+A room is laid out like a session: one bar on top, the conversation below it at full height, and the
+message box always in view at the bottom. The bar holds the room's actions: **People**, **Add a
+bot**, **Share** (a public link, or a paired instance), **Show its sessions**, **Rename** and
+**Archive**. Where the bar is too narrow they move into one menu; on a phone that is **Actions**.
+
+**People** opens who is in the room, with its bots and its guardrails: beside the conversation on a
+wide screen, where it stays open until you close it, and as a sheet over it on a phone.
+
 ## Add a bot
 
 In the room, choose **Add a bot**. It opens as a dialog (a sheet on a phone):
@@ -34,7 +44,7 @@ Each bot is an ordinary API session. It appears in **Sessions** with its full hi
 
 A room can hold guardrails, and so can each bot:
 
-- **The room's.** Under the people list, choose **Set guardrails…**. Every bot in the room is
+- **The room's.** Choose **People**, then **Set guardrails…** under the list. Every bot in the room is
   given them with each turn it takes, including a bot that someone on a paired instance brought.
   That person can therefore read them.
 - **A bot's own.** Write them when you add the bot, or choose **Guardrails…** in its ⋯ menu. Only
@@ -64,11 +74,13 @@ it works in.
 - Not every agent can skip approvals. Where it cannot, the choice is not offered.
 
 A bot's session belongs to its room: the session list leaves it out, and you reach it from the
-room (the bot's menu, **Open its session**). To see a room's bots in the session list anyway, pick
-the room, or **Any room**, in the **Filter by agent** menu; the other choices there (a specialist,
-**API sessions** / **Terminal sessions** under *Runs as*) leave room bots out as well. One choice
-applies at a time. A bot that was removed from its room, or whose room is archived, is back in the
-list.
+room (the bot's menu, **Open its session**). To see a room's sessions in the list, choose **Show its
+sessions** in the room, or pick the room in the **Filter by room** menu under **Filters**. That menu
+appears once a room has a session and offers **Not in a room** (the default), **In any room**, and
+each room with how many sessions it has. It combines with the other filters, for example one
+agent's sessions in that room; **Clear** lifts it. A bot that was removed from its room, or whose
+room is archived, is back in the list. Bots that run on a paired instance have no session here, so
+they are never listed.
 
 ## Talk to a bot
 
@@ -87,7 +99,8 @@ Under a message that names nobody in its text, the room shows who it went to.
 
 ### Files, templates, sent messages, voice
 
-The message box has the same tools as an API session's:
+The message box has the same tools as an API session's. On a phone, the ones that don't fit are in
+the **…** menu beside it:
 
 - **Attach files** (the paperclip), or paste a file or a screenshot into the box. A message
   carries up to 4 files of up to 25 MB each, and may consist of files alone. The files go to the
@@ -160,7 +173,7 @@ message. Long messages show their first lines; **Show all** opens them.
 ### Always send now
 
 A message to a bot that is busy normally waits until the bot has finished. Turn on **Always send now**
-beside the bots above the message box, and it goes to the bot right away, as in a session. It is the
+(the lightning symbol under the message box), and it goes to the bot right away, as in a session. It is the
 room's setting, set by its host: it holds for you, for people on paired instances and for visitors.
 
 What happens to the work in progress depends on the agent. Codex takes the message into the turn that
@@ -177,7 +190,7 @@ and it is offered only where the bot did not get the message.
 
 ## The people list
 
-Everyone in the room is listed beside the conversation (below it on a phone). The dot next to a
+**People** in the bar lists everyone in the room. The dot next to a
 bot shows what it is doing for this room: ready, working, or waiting for your answer to a tool
 request. The line under its name says the same in words, with its agent and how it treats tool
 requests.
@@ -191,7 +204,7 @@ You can invite the operator of another BattleLab you paired in **Settings → Pe
 ([Working with another BattleLab](/guide/federation)). The room, its bots and their sessions stay
 on your BattleLab; they read it live from yours.
 
-**Invite.** In the room, **Invite a peer…** below the people list. Pick the instance, how long
+**Invite.** In the room, **Share → Invite a peer…**. Pick the instance, how long
 the access lasts (7, 30 or 90 days), and under **Earlier messages** whether they read from the
 moment they join (**From now on**, the default) or also the messages written before (**Share
 all**). The dialog says what it means before you invite:
@@ -220,7 +233,7 @@ names their instance and has **Remove**.
 
 **On their side** the room is under **From paired instances** in their Rooms list. They see that
 a bot is working, queued, answered or not sent, never its tools, approvals or session. They can
-**Leave this room…** at any time. If their message's answer is lost on the way, their page says
+**Leave this room…** (in the bar, or under **Actions**) at any time. If their message's answer is lost on the way, their page says
 **Not confirmed** and asks your BattleLab whether it arrived; **Send again** reuses the same
 message key, so a message that did arrive is never stored twice.
 
@@ -232,7 +245,7 @@ full answer stays in its session. Taking it out (its **⋯** menu, **Remove**) k
 
 ## A public link
 
-**Public link…** beside the room gives people without BattleLab a link to the room:
+**Share → Public link…** gives people without BattleLab a link to the room:
 
 - **View only**: they read the conversation.
 - **Can write**: they also write in it. Until they give a name there is no message box, only

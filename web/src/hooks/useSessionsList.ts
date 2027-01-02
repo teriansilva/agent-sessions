@@ -30,6 +30,7 @@ import type {
   SessionsQuery,
 } from "../types/api";
 import { t } from "../lib/i18n/runtime";
+import { onShowRoomSessions } from "../lib/showRoomSessions";
 
 /** The list's default room filter: leave out the sessions that are bots in an open room. */
 export const ROOM_BOTS_HIDDEN = "hide";
@@ -66,9 +67,11 @@ export interface Filters {
    *  `automation` (only those) or `all`. Optional for the same reason as `mission`; absent reads
    *  as the default. */
   origin?: OriginFilter;
-  /** Rooms (#2527): the agent filter's other three groups. One of `engine`, `specialist`, `room`
-   *  and `runtime` is set at a time (`sidebar/agentFilter.ts`). Optional like `mission`. */
+  /** A room id, `any`, or "" for the default: sessions in no room (#2527). Optional like
+   *  `mission`. */
   room?: string;
+  /** The agent filter's other two groups: one of `engine`, `specialist` and `runtime` is set at a
+   *  time (`sidebar/agentFilter.ts`). */
   specialist?: string;
   runtime?: string;
   archived: boolean;
@@ -708,6 +711,16 @@ export function useSessionsList() {
     window.addEventListener(SESSION_ROW_CHANGED_EVENT, onChange);
     return () => window.removeEventListener(SESSION_ROW_CHANGED_EVENT, onChange);
   }, [applyRowPatch]);
+
+  // "Show its sessions" in a room: that room alone, whoever started its sessions.
+  useEffect(
+    () =>
+      onShowRoomSessions((room) => {
+        setApplied((prev) => (prev.text ? { ...prev, text: "" } : prev));
+        setFilters((f) => ({ ...EMPTY, room, origin: "all", sharedQ: f.sharedQ ?? "" }));
+      }),
+    [setFilters],
+  );
 
   return {
     sessions,

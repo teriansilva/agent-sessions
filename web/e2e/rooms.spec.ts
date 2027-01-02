@@ -10,6 +10,7 @@ import { mockRoster } from "./roster";
 import { openSectionMenu, subEntry } from "./sectionNav";
 import { TOUCH_FLOOR } from "./touchTarget";
 import { animationsSettled } from "./nightjarShell";
+import { closePeople, openPeople, roomAction } from "./roomPane";
 
 const NOW = Math.floor(Date.now() / 1000);
 const RID = "0123456789abcdef0123456789abcdef";
@@ -206,10 +207,11 @@ test("a room from empty to a bot's answer", async ({ page }) => {
   await expect(page.getByText("Kickoff notes")).toBeVisible();
   expect(st.dispatches).toHaveLength(0);
 
-  await page.getByTestId("room-add").click();
+  await roomAction(page, "add-bot");
   await page.getByTestId("bot-nickname").fill("pixel");
   await page.getByTestId("bot-folder").fill("/home/u/shop-web");
   await page.getByTestId("bot-add").click();
+  await openPeople(page);
   const botRow = page.locator('[data-bot="pixel"]');
   await expect(botRow).toBeVisible();
   const added = st.calls.find((c) => c.path.endsWith("/bots"))!.body as Json;
@@ -220,6 +222,7 @@ test("a room from empty to a bot's answer", async ({ page }) => {
     ["answers_to", "cwd", "engine", "nickname", "operation_id"].sort(),
   );
 
+  await closePeople(page);
   // Pick the bot in To: the message needs no typed @, and the button says where it goes.
   const send = page.getByTestId("room-send");
   await expect(send).toHaveText("Post as a note");
@@ -260,16 +263,17 @@ test("a room from empty to a bot's answer", async ({ page }) => {
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
     ).toBeLessThanOrEqual(0);
-    for (const target of [
-      page.getByTestId("room-send"),
-      chip,
-      botRow.getByTestId("bot-menu"),
-      page.getByTestId("room-add"),
-    ]) {
+    const tall = async (target: ReturnType<Page["locator"]>) => {
       const box = await target.boundingBox();
       expect(box!.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
       expect(box!.width).toBeGreaterThanOrEqual(TOUCH_FLOOR);
-    }
+    };
+    await tall(page.getByTestId("room-send"));
+    await tall(chip);
+    await openPeople(page);
+    await animationsSettled(page);
+    await tall(botRow.getByTestId("bot-menu"));
+    await tall(page.getByTestId("room-add"));
   }
 
   // A bot's options are in its menu: not on the page until it is opened, closed by Esc with
@@ -309,7 +313,7 @@ async function emptyRoom(page: Page, projects: Json[]) {
   await dialog.getByRole("textbox").fill("Landing page");
   await dialog.getByRole("button", { name: /create/i }).click();
   await expect(page.getByTestId("room-empty")).toBeVisible();
-  await page.getByTestId("room-add").click();
+  await page.getByTestId("room-empty-add").click();
   await page.getByTestId("bot-nickname").fill("pixel");
   return st;
 }
@@ -340,6 +344,7 @@ test("a bot works in a project's default folder and skips approvals when its own
     ).toBeLessThanOrEqual(0);
   }
   await page.getByTestId("bot-add").click();
+  await openPeople(page);
   const botRow = page.locator('[data-bot="pixel"]');
   await expect(botRow).toContainText("skips approvals");
   const added = st.calls.find((c) => c.path.endsWith("/bots"))!.body as Json;
@@ -358,6 +363,7 @@ test("a bot that asks can be switched to skip approvals later, behind a confirm"
   await page.getByTestId("bot-where").getByRole("radio", { name: "A folder" }).click();
   await page.getByTestId("bot-folder").fill("/home/u/notes");
   await page.getByTestId("bot-add").click();
+  await openPeople(page);
   const botRow = page.locator('[data-bot="pixel"]');
   await expect(botRow).toContainText("asks you before tools");
   expect((st.calls.find((c) => c.path.endsWith("/bots"))!.body as Json).cwd).toBe("/home/u/notes");
@@ -392,20 +398,23 @@ test("the room fits the smallest phone: no sideways scroll at 320 px, controls 4
   await emptyRoom(page);
   await page.getByTestId("bot-folder").fill("/home/u/shop-web");
   await page.getByTestId("bot-add").click();
-  const botRow = page.locator('[data-bot="pixel"]');
-  await expect(botRow).toBeVisible();
   const chip = page.getByTestId("room-to").getByRole("button", { name: "@pixel", exact: true });
   await chip.click();
   await animationsSettled(page);
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
   ).toBeLessThanOrEqual(0);
-  for (const target of [chip, page.getByTestId("room-send"), botRow.getByTestId("bot-menu")]) {
+  const fits = async (target: ReturnType<Page["locator"]>) => {
     const box = (await target.boundingBox())!;
     expect(box.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
     expect(box.width).toBeGreaterThanOrEqual(TOUCH_FLOOR);
     expect(box.x + box.width).toBeLessThanOrEqual(320);
-  }
+  };
+  await fits(chip);
+  await fits(page.getByTestId("room-send"));
+  await openPeople(page);
+  await animationsSettled(page);
+  await fits(page.locator('[data-bot="pixel"]').getByTestId("bot-menu"));
 });
 
 test("a file is attached in the room's box and goes to the picked bot with the message", async ({
@@ -414,7 +423,6 @@ test("a file is attached in the room's box and goes to the picked bot with the m
   const st = await emptyRoom(page, []);
   await page.getByTestId("bot-folder").fill("/home/u/shop-web");
   await page.getByTestId("bot-add").click();
-  await expect(page.locator('[data-bot="pixel"]')).toBeVisible();
   await page.getByTestId("room-to").getByRole("button", { name: "@pixel", exact: true }).click();
 
   await page.getByTestId("room-file-input").setInputFiles({
@@ -454,6 +462,11 @@ test("a file is attached in the room's box and goes to the picked bot with the m
   await expect(page.getByTestId("room-files")).toContainText("plan.pdf");
   await expect(pill).toHaveCount(0); // the box is empty again
   // The message is kept on this device: the sent-messages list is offered now.
-  await page.getByRole("button", { name: "Sent messages" }).click();
+  // On a phone the box's row is full: it is in the "…" menu then, as in a session.
+  const sent = page.getByTestId("room-composer").getByRole("button", { name: "Sent messages" });
+  const more = page.getByTestId("room-composer").getByRole("button", { name: "More keys" });
+  await expect(sent.or(more).first()).toBeVisible();
+  if (!(await sent.isVisible())) await more.click();
+  await page.getByLabel("Sent messages").first().click();
   await expect(page.getByRole("dialog")).toContainText("read this");
 });

@@ -24,70 +24,97 @@
   max-width: 420px;
 }
 
-/* ── room page ─────────────────────────────────────────────────────────── */
-.roomPage {
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  height: 100%;
-  min-height: 0;
-  box-sizing: border-box;
-  padding: var(--sp-4) var(--sp-5) 0;
-  color: var(--text-1);
-}
-.head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: var(--sp-2) var(--sp-4);
-  min-width: 0;
-  padding-bottom: var(--sp-3);
-}
-.headText {
-  min-width: 0;
-}
-.headText h1 {
-  overflow-wrap: anywhere;
-}
-.headActions {
-  display: flex;
-  flex-wrap: wrap;
+/* ── room page ───────────────────────────────────────────────────────────
+   The frame, the bar, the log, the message blocks and the compose box are an API session's own
+   classes (`RoomPane`, `MessageBlock`, `RoomComposer`); here is only what a room adds. */
+.facts {
   gap: var(--sp-2);
 }
-.banner {
-  margin: 0 0 var(--sp-2);
-}
-.banner:empty {
-  display: none;
-}
-.room {
+.back {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(260px, 340px);
-  flex: 1 1 auto;
-  min-height: 0;
-  border-top: 1px solid var(--line);
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 26px;
+  margin-left: calc(-1 * var(--sp-2));
+  color: var(--text-2);
+}
+.back:hover {
+  color: var(--hud-text);
+}
+.back:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -2px;
+}
+.paneTitle {
+  /* Kept whole beside the chips: they fold into the menu before it is cut. */
+  flex: none;
+  max-width: 32ch;
+  margin: 0;
+  overflow: hidden;
+  font: 600 var(--fs-row) / 1.2 var(--font-mono);
+  color: var(--text-1);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fact {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font: 400 var(--fs-micro) / 1.2 var(--font-mono);
+  letter-spacing: 0.04em;
+  color: var(--text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The title says which room this is; where it is hosted is the first fact to go. */
+@container panelhead (max-width: 520px) {
+  .fact {
+    display: none;
+  }
+  .paneTitle {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: none;
+  }
+}
+.notice {
+  margin: 0;
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fs-meta);
+  line-height: 1.4;
+  color: var(--text-2);
+}
+.notice:empty {
+  display: none;
 }
 .talk {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
 }
-.msgs {
+.railTitle {
   display: flex;
   flex: 1 1 auto;
-  flex-direction: column;
-  gap: var(--sp-3);
-  min-height: 0;
-  padding: var(--sp-4) var(--sp-4) var(--sp-4) 0;
-  overflow-y: auto;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  min-height: 44px;
+  margin: 0;
+  padding: 0 var(--sp-3);
+  font: 500 var(--fs-label) / 1.2 var(--font-mono);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--text-1);
+}
+.railTitle span {
+  color: var(--text-3);
 }
 .empty {
-  display: grid;
-  gap: var(--sp-1);
-  margin: auto;
-  text-align: center;
+  gap: var(--sp-2);
   color: var(--text-2);
   font-size: var(--fs-body);
   line-height: 1.4;
@@ -98,15 +125,27 @@
   text-transform: uppercase;
   color: var(--hud-text);
 }
+/* The log is a column flex scroller: a block keeps its height. */
 .msg {
   display: grid;
+  flex: none;
   gap: var(--sp-1);
   min-width: 0;
-  padding-left: var(--sp-3);
-  border-left: 2px solid var(--line-strong);
 }
-.msg.bot {
-  border-left-color: var(--accent-soft);
+/* Amber is YOUR words: anyone else's keep the neutral rule. */
+.other {
+  --api-you: var(--text-2);
+}
+/* Nicknames are names: as written, never in capitals. */
+.name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-overflow: ellipsis;
+  text-transform: none;
+  white-space: nowrap;
 }
 .who {
   display: flex;
@@ -124,17 +163,10 @@
 .who time {
   color: var(--text-3);
 }
-.txt {
-  margin: 0;
-  font-size: var(--fs-body);
-  line-height: 1.5;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
 /* A bot's answer rendered as Markdown: the renderer lays out its own blocks. */
 .txtMd {
-  font-size: var(--fs-body);
-  line-height: 1.5;
+  font-size: calc(14px * var(--api-scale, 1));
+  line-height: 1.55;
   min-width: 0;
 }
 .dispatch {
@@ -208,18 +240,9 @@
 .rowBtn {
   composes: ghost compact from "../ui/actionButton.module.css";
 }
-.rowDanger {
-  composes: danger compact from "../ui/actionButton.module.css";
-}
 .readOnly {
   margin: 0;
-  padding: var(--sp-3) 0;
-  border-top: 1px solid var(--line);
-}
-.compose {
-  display: grid;
-  gap: var(--sp-2);
-  padding: var(--sp-3) var(--sp-4) var(--sp-3) 0;
+  padding: var(--sp-3);
   border-top: 1px solid var(--line);
 }
 /* To: who the next message goes to. Chips stay picked; the row scrolls when a room is full. */
@@ -254,51 +277,9 @@
 }
 .sentTo {
   font: 400 var(--fs-meta) / 1.2 var(--font-mono);
+  letter-spacing: 0;
+  text-transform: none;
   color: var(--text-2);
-  overflow-wrap: anywhere;
-}
-.toLine {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-2);
-  min-width: 0;
-}
-.composeRow {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  min-width: 0;
-}
-/* The tools take what is left; the bar folds what does not fit behind its own "…" button. */
-.composeTools {
-  display: flex;
-  flex: 1 1 0;
-  align-items: center;
-  min-width: 0;
-}
-.composeNote {
-  flex: 0 1 auto;
-  min-width: 0;
-  font-size: var(--fs-meta);
-  line-height: 1.3;
-  color: var(--warn-text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.composeNote:empty {
-  display: none;
-}
-.composeRow > button.micBtn {
-  flex: none;
-  width: 36px;
-  min-width: 36px;
-  padding-inline: 0;
-}
-.sendBtn {
-  flex: none;
 }
 .fileRemove {
   min-width: 24px;
@@ -334,25 +315,11 @@
   max-height: 180px;
   object-fit: contain;
 }
-.box {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-.box textarea {
-  display: block;
-  width: 100%;
-  box-sizing: border-box;
-  resize: vertical;
-}
 .side {
   display: grid;
   align-content: start;
   gap: var(--sp-3);
   min-width: 0;
-  min-height: 0;
-  padding: var(--sp-4) 0 var(--sp-4) var(--sp-4);
-  border-left: 1px solid var(--line);
-  overflow-y: auto;
 }
 /* People: one slim row each, like a user list. Options live in the row's ⋯ menu. */
 .peopleHead {
@@ -483,35 +450,14 @@
   color: var(--text-2);
 }
 
-/* Phone: the conversation first, the members under it; the page scrolls as one. */
-@media (max-width: 800px) {
-  .roomPage {
-    display: block;
-    padding: var(--sp-3) var(--sp-3) 0;
-    overflow-y: auto;
-  }
-  .room {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .talk {
-    min-height: auto;
-  }
-  .msgs {
-    min-height: 40vh;
-    max-height: 60vh;
-    padding-right: 0;
-  }
-  .compose {
-    padding-right: 0;
-  }
-  .side {
-    padding: var(--sp-4) 0;
-    border-top: 1px solid var(--line);
-    border-left: 0;
-    overflow: visible;
+/* Touch: every control here keeps the 44px floor (the session pieces bring their own). */
+@media (pointer: coarse), (max-width: 800px) {
+  .back {
+    width: 44px;
+    height: 44px;
+    margin-left: -10px;
   }
   .rowBtn,
-  .rowDanger,
   .toChip {
     min-height: 44px;
     min-width: 44px;
@@ -520,27 +466,11 @@
     width: 44px;
     height: 44px;
   }
-  .composeRow > button.micBtn {
-    width: 44px;
-    min-width: 44px;
-    height: 44px;
-  }
-  .composeTools button {
-    min-width: 44px;
-    min-height: 44px;
-  }
-  .sendBtn {
-    min-height: 44px;
-  }
+  .tools button,
   .fileRemove {
     min-width: 44px;
     min-height: 44px;
   }
-}
-
-/* The "Rooms" crumb in the kicker reads as part of the label, not as a visited link. */
-.headText a {
-  color: inherit;
 }
 
 /* People on paired instances (#2594). */
@@ -558,14 +488,6 @@
   text-transform: uppercase;
   text-align: center;
   color: var(--text-2);
-}
-.peerInput {
-  width: 100%;
-  min-height: 64px;
-  resize: vertical;
-  font: inherit;
-  font-size: var(--fs-row);
-  line-height: 1.4;
 }
 /* A person on a paired instance, in the host's people list and on their messages. */
 .peerTag {

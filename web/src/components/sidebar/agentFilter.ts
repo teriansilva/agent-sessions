@@ -1,24 +1,23 @@
-/** The sidebar's agent filter (#2527): ONE menu with four groups, Agent, Specialist, Room and
- *  Runs as. One choice is in force at a time; picking one clears the other three. An agent's
+/** The sidebar's agent filter (#2527): ONE menu with three groups, Agent, Specialist
+ *  and Runs as. One choice is in force at a time; picking one clears the other two. An agent's
  *  menu value is its bare id, as it always was; the other groups' is `<kind>:<id>` (an agent id
- *  has no colon). The list's filter state keeps the four fields the server takes. */
+ *  has no colon). The list's filter state keeps the fields the server takes.
+ *  Rooms have a menu of their own beside it (`roomOptions`), and the two combine. */
 import { t } from "../../lib/i18n/runtime";
 import type { SessionRefFacet } from "../../types/api";
 
-type Kind = "engine" | "specialist" | "room" | "runtime";
-const KINDS: readonly Kind[] = ["engine", "specialist", "room", "runtime"];
+type Kind = "engine" | "specialist" | "runtime";
+const KINDS: readonly Kind[] = ["engine", "specialist", "runtime"];
 
 interface Picks {
   engine?: string;
   specialist?: string;
-  room?: string;
   runtime?: string;
 }
 
 interface Facets {
   engines: string[];
   specialists?: SessionRefFacet[];
-  rooms?: SessionRefFacet[];
   runtimes?: Record<string, number>;
 }
 
@@ -35,9 +34,9 @@ export function agentValue(f: Picks): string {
   return "";
 }
 
-/** The four fields for a menu value: the picked one set, the others cleared. */
+/** The three fields for a menu value: the picked one set, the others cleared. */
 export function agentPatch(value: string): Required<Picks> {
-  const out: Required<Picks> = { engine: "", specialist: "", room: "", runtime: "" };
+  const out: Required<Picks> = { engine: "", specialist: "", runtime: "" };
   const at = value.indexOf(":");
   const kind = value.slice(0, at) as Kind;
   if (at < 0) out.engine = value;
@@ -57,8 +56,7 @@ const RUNTIME_LABEL: Record<string, string> = {
 };
 
 /** The groups worth offering. A group with fewer than two values is not a choice, so it is left
- *  out, except Room (one room is still "bots vs. everything else") and whatever is selected:
- *  a filter in force is always listed, also when no session in scope carries it any more. */
+ *  out, except whatever is selected: a filter in force is always listed, also when no session in scope carries it any more. */
 export function groupsOf(facets: Facets, picks: Picks): AgentGroup[] {
   const groups: AgentGroup[] = [];
   const add = (kind: Kind, label: string, options: { id: string; label: string }[], min: number) => {
@@ -80,13 +78,6 @@ export function groupsOf(facets: Facets, picks: Picks): AgentGroup[] {
     (facets.specialists ?? []).map((s) => ({ id: s.id, label: s.title })),
     1,
   );
-  const rooms = (facets.rooms ?? []).map((r) => ({ id: r.id, label: r.title }));
-  add(
-    "room",
-    t("sidebar.agentFilter.room"),
-    rooms.length ? [{ id: ANY_ROOM, label: t("sidebar.agentFilter.anyRoom") }, ...rooms] : [],
-    1,
-  );
   add(
     "runtime",
     t("sidebar.agentFilter.runsAs"),
@@ -97,4 +88,23 @@ export function groupsOf(facets: Facets, picks: Picks): AgentGroup[] {
     2,
   );
   return groups;
+}
+
+/** The room menu's choices after its default (sessions in no room): any room, then each room with
+ *  how many sessions it has. Empty when no session in scope is in a room and none is picked. The
+ *  picked room stays listed when nothing in scope carries it any more. */
+export function roomOptions(
+  rooms: readonly SessionRefFacet[] | undefined,
+  picked: string | undefined,
+): { value: string; label: string }[] {
+  const list = rooms ?? [];
+  if (!list.length && !picked) return [];
+  const sum = list.reduce((n, r) => n + r.count, 0);
+  const out = [
+    { value: ANY_ROOM, label: t("sidebar.agentFilter.anyRoomCount", { n: String(sum) }) },
+    ...list.map((r) => ({ value: r.id, label: `${r.title} (${r.count})` })),
+  ];
+  if (picked && !out.some((o) => o.value === picked))
+    out.push({ value: picked, label: t("sidebar.agentFilter.selectedRoom") });
+  return out;
 }

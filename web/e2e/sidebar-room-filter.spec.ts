@@ -2,9 +2,9 @@ import { expect, test, type Page } from "@playwright/test";
 import { NEW_SESSION_PATH } from "../src/lib/routes";
 import { TOUCH_FLOOR } from "./touchTarget";
 
-// #2527: room bots are ordinary sessions, and the sidebar's agent filter is ONE menu with four
-// groups (Agent, Specialist, Room, Runs as). Picking in one group sends that filter alone to
-// `/api/sessions`; "All agents" lifts it. Both projects: on a phone the sidebar is the drawer.
+// #2527: room bots are ordinary sessions, and the sidebar has a menu for rooms
+// beside the agent filter (ONE menu: Agent, Specialist, Runs as; one of those at a time). The
+// two combine, and both go to `/api/sessions`. Both projects: on a phone the sidebar is the drawer.
 
 const ROOM = "0123456789abcdef0123456789abcdef";
 const row = (n: number, engine: string, title: string, extra: object = {}) => ({
@@ -91,7 +91,7 @@ async function setup(page: Page, project: string): Promise<Sent[]> {
   return sent;
 }
 
-test("the agent filter offers Agent, Specialist, Room and Runs as; one is in force at a time", async ({
+test("a room is picked in its own menu, and combines with the agent filter", async ({
   page,
 }, testInfo) => {
   const sent = await setup(page, testInfo.project.name);
@@ -100,33 +100,40 @@ test("the agent filter offers Agent, Specialist, Room and Runs as; one is in for
   // A room's bot is the room's: the list leaves it out until its room is picked.
   expect(sent.at(-1)?.room).toBe("hide");
   await expect(sidebar.getByText("Design review")).toHaveCount(0);
-  const select = sidebar.getByLabel("Filter by agent");
-  await expect(select.locator("optgroup")).toHaveCount(4);
-  expect(await select.locator("optgroup").evaluateAll((g) => g.map((x) => (x as HTMLOptGroupElement).label))).toEqual(
-    ["Agent", "Specialist", "Room", "Runs as"],
+  const agents = sidebar.getByLabel("Filter by agent");
+  expect(await agents.locator("optgroup").evaluateAll((g) => g.map((x) => (x as HTMLOptGroupElement).label))).toEqual(
+    ["Agent", "Specialist", "Runs as"],
   );
+  const rooms = sidebar.getByLabel("Filter by room");
+  await expect(rooms.locator("option")).toHaveText(["Not in a room", "In any room (1)", "Landing page (1)"]);
   if (testInfo.project.name === "mobile") {
-    expect((await select.boundingBox())!.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
+    for (const select of [agents, rooms])
+      expect((await select.boundingBox())!.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
   }
 
-  await select.selectOption({ label: "Landing page" });
+  await rooms.selectOption(ROOM);
   await expect.poll(() => sent.at(-1)).toEqual({ engine: null, room: ROOM, specialist: null, runtime: null });
   await expect(sidebar.getByText("Design review")).toBeVisible();
   await expect(sidebar.getByText("Fix the login bug")).toHaveCount(0);
 
-  // Another group replaces the pick: never two at once.
-  await select.selectOption({ label: "Terminal sessions" });
-  await expect.poll(() => sent.at(-1)).toEqual({ engine: null, room: "hide", specialist: null, runtime: "pty" });
+  // The two combine: that room's sessions, of one kind.
+  await agents.selectOption({ label: "Terminal sessions" });
+  await expect.poll(() => sent.at(-1)).toEqual({ engine: null, room: ROOM, specialist: null, runtime: "pty" });
   await expect(sidebar.getByText("Design review")).toHaveCount(0);
+
+  await rooms.selectOption("");
+  await expect.poll(() => sent.at(-1)).toEqual({ engine: null, room: "hide", specialist: null, runtime: "pty" });
   await expect(sidebar.getByText("Cut the release")).toBeVisible();
 
-  await select.selectOption({ label: "Designer" });
+  // In the agent menu itself one choice replaces another.
+  await agents.selectOption({ label: "Designer" });
   await expect.poll(() => sent.at(-1)?.specialist).toBe("sp-design");
-  await select.selectOption("codex");
+  await agents.selectOption("codex");
   await expect.poll(() => sent.at(-1)).toEqual({ engine: "codex", room: "hide", specialist: null, runtime: null });
 
-  await select.selectOption({ label: "All agents" });
+  await rooms.selectOption("any");
+  await expect.poll(() => sent.at(-1)?.room).toBe("any");
+  await sidebar.getByRole("button", { name: "Clear" }).click();
   await expect.poll(() => sent.at(-1)).toEqual({ engine: null, room: "hide", specialist: null, runtime: null });
-  await expect(sidebar.getByText("Design review")).toHaveCount(0);
   await expect(sidebar.getByText("Fix the login bug")).toBeVisible();
 });
