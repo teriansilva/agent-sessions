@@ -553,6 +553,19 @@ def test_a_review_says_when_more_than_the_listed_steps_changes(world, what):  # 
     assert item["flows"][0]["changed"] and item["other"]
 
 
+def test_a_review_says_when_an_older_install_can_no_longer_open_it(world):  # noqa: F811
+    pb = _pb("Look at it")
+    (item,) = changes.review({"playbook": pb, "automations": []})["items"]
+    assert "newer_format" not in item
+    old = playbooks.get_playbook(fx.PB)["documents"]["playbook.toml"]["format"]
+    assert old < 6
+    pb["files"]["playbook.toml"] = pb["files"]["playbook.toml"].replace(
+        f"format = {old}", "format = 6", 1
+    )
+    (item,) = changes.review({"playbook": pb, "automations": []})["items"]
+    assert item["newer_format"] == 6
+
+
 def test_one_operation_takes_one_draft_and_its_answers(world):  # noqa: F811
     aid = _made(_start(world["pid"]))
     asked = _request({"automations": [_change(aid, trigger=DAILY)]}, {aid: "off"})

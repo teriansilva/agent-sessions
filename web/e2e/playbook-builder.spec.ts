@@ -233,3 +233,128 @@ test("an agent part on an older playbook asks for the upgrade first", async ({ p
   await expect(nodes(page)).toHaveCount(3);
   expect(calls).toHaveLength(0);
 });
+
+/* ---- values between steps (#3054) ---- */
+
+const agents = (): Flow => ({
+  format: 5,
+  title: "Answer new issues",
+  steps: (["triage", "fix", "answer"] as const).map((id, i, all) => ({
+    id,
+    title: { triage: "Triage", fix: "Fix it", answer: "Write the answer" }[id],
+    actor: { kind: "agent" },
+    role: { skills: ["code-review"] },
+    ...(i && { after: [all[i - 1]] }),
+    checklist: [{ key: `done-${id}`, title: "Done", probe: "supervisor_judged" }],
+  })),
+});
+const values = (page: Page) => page.getByTestId("step-values");
+const arrow = (page: Page, label: string) => page.locator(`.react-flow__edge[aria-label="${label}"]`);
+async function addValue(page: Page, name: string, type = "text") {
+  await values(page).getByRole("button", { name: "Add a value", exact: true }).click();
+  const field = values(page).getByLabel("Name", { exact: true });
+  await field.fill(name);
+  await values(page).getByLabel("Kind of value", { exact: true }).selectOption(type);
+}
+const saved = (calls: { body: { files: Record<string, unknown> } }[], path: string) =>
+  (calls.at(-1)!.body.files[path] as { toml: Flow }).toml;
+
+test("an older playbook asks for the upgrade before a checked value is given", async ({ page, isMobile }) => {
+  test.skip(isMobile, "By touch an older step shows no values");
+  const flow = structuredClone(twoSteps);
+  flow.format = 4;
+  flow.steps[0].outputs = ["branch"];
+  flow.steps[1].actor = { kind: "agent" };
+  const { calls } = await open(page, { format: 4, flow });
+  const pull = async () => {
+    await page.getByRole("button", { name: "Fit flow", exact: true }).click();
+    const port = (await node(page, "build").locator('[data-handleid="give:branch"]').boundingBox())!;
+    const to = (await node(page, "review").boundingBox())!;
+    await page.mouse.move(port.x + port.width / 2, port.y + port.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(to.x + to.width / 2, to.y + 20, { steps: 10 });
+    await page.mouse.up();
+  };
+  const given = page.locator('.react-flow__edge[aria-label^="Branch, from"]');
+  await pull();
+  const upgrade = page.getByRole("region", { name: "Upgrade to pass values", exact: true });
+  await expect(upgrade).toBeVisible();
+  await expect(given).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeDisabled();
+  await upgrade.getByRole("button", { name: "Upgrade to format 5", exact: true }).click();
+  await pull();
+  await expect(given).toHaveCount(1);
+  await page.getByRole("button", { name: "Save playbook", exact: true }).click();
+  await expect.poll(() => calls.length).toBe(1);
+  expect(saved(calls, "flows/main.toml")).toMatchObject({ format: 6, steps: [{}, { takes: [{ from: "build.branch" }] }] });
+});
+
+test("a value is pulled to a later step, follows its new name, and goes with the order", async ({ page, isMobile }) => {
+  test.skip(isMobile, "By touch the step's properties give values, tested below");
+  const { calls } = await open(page, { flow: agents() });
+  await selectStep(page, "Triage");
+  await addValue(page, "Kind", "choice");
+  await values(page).getByLabel("What it can be, one per line", { exact: true }).fill("bug\nidea");
+  await expect(values(page)).toContainText("An older BattleLab can’t open it.");
+
+  await page.getByRole("button", { name: "Fit flow", exact: true }).click();
+  const port = (await node(page, "triage").locator('[data-handleid="give:kind"]').boundingBox())!;
+  const to = (await node(page, "answer").boundingBox())!;
+  await page.mouse.move(port.x + port.width / 2, port.y + port.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(to.x + to.width / 2, to.y + 20, { steps: 10 });
+  await expect(page.getByTestId("pull-hint")).toContainText("Any agent step after Triage can take it.");
+  await page.mouse.up();
+  await expect(arrow(page, "Kind, from Triage to Write the answer")).toHaveCount(1);
+  await expect(arrow(page, "Triage before Write the answer"), "it came later already").toHaveCount(0);
+
+  await values(page).getByLabel("Name", { exact: true }).fill("What it is");
+  await expect(arrow(page, "What it is, from Triage to Write the answer")).toHaveCount(1);
+
+  const order = arrow(page, "Triage before Fix it");
+  await order.focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Delete");
+  await expect(page.getByText("Write the answer: no longer gets What it is", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(arrow(page, "What it is, from Triage to Write the answer")).toHaveCount(1);
+
+  await page.getByRole("button", { name: "Save playbook", exact: true }).click();
+  await expect.poll(() => calls.length).toBe(1);
+  expect(saved(calls, "playbook.toml").format).toBe(6);
+  const flow = saved(calls, "flows/main.toml");
+  expect(flow.format).toBe(6);
+  expect(flow.steps[0].gives).toEqual([{ name: "what_it_is", type: "choice", choices: ["bug", "idea"] }]);
+  expect(flow.steps[2].takes).toEqual([{ from: "triage.what_it_is" }]);
+});
+
+test("values are given and taken away without pulling, on a phone and by keyboard", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await open(page, { flow: agents() });
+  await selectStep(page, "Triage");
+  await addValue(page, "Summary");
+  const name = values(page).getByLabel("Name", { exact: true });
+  await name.fill("Branch");
+  await expect(name).toHaveAttribute("aria-invalid", "true");
+  await name.fill("Summary");
+  await page.getByRole("button", { name: "Back to flowchart" }).click();
+
+  await selectStep(page, "Fix it");
+  const choose = values(page).getByRole("button", { name: "Choose a value", exact: true });
+  await choose.focus();
+  await page.keyboard.press("Enter");
+  await values(page).getByRole("button", { name: "Summary · Text · from Triage", exact: true }).press("Enter");
+  await expect(values(page)).toContainText("From Triage");
+  for (const box of await values(page).getByRole("button").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height)))
+    expect(box).toBeGreaterThanOrEqual(TOUCH_FLOOR);
+  expect(await page.getByTestId("playbook-editor").evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+  await page.getByRole("button", { name: "Back to flowchart" }).click();
+
+  await page.getByRole("button", { name: "List", exact: true }).click();
+  const list = page.getByTestId("step-list");
+  await expect(list).toContainText("Hands over Summary");
+  await expect(list).toContainText("Gets Summary from Triage");
+  await list.getByRole("button", { name: "2. Fix it", exact: true }).click();
+  await values(page).getByRole("button", { name: "Remove Summary", exact: true }).click();
+  await expect(values(page)).toContainText("Nothing yet.");
+});

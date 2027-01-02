@@ -182,7 +182,19 @@ usable. A stale import refuses without discarding your choices. Nothing is sent 
 ## Pass values from step to step
 
 An agent step can pass typed values to later steps: a severity, a summary, a link, an artifact. The
-later step's agent gets exactly those values when it starts. You declare them in the flow (format 6):
+later step's agent gets exactly those values when it starts.
+
+In the editor:
+
+1. Open the step and choose **Add a value** under **Hands over**. Give it a name and say what it is.
+2. Pull an arrow from the value to a later step. Or open that step and choose **Choose a value** under
+   **Gets**, which also works on a phone.
+
+The step then also runs after the one that hands the value over. If you remove that order, the value or
+its step, the editor says which steps no longer get it, and **Undo** brings it back. Passing values saves
+the playbook in format 6, which an older BattleLab can't open.
+
+In the flow file it looks like this:
 
 ```toml
 [[steps]]

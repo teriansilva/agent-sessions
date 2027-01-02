@@ -90,7 +90,8 @@ describe("places", () => {
   it("puts a step without a stored place clear of the placed ones", () => {
     const at = placeSteps(chain, { build: [300, 80], ship: [600, 80] });
     expect(at.build).toEqual([300, 80]);
-    expect(at.review).toEqual([300, 260]);
+    // Build is taller by what it hands over (#3054).
+    expect(at.review).toEqual([300, 300]);
   });
   it("puts a new step right of its source, clear of the others", () => {
     const [x, y] = placeAfter(auto, "build");

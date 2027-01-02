@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useIsMobile } from "../../lib/useIsMobile";
 import { PlaybookFlowCanvas } from "./PlaybookFlowCanvas";
 import { PlaybookActor } from "./PlaybookCard";
+import { ValueLines } from "./PlaybookStepList";
 import type { Step } from "./playbookDraft";
 import { isNote } from "./playbookGraph";
 import buttons from "../ui/actionButton.module.css";
@@ -60,6 +61,7 @@ export function PlaybookFlowPreview({ steps }: { steps: Step[] }) {
                   ? t("playbooks.preview.after", { steps: step.after.join(", ") })
                   : t("playbooks.preview.starting")}
             </p>
+            <ValueLines steps={steps} step={step} />
             {step.rework && (
               <p>
                 {t("playbooks.preview.rework", {

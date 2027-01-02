@@ -11,6 +11,7 @@ import type {
 import { ROLE_FORMAT, ancestors, freshId } from "./playbookDraft";
 import { PlaybookPrompts } from "./PlaybookPrompts";
 import { LegacyActor, RoleSection } from "./PlaybookRole";
+import { StepValues } from "./StepValues";
 import buttons from "../ui/actionButton.module.css";
 import styles from "./playbookEditor.module.css";
 import { useT } from "../../lib/i18n/useT";
@@ -157,6 +158,8 @@ export function PlaybookStepEditor({
   variables,
   schema,
   onChange,
+  onSteps,
+  valuesUpgrade,
   onRemove,
   onCopy,
   onDuplicate,
@@ -178,6 +181,10 @@ export function PlaybookStepEditor({
   variables: Variable[];
   schema: AuthoringSchema;
   onChange: (step: Step) => void;
+  /** An edit that reaches other steps too: a value's name (#3054). */
+  onSteps: (steps: Step[]) => void;
+  /** Passing values would save this playbook in a newer format. */
+  valuesUpgrade: boolean;
   onRemove: () => void;
   onCopy: () => void;
   onDuplicate: () => void;
@@ -310,6 +317,7 @@ export function PlaybookStepEditor({
           onChange={(prompts) => patch({ prompts })}
         />
       </section>
+      {roles && <StepValues step={step} steps={steps} schema={schema} field={field} upgrades={valuesUpgrade} onSteps={onSteps} />}
       <section className={styles.propertyGroup} aria-label={t("playbookEditor.step.rules")}>
         <h3>{t("playbookEditor.step.rules")}</h3>
         <p className={styles.hint}>

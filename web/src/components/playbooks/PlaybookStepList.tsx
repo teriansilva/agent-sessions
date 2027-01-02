@@ -7,6 +7,7 @@ import { HqChip, StartWords, StepActor } from "./PlaybookFlowCanvas";
 import type { Step } from "./playbookDraft";
 import type { HqMarks } from "./hqChanges";
 import { isNote } from "./playbookGraph";
+import { gets, has, valueWord } from "./stepValues";
 import styles from "./playbookCanvas.module.css";
 
 /** What starts the workflow (#3033), above its steps. */
@@ -43,6 +44,33 @@ export function PlaybookStartList({
         </li>
       ))}
     </ul>
+  );
+}
+
+/** What a step gets and hands over, as two lines of a list (#3054). */
+export function ValueLines({ steps, step }: { steps: Step[]; step: Step }) {
+  const t = useT();
+  const taken = gets(steps, step);
+  const mine = has(step);
+  return (
+    <>
+      {!!taken.length && (
+        <p>
+          {t("builder.values.listGets", {
+            names: taken
+              .map((g) =>
+                g.value
+                  ? t("builder.values.listFrom", { name: valueWord(t, g.name), title: g.step!.title })
+                  : t("builder.values.listMissing", { name: valueWord(t, g.name) }),
+              )
+              .join(", "),
+          })}
+        </p>
+      )}
+      {!!mine.length && (
+        <p>{t("builder.values.listGives", { names: mine.map((v) => valueWord(t, v.name)).join(", ") })}</p>
+      )}
+    </>
   );
 }
 
@@ -110,6 +138,7 @@ export function PlaybookStepList({
                   })}
                 </p>
               )}
+              <ValueLines steps={steps} step={step} />
               {on && selection.length === 1 && (
                 <div className={styles.rowActions}>
                   {!isNote(step) && (

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 
 import { said } from "../../lib/i18n/said";
+import { useBrand } from "../../app/brand";
 import { useT } from "../../lib/i18n/useT";
 import { automationPath, projectPath } from "../../lib/routes";
 import type { ChangeItem, ChangesReview, ConsentAnswer, HeldStart, StartProject } from "../../types/flowChanges";
@@ -90,6 +91,7 @@ function AutomationChanges({ item }: { item: ChangeItem }) {
 
 function PlaybookChanges({ item }: { item: ChangeItem }) {
   const t = useT();
+  const product = useBrand().name;
   return (
     <>
       {(item.flows ?? []).map((f) => (
@@ -116,6 +118,7 @@ function PlaybookChanges({ item }: { item: ChangeItem }) {
         </div>
       ))}
       {item.other && <p>{t("canvas.flow.other")}</p>}
+      {item.newer_format && <p>{t("canvas.flow.newerFormat", { n: String(item.newer_format), product })}</p>}
     </>
   );
 }

@@ -312,6 +312,8 @@ def _playbook(draft: dict, operation: str | None) -> _Item:
     )
     # Something else changed too (a name, a variable, a file): said, not listed.
     item.view.update(flows=flows, other=rest or not said_all or not flows)
+    if entry.pb is not None and new["format"] > entry.pb["format"]:
+        item.view["newer_format"] = new["format"]  # an older BattleLab refuses it
     return item
 
 

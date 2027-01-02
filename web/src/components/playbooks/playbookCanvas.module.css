@@ -94,6 +94,48 @@
   font-weight: 600;
   letter-spacing: 0.02em;
 }
+/* What a step gets and hands over (#3054): a row each, its port on the step's edge. */
+.node[data-ports] > :global(.react-flow__handle) {
+  top: 68px;
+}
+.node[data-ports] > :global(.react-flow__handle).reworkHandle {
+  top: 0;
+}
+.node[data-blocked] {
+  opacity: 0.45;
+}
+.ports {
+  margin: var(--sp-2) calc(-1 * var(--sp-4)) 0;
+  padding-top: var(--sp-1);
+  border-top: 1px solid var(--line);
+}
+.port {
+  position: relative;
+  display: flex;
+  gap: var(--sp-2);
+  align-items: center;
+  height: 26px;
+  padding: 0 var(--sp-4);
+  font-size: var(--fs-meta);
+  white-space: nowrap;
+}
+.port[data-out] {
+  justify-content: flex-end;
+}
+.port span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.port em {
+  flex: none;
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  font-style: normal;
+}
+.port[data-missing] em {
+  color: var(--warn-text);
+}
 .id,
 .meta {
   display: block;
@@ -131,6 +173,35 @@
 .root :global(.react-flow__handle:hover) {
   border-color: var(--accent);
   background: var(--accent);
+}
+.root :global(.react-flow__handle).dot {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--text-2);
+  border-radius: 50%;
+  background: var(--bg-0);
+}
+.root :global(.react-flow__handle).dot[data-type="text"],
+.root :global(.react-flow__handle).dot[data-type="number"],
+.root :global(.react-flow__handle).dot[data-type="yes_no"] {
+  border-radius: 0;
+}
+.root :global(.react-flow__handle).dot[data-type="link"],
+.root :global(.react-flow__handle).dot[data-type="artifact"] {
+  border-radius: 0 50% 50% 0;
+}
+.root :global(.react-flow__handle).dot[data-type="text"],
+.root :global(.react-flow__handle).dot[data-type="link"],
+.root :global(.react-flow__handle).dot[data-type="artifact"] {
+  border-color: var(--status-draft);
+}
+.root :global(.react-flow__handle).dot[data-type="number"],
+.root :global(.react-flow__handle).dot[data-type="branch"],
+.root :global(.react-flow__handle).dot[data-type="commit"] {
+  border-color: var(--accent);
+}
+.root :global(.react-flow__handle).dot[data-type="yes_no"] {
+  border-color: var(--status-up);
 }
 .root :global(.react-flow__handle).reworkHandle {
   opacity: 0;
@@ -269,5 +340,16 @@
   .root :global(.react-flow__handle:hover)::after {
     border-color: var(--accent);
     background: var(--accent);
+  }
+  /* A value's port is drawn only: the step's properties give and take values by touch. */
+  .root :global(.react-flow__handle).dot {
+    width: 14px;
+    height: 14px;
+    border: 2px solid var(--text-2);
+    background: var(--bg-0);
+    pointer-events: none;
+  }
+  .root :global(.react-flow__handle).dot::after {
+    content: none;
   }
 }

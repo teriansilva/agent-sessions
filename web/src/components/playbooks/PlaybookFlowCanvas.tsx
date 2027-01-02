@@ -11,7 +11,9 @@ import {
   Position,
   ReactFlow,
   ReactFlowProvider,
+  getBezierPath,
   useReactFlow,
+  useUpdateNodeInternals,
   type Edge,
   type EdgeProps,
   type Node,
@@ -27,18 +29,24 @@ import { PART_MIME, isPartDrag } from "../flow/partDrag";
 import type { Step } from "./playbookDraft";
 import { PlaybookActor } from "./PlaybookCard";
 import { hqMarkWord, type HqMark, type HqMarks } from "./hqChanges";
-import { dependencyProblem, graphLayout, isNote } from "./playbookGraph";
+import { dependencyProblem, graphLayout, isNote, nodeHeight } from "./playbookGraph";
 import { COORD_MAX, NODE_H, NODE_W, placeSteps } from "./stepOps";
+import { gets, give, has, leave, portWord, takeProblem, valueWord, type Got } from "./stepValues";
 import { keep, said, type Said } from "../../lib/i18n/said";
 import { useT } from "../../lib/i18n/useT";
 import buttons from "../ui/actionButton.module.css";
 import styles from "./playbookCanvas.module.css";
 
-type StepNode = Node<{ step: Step; index: number; editable: boolean; mark?: HqMark }, "step">;
+type StepNode = Node<
+  { step: Step; index: number; editable: boolean; mark?: HqMark; gets: Got[]; blocked?: boolean },
+  "step"
+>;
 type StartNode = Node<{ start: StartView; open: boolean }, "start">;
 type AnyNode = StepNode | StartNode;
 /** A start's node id. Step ids hold no colon. */
 const START = "start:";
+/** The value a source handle hands over. */
+const given = (handle?: string | null) => (handle?.startsWith("give:") ? handle.slice(5) : undefined);
 const startRef = (id?: string) => (id?.startsWith(START) ? id.slice(START.length) : undefined);
 const START_GAP = 96;
 const START_ROW = 132;
@@ -68,11 +76,64 @@ export function HqChip({ mark }: { mark: HqMark }) {
   );
 }
 
-const FlowStep = memo(function FlowStep({ data, selected }: NodeProps<StepNode>) {
+/** What a step gets, on its left edge, and has for later ones, on its right (#3054). On a touch
+ *  screen they are drawn only: the step's properties do the same. */
+function Ports({ id, step, taken, editable }: { id: string; step: Step; taken: Got[]; editable: boolean }) {
+  const t = useT();
+  const mine = has(step);
+  const update = useUpdateNodeInternals();
+  const key = JSON.stringify([taken.map((g) => g.name), mine.map((v) => v.name)]);
+  useEffect(() => update(id), [update, id, key]);
+  if (!taken.length && !mine.length) return null;
+  return (
+    <div className={styles.ports}>
+      {taken.map((g) => (
+        <div key={`take:${g.from}`} className={styles.port} data-missing={!g.value || undefined}>
+          <Handle
+            type="target"
+            id={`take:${g.name}`}
+            position={Position.Left}
+            isConnectable={editable}
+            className={styles.dot}
+            data-type={g.value?.type}
+            aria-label={t("builder.values.port.gets", { title: step.title, name: valueWord(t, g.name) })}
+          />
+          <span>{valueWord(t, g.name)}</span>
+          <em>{g.value ? portWord(t, g.value.type) : t("builder.values.port.missing")}</em>
+        </div>
+      ))}
+      {mine.map((v) => (
+        <div key={`give:${v.name}`} className={styles.port} data-out>
+          <em>{v.fact ? t("builder.values.checked") : portWord(t, v.type)}</em>
+          <span>{valueWord(t, v.name)}</span>
+          <Handle
+            type="source"
+            id={`give:${v.name}`}
+            position={Position.Right}
+            isConnectable={editable}
+            className={styles.dot}
+            data-type={v.type}
+            aria-label={t("builder.values.port.gives", { title: step.title, name: valueWord(t, v.name) })}
+          />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const FlowStep = memo(function FlowStep({ id, data, selected }: NodeProps<StepNode>) {
   const t = useT();
   const { step, index, editable, mark } = data;
+  const ports = data.gets.length > 0 || has(step).length > 0;
   return (
-    <div className={styles.node} data-selected={selected} data-kind={step.actor.kind} data-hq={mark}>
+    <div
+      className={styles.node}
+      data-selected={selected}
+      data-kind={step.actor.kind}
+      data-hq={mark}
+      data-ports={ports || undefined}
+      data-blocked={data.blocked || undefined}
+    >
       <Handle
         type="target"
         id="after"
@@ -95,6 +156,7 @@ const FlowStep = memo(function FlowStep({ data, selected }: NodeProps<StepNode>)
         <span className={styles.meta}>{t("playbooks.canvas.memory", { memory: step.memory })}</span>
       )}
       {mark && <HqChip mark={mark} />}
+      <Ports id={id} step={step} taken={data.gets} editable={editable} />
       <Handle
         type="source"
         id="next"
@@ -206,15 +268,26 @@ function ReworkEdge({
     </>
   );
 }
+/** A value's line. `data.below`: a step stands between, and the line goes under it, or it would look
+ *  like that step's own. */
+function ValueEdge({ id, sourceX, sourceY, targetX, targetY, data, style }: EdgeProps) {
+  const y = data?.below as number | undefined;
+  const path =
+    y === undefined
+      ? getBezierPath({ sourceX, sourceY, targetX, targetY, sourcePosition: Position.Right, targetPosition: Position.Left })[0]
+      : `M ${sourceX},${sourceY} C ${sourceX + 50},${sourceY} ${sourceX + 10},${y} ${sourceX + 70},${y} L ${targetX - 70},${y} C ${targetX - 10},${y} ${targetX - 50},${targetY} ${targetX},${targetY}`;
+  return <BaseEdge id={id} path={path} style={style} />;
+}
 const nodeTypes = { step: FlowStep, start: FlowStart };
-const edgeTypes = { rework: ReworkEdge };
+const edgeTypes = { rework: ReworkEdge, value: ValueEdge };
 type Props = {
   steps: Step[];
   selection?: string[];
   selectionEpoch?: number;
   onSelection?: (ids: string[], how: "pointer" | "key") => void;
   onBackground?: () => void;
-  onChange?: (steps: Step[]) => void;
+  /** False when the edit was refused and the page says why. */
+  onChange?: (steps: Step[]) => boolean | void;
   /** The stored layout. With `onLayout` the parent keeps it; without, this canvas does. */
   positions?: Positions;
   /** A gesture settled. `{}` places every step automatically. */
@@ -250,6 +323,16 @@ const STEP_KEYS: Record<string, [number, number]> = {
   ArrowRight: [1, 0],
   ArrowUp: [0, -1],
   ArrowDown: [0, 1],
+};
+/** The line of a value, in its port's colour. */
+const VALUE_STROKE: Record<string, string> = {
+  text: "var(--status-draft)",
+  link: "var(--status-draft)",
+  artifact: "var(--status-draft)",
+  number: "var(--accent)",
+  branch: "var(--accent)",
+  commit: "var(--accent)",
+  yes_no: "var(--status-up)",
 };
 const bound = (n: number) => Math.round(Math.max(-COORD_MAX, Math.min(COORD_MAX, n)));
 
@@ -294,12 +377,22 @@ function Canvas({
   /** React Flow deselects the steps as it selects an arrow. That is no choice of a step: the open
    *  one stays open, or it would take the arrow's own actions away. */
   const arrowChosen = useRef(false);
+  /** The value being pulled out of a step. */
+  const [pulling, setPulling] = useState<{ from: string; name: string } | null>(null);
   const layout = useMemo(() => graphLayout(steps), [steps]);
   const placed = useMemo(() => placeSteps(steps, stored ?? own), [steps, stored, own]);
   const editable = !!onChange;
   const data = useMemo(
-    () => steps.map((step, index) => ({ step, index, editable, mark: marks?.[step.id] })),
-    [steps, editable, marks],
+    () =>
+      steps.map((step, index) => ({
+        step,
+        index,
+        editable,
+        mark: marks?.[step.id],
+        gets: gets(steps, step),
+        blocked: !!pulling && pulling.from !== step.id && !!takeProblem(steps, pulling.from, pulling.name, step.id),
+      })),
+    [steps, editable, marks, pulling],
   );
   const first = useMemo(() => steps.filter((s) => !isNote(s) && !s.after?.length), [steps]);
   /** The column ends left of the leftmost step and is centred on the steps it starts. */
@@ -307,7 +400,8 @@ function Canvas({
     const at = Object.values(placed);
     const x = Math.min(...(at.length ? at.map((p) => p[0]) : [0])) - NODE_W - START_GAP;
     const ys = first.map((s) => placed[s.id][1]);
-    const middle = ys.length ? (Math.min(...ys) + Math.max(...ys) + NODE_H) / 2 : NODE_H / 2;
+    const ends = first.map((s) => placed[s.id][1] + nodeHeight(s));
+    const middle = ys.length ? (Math.min(...ys) + Math.max(...ends)) / 2 : NODE_H / 2;
     return { x, y: middle - (starts.length * START_ROW) / 2 };
   }, [placed, first, starts.length]);
   const startNodes: StartNode[] = starts.map((start, i) => ({
@@ -388,6 +482,19 @@ function Canvas({
       style: { stroke: "var(--status-up)", strokeWidth: 1.5 },
     })),
   );
+  /** Under the steps that stand between two others, if any do. */
+  function below(source: string, target: string): number | undefined {
+    const at = (id: string) => moving?.[id] ?? placed[id];
+    const [[sx, sy], [tx, ty]] = [at(source), at(target)];
+    const size = (s: Step) => sizes[s.id]?.height ?? nodeHeight(s);
+    const top = Math.min(sy, ty);
+    const end = Math.max(...steps.filter((s) => s.id === source || s.id === target).map((s) => at(s.id)[1] + size(s)));
+    const between = steps.filter((s) => {
+      const [x, y] = at(s.id);
+      return x >= sx + NODE_W && x + NODE_W <= tx && y < end && y + size(s) > top;
+    });
+    return between.length ? Math.max(...between.map((s) => at(s.id)[1] + size(s))) + 24 : undefined;
+  }
   const edges: Edge[] = steps.flatMap((step) => [
     ...(step.after ?? [])
       .filter((id) => ids.has(id))
@@ -405,6 +512,24 @@ function Canvas({
         }),
         markerEnd: { type: MarkerType.ArrowClosed, color: "var(--text-2)" },
         style: { stroke: "var(--text-2)", strokeWidth: 1.5 },
+      })),
+    ...gets(steps, step)
+      .filter((g) => g.value)
+      .map((g) => ({
+        id: `value:${g.from}:${step.id}`,
+        source: g.source,
+        target: step.id,
+        sourceHandle: `give:${g.value!.name}`,
+        targetHandle: `take:${g.name}`,
+        type: "value",
+        data: { from: g.from, below: below(g.source, step.id) },
+        selected: edgeId === `value:${g.from}:${step.id}`,
+        ariaLabel: t("builder.values.edge", {
+          name: valueWord(t, g.value!.name),
+          from: g.step!.title,
+          to: step.title,
+        }),
+        style: { stroke: VALUE_STROKE[g.value!.type] ?? "var(--text-2)", strokeWidth: 2 },
       })),
     ...(step.rework && ids.has(step.rework.to)
       ? [
@@ -448,6 +573,13 @@ function Canvas({
     );
   }
   function removeEdge(edge: Edge) {
+    const value = edge.data?.from as string | undefined;
+    if (value !== undefined) {
+      onChange!(steps.map((s) => (s.id === edge.target ? leave(s, value) : s)));
+      setEdgeId("");
+      setMessage(keep("builder.values.removed"));
+      return;
+    }
     onChange!(
       steps.map((s) =>
         s.id === edge.target
@@ -467,6 +599,12 @@ function Canvas({
           s.id === target ? { ...s, after: [...(s.after ?? []), source] } : s,
         ),
       );
+  }
+  function giveTo(source: string, name: string, target: string) {
+    const error = takeProblem(steps, source, name, target);
+    const title = steps.find((s) => s.id === target)?.title ?? target;
+    const refused = !error && onChange!(give(steps, source, name, target)) === false;
+    setMessage(refused ? "" : error || keep("builder.values.given", { name: valueWord(t, name), title }));
   }
   function keyDown(event: React.KeyboardEvent) {
     if (event.key === "Escape") setEdgeId("");
@@ -596,6 +734,7 @@ function Canvas({
             nodeTypes={nodeTypes}
             edgeTypes={edgeTypes}
             onNodeClick={(e, n) => {
+              setMessage("");
               const start = startRef(n.id);
               if (start !== undefined) {
                 setEdgeId("");
@@ -612,6 +751,7 @@ function Canvas({
               else setEdgeId(e.id);
             }}
             onPaneClick={() => {
+              setMessage("");
               setEdgeId("");
               onBackground?.();
             }}
@@ -670,26 +810,34 @@ function Canvas({
                 }
             }}
             onConnect={({ source, target, sourceHandle, targetHandle }) => {
-              if (
-                !onChange ||
-                sourceHandle !== "next" ||
-                targetHandle !== "after"
-              )
-                return;
-              connect(source, target);
+              if (!onChange || !(targetHandle === "after" || targetHandle?.startsWith("take:"))) return;
+              const name = given(sourceHandle);
+              // An order arrow let go on a value's port still means the step.
+              if (name) giveTo(source, name, target);
+              else if (sourceHandle === "next") connect(source, target);
+            }}
+            onConnectStart={(_, { nodeId, handleId }) => {
+              const name = given(handleId);
+              setMessage("");
+              setPulling(nodeId && name ? { from: nodeId, name } : null);
             }}
             onConnectEnd={(event, state) => {
-              const from = state.fromHandle?.id === "next" ? state.fromNode?.id : undefined;
-              if (!onPull || !from || state.toHandle) return;
+              setPulling(null);
+              const name = given(state.fromHandle?.id);
+              const from = name || state.fromHandle?.id === "next" ? state.fromNode?.id : undefined;
+              if (!onChange || !from || state.toHandle) return;
               const p = "changedTouches" in event ? event.changedTouches[0] : event;
               const over = document
                 .elementFromPoint(p.clientX, p.clientY)
                 ?.closest<HTMLElement>(".react-flow__node");
               if (over) {
                 // Let go on a step, beside its handle: that is the step that was meant.
-                if (over.dataset.id !== from && startRef(over.dataset.id) === undefined) connect(from, over.dataset.id!);
+                if (over.dataset.id === from || startRef(over.dataset.id) !== undefined) return;
+                if (name) giveTo(from, name, over.dataset.id!);
+                else connect(from, over.dataset.id!);
                 return;
               }
+              if (name || !onPull) return;
               const at = rf.screenToFlowPosition({ x: p.clientX, y: p.clientY });
               onPull(from, [bound(at.x), bound(at.y - NODE_H / 2)], p.clientX, p.clientY);
             }}
@@ -748,7 +896,7 @@ function Canvas({
             className={buttons.ghost}
             onClick={() => removeEdge(selectedEdge)}
           >
-            {t("playbooks.canvas.removeDependency")}
+            {selectedEdge.data?.from ? t("builder.values.removeArrow") : t("playbooks.canvas.removeDependency")}
           </button>
         </div>
       )}
@@ -757,6 +905,14 @@ function Canvas({
       )}
       {layout.missing && (
         <p role="alert">{t("playbooks.canvas.missing")}</p>
+      )}
+      {pulling && (
+        <p role="status" className={styles.hint} data-testid="pull-hint">
+          {t("builder.values.pulling", {
+            name: valueWord(t, pulling.name),
+            title: steps.find((s) => s.id === pulling.from)?.title ?? pulling.from,
+          })}
+        </p>
       )}
       {message && <p role="status">{said(t, message)}</p>}
       {!list && !(onChange && mobile) && (

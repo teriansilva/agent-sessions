@@ -1,0 +1,67 @@
+/* What a step gets and hands over (#3054), in its properties. Tokens only. */
+.cards {
+  margin: 0 0 var(--sp-2);
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: var(--sp-2);
+}
+.card {
+  padding: var(--sp-3);
+  border: 1px solid var(--line-strong);
+  background: var(--bg-2);
+  overflow-wrap: anywhere;
+}
+.card[data-open="true"] {
+  border-color: var(--accent);
+}
+.card[data-missing="true"] {
+  border-color: var(--status-degraded);
+}
+.card p {
+  margin: var(--sp-1) 0 0;
+  font-size: var(--fs-meta);
+}
+.card > div:last-child {
+  margin-top: var(--sp-2);
+}
+.card .head {
+  margin-top: 0;
+}
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-3);
+  align-items: baseline;
+  justify-content: space-between;
+}
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+}
+.tag {
+  padding: 0 var(--sp-2);
+  border: 1px solid var(--line-strong);
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  line-height: 1.8;
+  color: var(--text-1);
+}
+.tag[data-fact] {
+  border-color: var(--status-up);
+}
+.fields {
+  margin-top: var(--sp-2);
+}
+.choose {
+  display: grid;
+  gap: var(--sp-2);
+  justify-items: start;
+  margin-bottom: var(--sp-2);
+  padding: var(--sp-3);
+  border: 1px solid var(--accent);
+}
+.choose p {
+  margin: 0;
+}

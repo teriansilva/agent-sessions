@@ -165,5 +165,6 @@
   "hq.start": "start “{name}”",
   "hq.starts": "What starts it",
   "hq.outside": "HQ read other people’s text before it drew this. Look at it with that in mind.",
-  "hq.lostStart": "HQ also wanted to change what is no longer here: {names}."
+  "hq.lostStart": "HQ also wanted to change what is no longer here: {names}.",
+  "flow.newerFormat": "It then uses playbook format {n}. An older {product} can’t open it."
 }

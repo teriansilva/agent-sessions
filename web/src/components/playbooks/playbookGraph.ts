@@ -69,6 +69,14 @@ export function stepLevels(steps: { id: string; after?: string[] }[]) {
   return { levels, cyclic };
 }
 
+export const NODE_H = 136;
+const PORT_H = 26;
+/** How tall a step is drawn: what it gets and has takes a row each (#3054). */
+export function nodeHeight(step: Step): number {
+  const rows = (step.takes?.length ?? 0) + (step.gives?.length ?? 0) + (step.outputs?.length ?? 0);
+  return NODE_H + (rows ? rows * PORT_H + 12 : 0);
+}
+
 export function graphLayout(steps: Step[]) {
   const ids = new Set(steps.map((s) => s.id));
   const missing = steps.some(
@@ -77,13 +85,13 @@ export function graphLayout(steps: Step[]) {
       (s.rework && !ids.has(s.rework.to)),
   );
   const { levels, cyclic } = stepLevels(steps);
-  const rows = new Map<number, number>();
+  const tops = new Map<number, number>();
   const positions = new Map<string, { x: number; y: number }>();
   for (const s of steps) {
     const level = levels.get(s.id)!;
-    const row = rows.get(level) ?? 0;
-    positions.set(s.id, { x: level * 300, y: row * 220 + 80 });
-    rows.set(level, row + 1);
+    const y = tops.get(level) ?? 80;
+    positions.set(s.id, { x: level * 300, y });
+    tops.set(level, y + nodeHeight(s) + 84);
   }
   return { positions, cyclic, missing };
 }

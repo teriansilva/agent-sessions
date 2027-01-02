@@ -38,6 +38,7 @@ import { useT } from "../lib/i18n/useT";
 import {
   MANIFEST,
   ROLE_FORMAT,
+  VALUES_FORMAT,
   changedFrom,
   differences,
   draftFiles,
@@ -46,10 +47,12 @@ import {
   freshId,
   fromDetail,
   newDraft,
+  needsUpgrade,
   upgradeSteps,
   upgradeToRoles,
   withOthers,
   withStep,
+  withSteps,
 } from "../components/playbooks/playbookDraft";
 import type {
   AuthoringSchema,
@@ -96,6 +99,8 @@ import {
   placeAfter,
   placeSteps,
   removeSteps,
+  settle,
+  spots,
   stepFromPart,
   type Clip,
   type Lost,
@@ -274,7 +279,7 @@ function Editor({
   const mobile = useIsMobile();
   const [view, setView] = useState<"canvas" | "list">("canvas");
   const [details, setDetails] = useState(!original);
-  const [upgrading, setUpgrading] = useState(false);
+  const [upgrading, setUpgrading] = useState<false | "agents" | "values">(false);
   const [adding, setAdding] = useState<{
     after?: string;
     at?: [number, number];
@@ -457,12 +462,23 @@ function Editor({
       if (!el || el === window.document.body) stage.current?.focus({ preventScroll: true });
     });
   }
-  function change(next: Step[], positions?: Positions) {
-    if (!flow) return;
-    edit(
-      { ...draft, documents: { ...draft.documents, [path]: { ...flow, steps: next } } },
-      positions && { layouts: { ...layouts, [path]: positions } },
-    );
+  /** Every edit of this workflow's steps. What a step relied on and no longer has goes with it, and
+   *  is named (#3054). False when nothing was changed, because the workflow must be upgraded first. */
+  function change(next: Step[], positions?: Positions, from: Draft = draft): boolean {
+    if (!flow) return false;
+    const out = settle(next, steps);
+    if (needsUpgrade(flow, out.steps)) {
+      askUpgrade("values");
+      return false;
+    }
+    edit(withSteps(from, path, out.steps), positions && { layouts: { ...layouts, [path]: positions } });
+    if (out.lost.length) setNote({ text: keep("builder.lost.change"), lost: out.lost });
+    return true;
+  }
+  function askUpgrade(why: "agents" | "values") {
+    show([]);
+    setUpgrading(why);
+    setFocusRequest({ target: "workflow" });
   }
   function changeStarts(next: StartEdits, merge: unknown = null) {
     dispatch({ type: "commit", starts: next, merge });
@@ -533,12 +549,7 @@ function Editor({
     setAdding(null);
     if (flow && isStartPart(part)) return addStart(part);
     if (!flow || !part.step || part.step.reason) return;
-    if (part.step.actor.kind === "agent" && flow.format < ROLE_FORMAT) {
-      show([]);
-      setUpgrading(true);
-      setFocusRequest({ target: "workflow" });
-      return;
-    }
+    if (part.step.actor.kind === "agent" && flow.format < ROLE_FORMAT) return askUpgrade("agents");
     if (!fits(1)) return;
     const step = stepFromPart(part);
     if (where.after) step.after = [where.after];
@@ -547,7 +558,7 @@ function Editor({
     // Nothing placed by hand yet: the automatic layout has a place for it.
     const byHand = where.at || Object.keys(layouts[path] ?? {}).length > 0;
     const at = placed();
-    change(next, byHand ? { ...at, [step.id]: where.at ? free(where.at, Object.values(at)) : placeAfter(at, where.after) } : undefined);
+    change(next, byHand ? { ...at, [step.id]: where.at ? free(where.at, spots(steps, at)) : placeAfter(at, where.after, steps) } : undefined);
     if (mobile) selectStep(step.id);
     else {
       show([step.id]);
@@ -563,7 +574,7 @@ function Editor({
   function paste(from: Clip | null) {
     if (!flow || !from || !fits(from.steps.length)) return;
     const out = pasteSteps(steps, placed(), from);
-    change(out.steps, out.positions);
+    if (!change(out.steps, out.positions)) return;
     show(out.ids, !mobile);
     const n = out.ids.length;
     setNote({
@@ -1459,7 +1470,9 @@ function Editor({
                                         ? t("builder.lost.rework")
                                         : k === "distinct"
                                           ? t("builder.lost.distinct")
-                                          : t("builder.lost.output"),
+                                          : k === "value"
+                                            ? t("builder.lost.value", { names: (l.values ?? []).join(", ") })
+                                            : t("builder.lost.output"),
                                     )
                                     .join(", "),
                                 })}
@@ -1537,7 +1550,12 @@ function Editor({
                 variables={manifest.variables ?? []}
                 schema={schema}
                 field={`steps[${flow.steps.indexOf(selectedStep)}]`}
-                onChange={(s) => edit(withStep(draft, path, s))}
+                onChange={(s) => {
+                  const next = withStep(draft, path, s);
+                  change((next.documents[path] as Flow).steps, undefined, next);
+                }}
+                onSteps={(next) => change(next)}
+                valuesUpgrade={((baseline.documents[MANIFEST] as Manifest | undefined)?.format ?? 0) < VALUES_FORMAT}
                 onMove={(direction) => {
                   const steps = [...flow.steps],
                     index = steps.indexOf(selectedStep);
@@ -1584,11 +1602,11 @@ function Editor({
             ) : upgrading ? (
               <section
                 className={styles.inspector}
-                aria-label={t("builder.upgrade.title")}
+                aria-label={upgrading === "values" ? t("builder.upgrade.valuesTitle") : t("builder.upgrade.title")}
                 data-panel="workflow"
               >
-                <h2 tabIndex={-1}>{t("builder.upgrade.title")}</h2>
-                <p>{t("builder.upgrade.body")}</p>
+                <h2 tabIndex={-1}>{upgrading === "values" ? t("builder.upgrade.valuesTitle") : t("builder.upgrade.title")}</h2>
+                <p>{upgrading === "values" ? t("builder.upgrade.valuesBody") : t("builder.upgrade.body")}</p>
                 <UpgradeRoles
                   upgradeSteps={upgradeSteps(draft)}
                   onUpgrade={(picks) => {

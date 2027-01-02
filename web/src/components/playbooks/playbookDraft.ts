@@ -47,6 +47,19 @@ export interface PromptComparison {
   candidate: DirectPrompt | null;
   reason?: string;
 }
+/** A value a step's agent hands to later steps (#3054, format 6). No `type`: text. */
+export interface Give extends Document {
+  name: string;
+  type?: string;
+  about?: string;
+  optional?: boolean;
+  choices?: string[];
+}
+/** A value a step gets: `<step id>.<name>`, called `as` here when two share a name. */
+export interface Take extends Document {
+  from: string;
+  as?: string;
+}
 export interface Step extends Document {
   id: string;
   title: string;
@@ -61,6 +74,8 @@ export interface Step extends Document {
   distinct_from?: { step: string; constraint: string }[];
   /** Format 5 (#1654): what the step needs; filled per mission from the pool. */
   role?: { skills: string[]; min_grade?: string };
+  gives?: Give[];
+  takes?: Take[];
   /** Format ≤4 advisory skill references. */
   skills?: { id: string; revision?: string; required?: boolean }[];
 }
@@ -103,6 +118,8 @@ export interface AuthoringSchema {
   skills_unavailable?: string;
   grades?: string[];
   distinct_role?: string[];
+  /** Format 6 (#3054): the types a value may have. */
+  value_types?: string[];
   probes: Record<
     string,
     {
@@ -127,6 +144,11 @@ export interface AuthoringSchema {
     initial_instruction?: number;
     variables: number;
     distinct: number;
+    gives?: number;
+    takes?: number;
+    value_about?: number;
+    value_choices?: number;
+    value_choice?: number;
     rework_min: number;
     rework_max: number;
   };
@@ -134,6 +156,8 @@ export interface AuthoringSchema {
 export const MANIFEST = "playbook.toml";
 /** Format 5 (#1654): agent steps name a role (skills + minimum grade), never an engine/model. */
 export const ROLE_FORMAT = 5;
+/** Format 6 (#3054): steps hand values to later steps (`schema.VALUES_FORMAT`). */
+export const VALUES_FORMAT = 6;
 /** The one skill-id grammar (D14): role skills, the local library and the gallery. */
 export const SKILL_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 export const stepKey = (path: string, id: string) => `${path}:${id}`;
@@ -227,6 +251,26 @@ export function upgradeToRoles(
 }
 export const flowPath = (id: string) => `flows/${id}.toml`;
 export const flowId = (path: string) => path.slice(6, -5);
+export const passesValues = (steps: Step[]) => steps.some((s) => s.gives?.length || s.takes?.length);
+/** An older workflow can't keep values. It is upgraded to roles first, which the operator confirms step
+ *  by step (`UpgradeRoles`), never on the side of another edit. */
+export const needsUpgrade = (flow: Flow, steps: Step[]) => flow.format < ROLE_FORMAT && passesValues(steps);
+/** The workflow with these steps. Its format, and the playbook's, go up only when a step now passes
+ *  values (#3054): an older BattleLab refuses format 6. */
+export function withSteps(draft: Draft, path: string, steps: Step[]): Draft {
+  const flow = draft.documents[path] as Flow;
+  const manifest = draft.documents[MANIFEST] as Manifest;
+  const up = flow.format >= ROLE_FORMAT && passesValues(steps);
+  const at = (format: number) => (up ? Math.max(VALUES_FORMAT, format) : format);
+  return {
+    ...draft,
+    documents: {
+      ...draft.documents,
+      [MANIFEST]: at(manifest.format) === manifest.format ? manifest : { ...manifest, format: at(manifest.format) },
+      [path]: { ...flow, format: at(flow.format), steps },
+    },
+  };
+}
 /** Opt into retained prompts only on an explicit instruction edit; legacy edits keep format. */
 export function withStep(draft: Draft, path: string, step: Step): Draft {
   const flow = draft.documents[path] as Flow;

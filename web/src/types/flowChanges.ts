@@ -70,6 +70,8 @@ export interface ChangeItem {
     removed: string[];
   }[];
   other?: boolean;
+  /** The playbook goes to this newer format, which an older BattleLab can't open. */
+  newer_format?: number;
   destination_secret?: string;
   durable?: boolean;
 }

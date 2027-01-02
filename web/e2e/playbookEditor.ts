@@ -25,6 +25,7 @@ const schema: AuthoringSchema = {
   distinct: ["session", "engine", "model"],
   distinct_role: ["engine", "model", "specialist"],
   grades: ["fast", "strong", "frontier"],
+  value_types: ["text", "number", "yes_no", "choice", "link", "artifact", "branch", "commit"],
   skills: [
     { id: "forgejo-pr-flow", label: "Forgejo PR flow" },
     { id: "code-review", label: "Code review" },

@@ -165,5 +165,6 @@
   "hq.start": "Start „{name}“",
   "hq.starts": "Was ihn startet",
   "hq.outside": "HQ hat Texte anderer Leute gelesen, bevor es das gezeichnet hat. Sieh es dir mit diesem Wissen an.",
-  "hq.lostStart": "HQ wollte auch etwas ändern, das nicht mehr hier ist: {names}."
+  "hq.lostStart": "HQ wollte auch etwas ändern, das nicht mehr hier ist: {names}.",
+  "flow.newerFormat": "Es nutzt dann das Playbook-Format {n}. Ein älteres {product} kann es nicht öffnen."
 }

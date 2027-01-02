@@ -117,6 +117,7 @@ the same list.
 | `components/playbooks/playbookCanvas.module.css` | css | 10 | done | canvas:playbook-flow route:playbook-editor route:playbook-step | none: a playbook edge carries no live state, so nothing flows (#1573: motion only where a state is live); the rework path is static in --status-degraded |
 | `components/playbooks/playbookEditor.module.css` | css | 10 | done | route:playbook-editor route:playbook-step | fields light their edge on hover/focus (colour only); no ambient motion |
 | `components/playbooks/playbookPrompts.module.css` | css | 10 | done | route:playbook-step | fields light their edge on hover/focus (colour only); no ambient motion |
+| `components/playbooks/stepValues.module.css` | css | 10 | done | route:playbook-step | none |
 | `components/playbooks/playbooks.module.css` | css | 10 | done | route:playbook-detail popup:playbook-delete canvas:playbook-flow | none of its own: the flow, fleet and editor pieces are static (the cards are `library.module.css`'s since #2144) |
 | `components/playbooks/ProjectPlaybook.module.css` | css | 10 | done | new-project:playbook | none: a chosen playbook locks on with the HUD edge and tint (static); state LEDs steady |
 | `components/onboarding/SetupAgents.module.css` | css | 11 | todo | no sweep id yet: the first-run wizard is not reachable by the sweep; `e2e/onboarding-agents.spec.ts` drives it desktop + mobile | none of its own: the inline Add-agent flow opens in place, status LEDs steady, the default client is an accent edge, never motion |
