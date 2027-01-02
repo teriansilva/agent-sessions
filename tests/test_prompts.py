@@ -218,7 +218,7 @@ EXPECTED_DEFAULT_SHA = {
     # then the outside skill library (browse_skill_library).
     # Then logins on request: HQ looks up, resets or makes one the operator asked for.
     # #2909: the web paragraph (web_open when HQ has it, a research specialist otherwise).
-    "ask_orchestrator": "a9c736a586f21826",
+    "ask_orchestrator": "f70da42dbfa44bc4",
     # #2028: HQ's question router; #2249 adds the `manual` route.
     "ask_route": "3eb2569622bc8ae7",  # #2551 W1: {product}
     "ask_manual": "e31f307d697939a4",  # #2249 + #2551 W1
@@ -492,7 +492,9 @@ def test_the_hq_prompts_retired_default_is_the_pre_rewrite_text():
         "26347eef9f2a3e74",  # ... and as "the Commander" read it
         "4867d8151090811b",  # before HQ followed the permission default (#2487)
         "5aae18a76fbc4ab2",  # ... and as "the Commander" read it
-        "7d751b3bbc754071",  # this default as "the Commander" read it (derived, #2551 W4)
+        "a9c736a586f21826",  # before HQ built flows on the canvas (#3047)
+        "7d751b3bbc754071",  # ... and as "the Commander" read it
+        "d5dcbfdac2b786f8",  # this default as "the Commander" read it (derived, #2551 W4)
     }
 
 

@@ -104,6 +104,17 @@ def _guarded(text: str, secrets: list[str]) -> str:
     return ask_store.shown_text(text, max(len(text), 1), secrets=secrets)
 
 
+def guard_all(value, secrets: list[str]):
+    """Every string of ``value``, keys too, with the stored secrets taken out."""
+    if isinstance(value, str):
+        return _guarded(value, secrets)
+    if isinstance(value, dict):
+        return {guard_all(str(k), secrets): guard_all(v, secrets) for k, v in value.items()}
+    if isinstance(value, list):
+        return [guard_all(v, secrets) for v in value]
+    return value
+
+
 def _secrets() -> list[str]:
     from . import template_secrets
 
@@ -854,6 +865,12 @@ def _content(fields: dict) -> dict:
     return c
 
 
+def _only_on_the_canvas(target: str, fields: dict, facts: dict):
+    from .ask_operations import CANVAS_ONLY, NotRun
+
+    raise NotRun(CANVAS_ONLY)
+
+
 def _files(fields: dict) -> int:
     return int(fields.get("files") or 0)
 
@@ -919,6 +936,23 @@ def library_ops() -> tuple:
                 added=f["added"],
                 removed=f["removed"],
             ),
+            _saved("saved"),
+            _not_saved,
+            draft=True,
+        ),
+        Operation(
+            # A change the canvas shows and the operator saves there (#3047): one made from unsaved
+            # changes, or one with what starts the playbook. It has no route, so nothing can run it.
+            "playbook.draw",
+            pb,
+            "draw",
+            "Change a playbook",
+            "Show on the canvas",
+            "reversible",
+            "none",
+            ("changed", "starts"),
+            _only_on_the_canvas,
+            lambda f, x: _c("cards.library.playbookDrawDescribe"),
             _saved("saved"),
             _not_saved,
             draft=True,
@@ -1171,6 +1205,10 @@ async def facts(op, target: str, app, operator) -> dict | None:
 # ---- staging: propose_library's arguments → one catalog entry and its draft ---------------------
 
 
+#: Entries the server picks for an edit, never an action HQ names.
+_STAGED_BY_ANOTHER = frozenset({"automation.widen", "playbook.draw"})
+
+
 def _known(known: dict, group: str, args: dict) -> str:
     tid = args.get("id")
     if not isinstance(tid, str) or tid not in (known.get(group) or {}):
@@ -1243,9 +1281,11 @@ async def prepare(
         else {}
     )
     op = CATALOG.get(f"{group}.{action}")
-    if op is None or op.id == "automation.widen":
+    if op is None or op.id in _STAGED_BY_ANOTHER:
         names = sorted(
-            o.action for o in CATALOG.values() if o.group == group and o.action != "widen"
+            o.action
+            for o in CATALOG.values()
+            if o.group == group and o.id not in _STAGED_BY_ANOTHER
         )
         raise Refused(f"action must be one of {', '.join(names)}")
 
@@ -1515,7 +1555,18 @@ def content_view(op_id: str, draft: dict) -> dict:
         files = draft.get("files") or {}
         before = draft.get("before") or {}
         if before:  # an edit: the diff against what HQ read
-            return {"kind": "diff", "diff": _diff(before, {p: files.get(p) for p in before})}
+            shown = {"kind": "diff", "diff": _diff(before, {p: files.get(p) for p in before})}
+        elif op_id == "playbook.draw":  # only what starts it changes
+            shown = {"kind": "diff", "diff": []}
+        else:
+            shown = None
+        if op_id == "playbook.draw":
+            return {
+                **shown,
+                "starts": list(draft.get("starts") or []),
+            }
+        if shown:
+            return shown
         return {
             "kind": "files",
             "files": [
@@ -1571,7 +1622,7 @@ def canvas_state(op_id: str, draft: dict) -> dict:
         state = "open"
     else:
         state = "saved" if _same_playbook(draft["files"], saved) else "moved"
-    return {"id": pid, "new": op_id == "playbook.create", "state": state}
+    return {"id": pid, "new": not base, "state": state}
 
 
 def canvas_draft(op_id: str, draft: dict) -> dict:
@@ -1585,8 +1636,12 @@ def canvas_draft(op_id: str, draft: dict) -> dict:
     return {
         "kind": "canvas",
         "id": store._identity_id(tree),
-        "new": op_id == "playbook.create",
+        "new": not draft.get("revision"),
         "revision": draft.get("revision") or None,
+        # The digest of the unsaved canvas it was made from, or null (`ask_canvas.check`).
+        "canvas": draft.get("canvas") or None,
+        "starts": list(draft.get("starts") or []),
+        "outside": bool(draft.get("outside")),
         "files": files,
         "documents": documents,
         "readme": readme if isinstance(readme, str) else "",

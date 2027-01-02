@@ -11,13 +11,17 @@ export const hqMarkWord = (t: Translate, mark: HqMark) =>
 /** `what` says which kind of thing `name` is. */
 export interface HqChange {
   kind: HqMark | "removed";
-  what: "step" | "flow" | "order" | "details" | "inputs" | "readme" | "file";
+  what: "start" | "step" | "flow" | "order" | "details" | "inputs" | "readme" | "file";
   name: string;
 }
 export interface HqChanges {
   /** By workflow path and step id. */
   marks: Record<string, HqMarks>;
   list: HqChange[];
+  /** What starts it, by the canvas's own key. */
+  starts?: HqMarks;
+  /** HQ read other people's text before it drew this. */
+  outside?: boolean;
   /** HQ drafted all of it. */
   fresh?: boolean;
 }

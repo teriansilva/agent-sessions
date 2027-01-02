@@ -238,3 +238,25 @@ test("a content read that failed offers Retry and Confirm only after it succeeds
   await expect(c.getByTestId("ask-library-files")).toBeVisible();
   await expect(c.getByTestId("ask-operation-confirm")).toBeEnabled();
 });
+
+test("a change only the canvas takes offers no Confirm and names its starts (#3047)", async ({ page }) => {
+  await shell(page, card({ op: "playbook.draw", label: "Change a playbook", verb: "Show on the canvas", can_confirm: false }));
+  await content(page, {
+    kind: "diff",
+    diff: [],
+    canvas: { id: "release-train", new: false, state: "open" },
+    outside: true,
+    starts: [
+      { op: "add", ref: "k", flow: "main", name: "Mornings", trigger: { kind: "schedule", cadence: { kind: "daily", time: "07:00" }, tz: "UTC" }, project: "Shop" },
+      { op: "remove", ref: "a1", flow: "main", name: "Old one", revision: 2 },
+    ],
+  });
+  const c = await open(page);
+  await minTarget(c.getByTestId("ask-operation-canvas"));
+  await expect(c.getByTestId("ask-operation-confirm")).toHaveCount(0);
+  await expect(c.getByTestId("ask-drawn-starts")).toContainText("New: Mornings · Daily 07:00 · UTC · Shop");
+  await expect(c.getByTestId("ask-drawn-starts")).toContainText("Removed: Old one");
+  await expect(c.getByTestId("ask-drawn-off")).toContainText("stays off until you turn it on");
+  await expect(c.getByTestId("ask-drawn-outside")).toContainText("HQ read other people’s text");
+  await noSidewaysScroll(page);
+});

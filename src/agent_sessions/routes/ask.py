@@ -60,6 +60,7 @@ from .. import (
     actuator,
     asgi_call,
     ask_attachments,
+    ask_canvas,
     ask_follow,
     ask_mission,
     ask_operations,
@@ -521,7 +522,14 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         if suggestions is not None and not hq_suggestions.valid_sent(suggestions):
             raise api_error(422, "errors.ask.suggestionsInvalid")
         used = tuple(suggestions or ())
-        return turn_id, text, answers, option, contact, attachments, mission or "", used
+        # The playbook canvas it was sent from, with what isn't saved (#3047).
+        canvas = body.get("canvas")
+        if canvas is not None:
+            try:
+                canvas = await asyncio.to_thread(ask_canvas.check, canvas)
+            except ask_canvas.BadCanvas as e:
+                return _said({"detail": e.detail}, request, 422)
+        return turn_id, text, answers, option, contact, attachments, mission or "", used, canvas
 
     async def _begin(cid: str, request: Request):
         """``(task, settled view)`` or the JSONResponse that refuses the turn."""
@@ -530,7 +538,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         parsed = await _message_body(request)
         if isinstance(parsed, JSONResponse):
             return parsed
-        turn_id, text, answers, option, contact, attachments, mission, suggestions = parsed
+        turn_id, text, answers, option, contact, attachments, mission, suggestions, canvas = parsed
         try:
             started = await ask_orchestrator.begin(
                 cid,
@@ -549,6 +557,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
                 app=request.app,
                 mission=mission,
                 hq_ideas=suggestions,
+                canvas=canvas,
             )
         except ask_store.ConversationNotFound:
             return _missing(cid)

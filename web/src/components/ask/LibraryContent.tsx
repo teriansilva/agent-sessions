@@ -15,7 +15,8 @@ import { protect, rich } from "../../lib/i18n/rich";
 import { keep, said, type Said } from "../../lib/i18n/said";
 import { t as tr } from "../../lib/i18n/runtime";
 import { useT } from "../../lib/i18n/useT";
-import type { AskCanvasState, AskImportRow, AskLibraryContent, AskMcpLink, AskOperationCard } from "../../types/api";
+import { triggerWords } from "../../lib/automations";
+import type { AskCanvasStart, AskCanvasState, AskImportRow, AskLibraryContent, AskMcpLink, AskOperationCard } from "../../types/api";
 import c from "./AskCards.module.css";
 import { libraryHref } from "./libraryHref";
 import { automationPath, workflowPath } from "../../lib/routes";
@@ -475,6 +476,12 @@ export function LibraryContent({
       {t("hqLibrary.relies.note")}
     </div>
   ) : null;
+  const outsideNote =
+    (content.kind === "files" || content.kind === "diff") && content.outside ? (
+      <div className={c.quiet} role="note" data-testid="ask-drawn-outside">
+        {t("canvas.hq.outside")}
+      </div>
+    ) : null;
   if (content.kind === "files") {
     return (
       <div data-testid="ask-library-files">
@@ -493,6 +500,7 @@ export function LibraryContent({
             {f.text !== null ? <Folded text={f.text} testid="ask-library-file" /> : null}
           </div>
         ))}
+        {outsideNote}
         {reliesNote}
       </div>
     );
@@ -501,7 +509,8 @@ export function LibraryContent({
     return (
       <div data-testid="ask-library-changes">
         {reliesList}
-        <div className={c.blockLabel}>{t("hqLibrary.diff.label")}</div>
+        {content.starts ? <DrawnStarts starts={content.starts} /> : null}
+        {content.diff.length ? <div className={c.blockLabel}>{t("hqLibrary.diff.label")}</div> : null}
         {content.diff.map((d) => (
           <div key={d.path} className={c.file}>
             <div className={c.fileHead}>
@@ -513,6 +522,12 @@ export function LibraryContent({
             {d.diff ? <DiffBody text={d.diff} /> : null}
           </div>
         ))}
+        {content.starts?.some((s) => s.op === "add") ? (
+          <div className={c.quiet} role="note" data-testid="ask-drawn-off">
+            {t("hqLibrary.canvas.drawn")}
+          </div>
+        ) : null}
+        {outsideNote}
         {reliesNote}
       </div>
     );
@@ -721,8 +736,37 @@ export function OpenWorkflow({ card }: { card: AskOperationCard }) {
   );
 }
 
+/** The starts a change holds, in the words the canvas has for them (#3047). */
+function DrawnStarts({ starts }: { starts: AskCanvasStart[] }) {
+  const t = useT();
+  if (!starts.length) return null;
+  const when = (s: AskCanvasStart) => {
+    if (!s.trigger) return "";
+    const words = triggerWords(s.trigger);
+    if (s.trigger.kind === "webhook") return s.webhook || words.label;
+    return s.trigger.kind === "manual" ? words.label : words.detail;
+  };
+  return (
+    <>
+      <div className={c.blockLabel}>{t("canvas.hq.starts")}</div>
+      <ul className={c.scope} data-testid="ask-drawn-starts">
+        {starts.map((s) => {
+          const label =
+            s.op === "add"
+              ? t("canvas.hq.groupNew")
+              : s.op === "remove"
+                ? t("canvas.hq.groupRemoved")
+                : t("canvas.hq.groupChanged");
+          const names = [s.name, s.new_name, when(s), s.project].filter(Boolean).join(" · ");
+          return <li key={s.ref}>{t("canvas.hq.line", { label, names })}</li>;
+        })}
+      </ul>
+    </>
+  );
+}
+
 /** What the Library holds where a playbook card belongs (#3047), when it is not what HQ read. */
-export function CanvasNote({ canvas }: { canvas: AskCanvasState }) {
+export function CanvasNote({ canvas, drawn = false }: { canvas: AskCanvasState; drawn?: boolean }) {
   const t = useT();
   if (canvas.state === "open") return null;
   return (
@@ -732,7 +776,9 @@ export function CanvasNote({ canvas }: { canvas: AskCanvasState }) {
           ? t("hqLibrary.canvas.saved")
           : canvas.new
             ? t("hqLibrary.canvas.taken", { id: canvas.id })
-            : t("hqLibrary.canvas.moved")}
+            : drawn
+              ? t("hqLibrary.canvas.movedDrawn")
+              : t("hqLibrary.canvas.moved")}
       </span>
       {canvas.state === "saved" ? <OpenInLibrary saved={{ kind: "playbook", id: canvas.id }} /> : null}
     </div>

@@ -1588,3 +1588,25 @@
   font: inherit;
   cursor: pointer;
 }
+
+/* The open canvas goes with the next message (#3047). */
+.canvasBar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  margin: var(--sp-2) var(--sp-3);
+  padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-3);
+  border: 1px solid var(--line);
+  font-size: var(--fs-meta);
+}
+.canvasBar > button {
+  flex: none;
+}
+.sentCanvas {
+  margin-top: var(--sp-1);
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}

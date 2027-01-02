@@ -94,4 +94,13 @@ class Mark:
 _MARK = Mark("tainted")
 _LIVE = _MARK.live
 mark, persist, tainted = _MARK.mark, _MARK.persist, _MARK.on
-reset_for_test = _MARK.reset_for_test
+
+#: The conversation read other people's text (#3047): a narrower word than *tainted*, which also
+#: covers the operator's own Library. Only said on a playbook card; nothing is allowed or refused by
+#: it.
+OUTSIDE = Mark("outside")
+
+
+def reset_for_test() -> None:
+    _MARK.reset_for_test()
+    OUTSIDE.reset_for_test()

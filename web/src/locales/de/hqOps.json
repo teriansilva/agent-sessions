@@ -63,6 +63,8 @@
   "playbook.create.verb": "Playbook speichern",
   "playbook.edit.label": "Playbook bearbeiten",
   "playbook.edit.verb": "Änderungen speichern",
+  "playbook.draw.label": "Playbook ändern",
+  "playbook.draw.verb": "Auf dem Canvas zeigen",
   "playbook.duplicate.label": "Playbook duplizieren",
   "playbook.duplicate.verb": "Duplizieren",
   "skill.create.label": "Skill anlegen",

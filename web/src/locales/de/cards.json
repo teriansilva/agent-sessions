@@ -138,6 +138,7 @@
   "library.importDescribeKb": "Speichert einen neuen Skill, „{name}“ ({files, plural, one {{files} Datei} other {{files} Dateien}}, {kb} KB), in deiner Bibliothek. Ein Skill ist eine untätige Kopie, bis ein Playbook oder Projekt ihn verwendet.",
   "library.playbookCreateDescribe": "Speichert ein neues Playbook, „{name}“ ({files, plural, one {{files} Datei} other {{files} Dateien}}), in deiner Bibliothek. Es führt nichts aus, stellt nichts bereit und startet nichts.",
   "library.playbookEditDescribe": "Speichert diese Änderungen über die Version, die HQ gelesen hat ({changed, plural, one {{changed} Datei} other {{changed} Dateien}}, +{added} −{removed} Zeilen). Wurde es inzwischen anderswo gespeichert, wird nichts geschrieben.",
+  "library.playbookDrawDescribe": "Noch ist nichts gespeichert. Sieh es dir auf dem Canvas an, ändere, was du möchtest, und speichere dort.",
   "library.playbookDuplicateDescribe": "Kopiert es in ein neues lokales Playbook, „{name}“. Das Original bleibt, wie es ist.",
   "library.skillCreateDescribe": "Speichert einen neuen Skill, „{name}“ ({files, plural, one {{files} Datei} other {{files} Dateien}}), in deiner Bibliothek. Ein Skill ist eine untätige Kopie, bis ein Playbook oder Projekt ihn verwendet.",
   "library.skillEditDescribe": "Speichert den geänderten Skill als neue Kopie, „{id}“ (+{added} −{removed} Zeilen). Das Original bleibt unverändert.",

@@ -138,6 +138,7 @@
   "library.importDescribeKb": "Saves a new skill, “{name}” ({files, plural, one {{files} file} other {{files} files}}, {kb} KB), to your Library. A skill is an inert copy until a playbook or project uses it.",
   "library.playbookCreateDescribe": "Saves a new playbook, “{name}” ({files, plural, one {{files} file} other {{files} files}}), to your Library. It doesn't run, deploy or start anything.",
   "library.playbookEditDescribe": "Saves these changes over the version HQ read ({changed, plural, one {{changed} file} other {{changed} files}}, +{added} −{removed} lines). If it was saved elsewhere since, nothing is written.",
+  "library.playbookDrawDescribe": "Nothing is saved yet. Look at it on the canvas, change what you like and save it there.",
   "library.playbookDuplicateDescribe": "Copies it to a new local playbook, “{name}”. The original stays as it is.",
   "library.skillCreateDescribe": "Saves a new skill, “{name}” ({files, plural, one {{files} file} other {{files} files}}), to your Library. A skill is an inert copy until a playbook or project uses it.",
   "library.skillEditDescribe": "Saves the changed skill as a new copy, “{id}” (+{added} −{removed} lines). The original stays unchanged.",

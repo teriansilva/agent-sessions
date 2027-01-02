@@ -60,6 +60,7 @@ import type {
   Step,
 } from "../components/playbooks/playbookDraft";
 import { hqChanges, hqDrafted, samePlaybook, takeDraft, type HqChanges } from "../components/playbooks/hqChanges";
+import { measureCanvas, shareCanvas } from "../components/ask/hqCanvas";
 import { libraryChanged } from "../components/ask/libraryChanged";
 import type { AskCanvasDraft } from "../types/api";
 import type { PlaybookDetail, PlaybookWriteResult } from "../types/playbooks";
@@ -72,6 +73,7 @@ import { NodePalette } from "../components/flow/NodePalette";
 import { AddPartMenu, AddPartSheet } from "../components/flow/AddPart";
 import { ChangesDialog } from "../components/flow/ChangesDialog";
 import { HqBar, HqMovedOn } from "../components/flow/HqOnCanvas";
+import { canvasDigest, canvasText, putStarts, soleProject, type StartsNow } from "../components/flow/hqStarts";
 import { StartPanel } from "../components/flow/StartPanel";
 import {
   leftAfter,
@@ -150,14 +152,44 @@ const withoutStarts = (h: History): History => {
   return { ...h, past: h.past.map(bare), present: bare(h.present), future: h.future.map(bare) };
 };
 
+/** A card's draft, with what it changes about the starts as the server has it now. */
+type Drawn = AskCanvasDraft & Omit<StartsNow, "edits" | "tz">;
+async function readDraft(card: string): Promise<Drawn> {
+  const d = await api.askCanvasDraft(card);
+  const starts = d.starts ?? [];
+  if (!starts.length) return { ...d, read: null, automations: {}, teams: {} };
+  const changed = starts.filter((s) => s.op === "change" && typeof s.revision === "number");
+  const gone = (e: unknown) => {
+    if (e instanceof ApiError && e.status === 404) return null;
+    throw e;
+  };
+  const [read, ...found] = await Promise.all([
+    api.flowStarts(d.id),
+    ...changed.map((s) => api.automation(s.ref).catch(gone)),
+  ]);
+  const projects = new Set([soleProject(read), ...starts.map((s) => s.project_id ?? "")].filter(Boolean));
+  const teams = await Promise.all(
+    [...projects].map(async (id) => {
+      // Without them the start's own panel reads its team, and says what is wrong.
+      const got = await api.actionProcedures(id).catch(() => null);
+      return [id, Object.fromEntries((got?.procedures ?? []).map((p) => [p.flow_id, p.team ?? {}]))] as const;
+    }),
+  );
+  return {
+    ...d,
+    read,
+    automations: Object.fromEntries(found.flatMap((a) => (a ? [[a.id, a]] : []))),
+    teams: Object.fromEntries(teams),
+  };
+}
 /** A card of HQ's on its way onto the canvas (#3047). */
 type Arrival =
   | { at: "reading" }
   | { at: "failed"; card: string; why: Said; again: boolean }
   /** The canvas is not what HQ looked at, so the operator chooses. */
-  | { at: "choice"; draft: AskCanvasDraft }
+  | { at: "choice"; draft: Drawn }
   /** A save is not settled yet. */
-  | { at: "waits"; draft: AskCanvasDraft };
+  | { at: "waits"; draft: Drawn };
 
 export default function PlaybookEditor() {
   const t = useT();
@@ -364,9 +396,10 @@ function Editor({
   const chosen = selection.filter((id) => steps.some((s) => s.id === id));
   const selectedStep =
     open && chosen.length === 1 ? steps.find((s) => s.id === chosen[0]) : undefined;
+  const hqStarts = history.present.hq?.starts;
   const starts = useMemo(
-    () => startsOf(startsRead.data, startEdits, flowId(path), parts.data),
-    [startsRead.data, startEdits, path, parts.data],
+    () => startsOf(startsRead.data, startEdits, flowId(path), parts.data, hqStarts),
+    [startsRead.data, startEdits, path, parts.data, hqStarts],
   );
   const shownStart = starts.find((s) => s.ref === openStart);
   const title = (id?: string) => steps.find((s) => s.id === id)?.title ?? "";
@@ -374,7 +407,7 @@ function Editor({
   const source =
     chosen.length === 1 && !isNote(steps.find((s) => s.id === chosen[0])!) ? chosen[0] : undefined;
 
-  function edit(next: Draft, at?: { path?: string; layouts?: Record<string, Positions>; hq?: HqChanges }) {
+  function edit(next: Draft, at?: { path?: string; layouts?: Record<string, Positions>; starts?: StartEdits; hq?: HqChanges }) {
     dispatch({ type: "commit", draft: next, merge: typingIn(), ...at });
     setNotice("");
     setError("");
@@ -438,6 +471,8 @@ function Editor({
     setErrorField("");
     setNote(null);
   }
+  const defaultZone = () =>
+    automationList.list?.limits.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
   function addStart(part: FlowNode) {
     if (part.reason) return;
     if (!original) {
@@ -448,9 +483,7 @@ function Editor({
     let name = flow!.title;
     for (let n = 2; taken.has(name); n++) name = `${flow!.title} ${n}`;
     const ref = crypto.randomUUID();
-    const tz =
-      automationList.list?.limits.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-    const edit = newStart(part, name, flowId(path), tz, startsRead.data?.projects ?? []);
+    const edit = newStart(part, name, flowId(path), defaultZone(), startsRead.data?.projects ?? []);
     changeStarts({ ...startEdits, [ref]: edit });
     showStart(ref);
     setNote({ text: keep("canvas.notice.startAdded", { name }) });
@@ -770,6 +803,25 @@ function Editor({
   }
   /* ---- a change of HQ's (#3047) ---- */
 
+  /** This canvas as a message to HQ carries it. */
+  const hqText = useRef<() => string>(() => "");
+  const hqName = useRef("");
+  useLayoutEffect(() => {
+    hqName.current = manifest.identity.name;
+    hqText.current = () =>
+      canvasText({
+        id: original?.id ?? manifest.identity.id,
+        revision: original ? (compared?.revision ?? revision) : null,
+        files: draftFiles(draft, baseline),
+        starts: startEdits,
+      });
+  });
+  useEffect(() => shareCanvas({ name: () => hqName.current, text: () => hqText.current() }), []);
+  useEffect(() => {
+    const t = window.setTimeout(measureCanvas, 400);
+    return () => window.clearTimeout(t);
+  }, [draft, startEdits]);
+
   const [arrival, setArrival] = useState<Arrival | null>(null);
   const [hqShown, setHqShown] = useState(0);
   const hqBar = useRef<HTMLElement>(null);
@@ -789,7 +841,7 @@ function Editor({
   function readCard(card: string) {
     const read = ++lastRead.current;
     const mine = () => live.current && read === lastRead.current;
-    api.askCanvasDraft(card).then(
+    readDraft(card).then(
       (d) => mine() && arrive.current(d),
       (e: unknown) => {
         if (!mine()) return;
@@ -804,7 +856,7 @@ function Editor({
     );
   }
   /** Decided on the canvas as it is when the draft is here, not when it was asked for. */
-  const arrive = useRef<(d: AskCanvasDraft) => void>(() => {});
+  const arrive = useRef<(d: Drawn) => void>(() => {});
   useLayoutEffect(() => {
     arrive.current = (d) => {
       if (original ? d.new || d.id !== original.id : !d.new)
@@ -814,12 +866,16 @@ function Editor({
         if (canvasSave.pending && !canvasSave.phase) canvasSave.resume();
         return;
       }
-      if (samePlaybook(draft, takeDraft(draft, d))) {
+      const starts = startsFrom(d);
+      // What HQ looked at: this very canvas, or what is saved when nothing here is not.
+      const same = d.canvas
+        ? d.canvas === canvasDigest(hqText.current())
+        : !dirty && (!original || d.revision === (compared?.revision ?? revision));
+      if (!starts.list.length && !starts.lost.length && samePlaybook(draft, takeDraft(draft, d))) {
         setArrival(null);
         setNote({ text: keep("canvas.hq.already") });
-      } else if (dirty || (original && d.revision !== (compared?.revision ?? revision)))
-        setArrival({ at: "choice", draft: d });
-      else putOn(d);
+      } else if (same) putOn(d);
+      else setArrival({ at: "choice", draft: d });
     };
   });
   const waiting = arrival?.at === "waits" ? arrival.draft : null;
@@ -830,11 +886,26 @@ function Editor({
   useEffect(() => {
     if (waiting && settled && !unanswered) arrive.current(waiting);
   }, [waiting, settled, unanswered]);
-  function putOn(d: AskCanvasDraft) {
+  const startsFrom = (d: Drawn) =>
+    putStarts(original ? (d.starts ?? []) : [], {
+      edits: startEdits,
+      read: d.read,
+      automations: d.automations,
+      teams: d.teams,
+      tz: defaultZone(),
+    });
+  function putOn(d: Drawn) {
     const next = takeDraft(draft, d);
-    const hq = original || dirty ? hqChanges(draft, next) : hqDrafted(next);
-    const at = path in hq.marks ? path : (Object.keys(hq.marks)[0] ?? path);
-    edit(next, { path: at, hq });
+    const starts = startsFrom(d);
+    const steps = original || dirty ? hqChanges(draft, next) : hqDrafted(next);
+    const hq = { ...steps, list: [...steps.list, ...starts.list], starts: starts.marks, outside: d.outside };
+    const changed = [
+      ...Object.keys(hq.marks),
+      ...Object.keys(starts.marks).map((ref) => flowPath(starts.edits[ref].flow)),
+    ];
+    const at = changed.includes(path) ? path : (changed.find((p) => p in next.documents) ?? path);
+    if (hq.list.length) edit(next, { path: at, starts: starts.edits, hq });
+    if (starts.lost.length) setNote({ text: keep("canvas.hq.lostStart", { names: starts.lost.join(", ") }) });
     setArrival(null);
     show([]);
     setDetails(false);

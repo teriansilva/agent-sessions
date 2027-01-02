@@ -994,6 +994,8 @@ async function streamAskTurn(
     mission?: string;
     /** HQ's own suggestions this message was written from (#2850). */
     suggestions?: string[];
+    /** The open playbook canvas with what isn't saved (#3047), as its exact text. */
+    canvas?: string;
   },
   onEvent: (ev: AskTurnEvent) => void,
   signal?: AbortSignal,
@@ -1013,6 +1015,7 @@ async function streamAskTurn(
       ...(body.attachments?.length ? { attachments: body.attachments } : {}),
       ...(body.mission ? { mission: body.mission } : {}),
       ...(body.suggestions?.length ? { suggestions: body.suggestions } : {}),
+      ...(body.canvas ? { canvas: body.canvas } : {}),
     }),
     ...(signal ? { signal } : {}),
   });

@@ -347,3 +347,43 @@ test("the panel and the review fit, with controls a finger can hit", async ({ pa
   }
   expect(await clipped()).toBeLessThanOrEqual(0);
 });
+
+test("HQ's starts come onto the canvas as one change, and a new one is saved off (#3047)", async ({ page, isMobile }) => {
+  const { server } = await open(page);
+  const card = "c".repeat(32);
+  const MORNING = { kind: "schedule", cadence: { kind: "weekly", days: ["mon", "tue"], time: "07:00" }, tz: "UTC" };
+  await page.route(`**/api/ask/proposals/${card}/content?canvas=true`, async (r) => {
+    const pb = (await page.evaluate(() => fetch("/api/playbooks/team-flow").then((x) => x.json()))) as Json;
+    await r.fulfill({
+      json: {
+        kind: "canvas", id: "team-flow", new: false, revision: pb.revision, canvas: null, outside: false,
+        files: pb.files, documents: pb.documents, readme: pb.readme,
+        starts: [
+          { op: "add", ref: "k1", flow: "main", name: "Weekday mornings", trigger: MORNING },
+          { op: "add", ref: "k2", flow: "main", name: "New issue", trigger: { kind: "webhook", webhook_id: "" } },
+          { op: "change", ref: "a1", flow: "main", name: ON.name, revision: 1, new_name: "Nightly" },
+        ],
+      },
+    });
+  });
+  await page.goto(`${playbookEditPath("team-flow")}?from=${card}`);
+  const bar = page.getByTestId("hq-bar");
+  await expect(bar).toContainText("New: start “Weekday mornings”, start “New issue”");
+  await expect(bar).toContainText("Changed: start “Nightly”");
+  if (isMobile) await page.getByRole("button", { name: "List", exact: true }).click();
+  const shown = isMobile ? page.getByTestId("start-list") : page.locator(".react-flow__nodes");
+  await expect(shown.getByText("New, by HQ")).toHaveCount(2);
+  await expect(shown.getByText("Not finished")).toHaveCount(1);
+  await page.getByRole("button", { name: "Undo all", exact: true }).click();
+  await expect(shown).not.toContainText("Weekday mornings");
+  await page.getByRole("button", { name: "Redo", exact: true }).click();
+
+  await save(page);
+  await page.getByRole("button", { name: "Save 2 changes", exact: true }).click();
+  await expect.poll(() => server.saves.length).toBe(1);
+  // The open one is not sent. The new one has its team without its panel ever being opened.
+  expect(server.saves[0].automations).toMatchObject([
+    { op: "create", key: "k1", config: { name: "Weekday mornings", trigger: MORNING, action: { inputs: { project_id: "p1", team: TEAM } } } },
+    { op: "change", id: "a1", revision: 1, config: { name: "Nightly" } },
+  ]);
+});

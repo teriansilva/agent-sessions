@@ -148,7 +148,7 @@
   "hq.movedSaved": "Dieses Playbook wurde neu gespeichert, seit HQ es gelesen hat",
   "hq.movedFresh": "Du hast hier schon ein Playbook angefangen",
   "hq.useBody": "Die Version von HQ ersetzt, was auf der Arbeitsfläche ist, und ihre Änderungen sind markiert. Rückgängig holt deine zurück.",
-  "hq.againBody": "Wenn HQ von deiner Version ausgehen soll, speichere sie zuerst und frage HQ dann noch einmal.",
+  "hq.againBody": "Um deine Fassung zu behalten und HQ damit arbeiten zu lassen, geh zurück und frag HQ noch einmal: Es sieht den Canvas, wie er ist.",
   "hq.use": "Version von HQ nehmen",
   "hq.again": "HQ noch einmal fragen",
   "hq.waits": "Die Änderung von HQ kommt danach auf die Arbeitsfläche.",
@@ -161,5 +161,9 @@
   "hq.dismiss": "Schließen",
   "hq.undone": "Die Änderung von HQ ist rückgängig gemacht. Wiederholen holt sie zurück.",
   "hq.kept": "Behalten. Speichere, wenn du so weit bist.",
-  "hq.drafted": "HQ hat dieses Playbook entworfen"
+  "hq.drafted": "HQ hat dieses Playbook entworfen",
+  "hq.start": "Start „{name}“",
+  "hq.starts": "Was ihn startet",
+  "hq.outside": "HQ hat Texte anderer Leute gelesen, bevor es das gezeichnet hat. Sieh es dir mit diesem Wissen an.",
+  "hq.lostStart": "HQ wollte auch etwas ändern, das nicht mehr hier ist: {names}."
 }

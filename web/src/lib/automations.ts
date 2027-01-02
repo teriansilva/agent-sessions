@@ -952,39 +952,43 @@ export function withAction(
   return next;
 }
 
+/** The form with a stored trigger in it. */
+export function withStoredTrigger(form: EditorForm, t: Trigger): EditorForm {
+  const f = { ...form };
+  f.triggerKind = t.kind;
+  if (t.kind === "once") {
+    f.onceAt = t.at;
+    f.tz = t.tz;
+  } else if (t.kind === "webhook") {
+    f.webhookId = t.webhook_id;
+    f.when = (t.when ?? []).map(conditionDraft);
+    f.oncePer = [...(t.once_per ?? [])];
+    const verdictOf = t.done_when ? reviewerOfDoneWhen(t.done_when, t.once_per ?? []) : "";
+    f.reviewer = verdictOf;
+    f.reviewVerdict = !!verdictOf;
+    f.doneWhenKept = t.done_when && !f.reviewVerdict ? t.done_when : null;
+  } else if (t.kind === "schedule") {
+    f.tz = t.tz;
+    const c = t.cadence;
+    f.cadenceKind = c.kind;
+    if (c.kind === "interval") {
+      f.every = c.every;
+      f.unit = c.unit;
+    } else {
+      f.time = c.time;
+      if (c.kind === "weekly") f.days = [...c.days];
+      if (c.kind === "monthly") f.day = c.day;
+    }
+  }
+  return f;
+}
+
 /** A stored automation as the editor's form. Fields the stored action does not carry keep the
  *  blank form's values, so switching the action kind in the editor starts from a sane default. */
 export function formFromAutomation(a: Automation, tz: string): EditorForm {
-  const f = blankForm(tz);
+  const blank = blankForm(tz);
+  const f = a.trigger ? withStoredTrigger(blank, a.trigger) : blank;
   f.name = a.name;
-  const t = a.trigger;
-  if (t) {
-    f.triggerKind = t.kind;
-    if (t.kind === "once") {
-      f.onceAt = t.at;
-      f.tz = t.tz;
-    } else if (t.kind === "webhook") {
-      f.webhookId = t.webhook_id;
-      f.when = (t.when ?? []).map(conditionDraft);
-      f.oncePer = [...(t.once_per ?? [])];
-      const verdictOf = t.done_when ? reviewerOfDoneWhen(t.done_when, t.once_per ?? []) : "";
-      f.reviewer = verdictOf;
-      f.reviewVerdict = !!verdictOf;
-      f.doneWhenKept = t.done_when && !f.reviewVerdict ? t.done_when : null;
-    } else if (t.kind === "schedule") {
-      f.tz = t.tz;
-      const c = t.cadence;
-      f.cadenceKind = c.kind;
-      if (c.kind === "interval") {
-        f.every = c.every;
-        f.unit = c.unit;
-      } else {
-        f.time = c.time;
-        if (c.kind === "weekly") f.days = [...c.days];
-        if (c.kind === "monthly") f.day = c.day;
-      }
-    }
-  }
   const act = a.action;
   if (act?.kind === "plugin") {
     f.actionKind = act.plugin;

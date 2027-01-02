@@ -301,9 +301,10 @@ fails on an entry here that no longer exists. So a new capability can't skip the
 | Automations: create, edit | POST /api/automations, PATCH /api/automations/{aid} | have (`propose_library`: saved off; an enabled one's widening edit is a consent card; a session it starts follows the permission default, #2487; never auto-choose, #1611) |
 | Automations: duplicate, delete | POST/DELETE /api/automations* | P4 W |
 | Actions (#2248): the gallery — every action automations can take, what it needs and how many use it (read-only) | GET /api/actions | P4 R (HQ's action tools are #2248 P4) |
-| Flows (#3010): the node catalog — every action, connection, tool, playbook, specialist, webhook and automation that can become a node, and why one can't be used now (read-only) | GET /api/flows/nodes | P4 R (HQ drafts flows from it in #2981 P2d) |
+| Flows (#3010): the node catalog — every action, connection, tool, playbook, specialist, webhook and automation that can become a node, and why one can't be used now (read-only) | GET /api/flows/nodes | have (`flow_parts`, #3047) |
 | Flows (#3013): where a workflow's steps lie on the canvas: read, save | GET/PUT /api/flows/layout/{playbook_id}/{flow_id} | n/a (a picture for the eye; it changes no playbook) |
-| Flows (#3033): what starts a playbook and which projects it is applied to (read-only) | GET /api/flows/starts/{playbook_id} | P4 R (HQ drafts flows from it in #2981 P2d) |
+| Flows (#3033): what starts a playbook and which projects it is applied to (read-only) | GET /api/flows/starts/{playbook_id} | have (`flow_on_canvas`, #3047) |
+| Flows (#3047): draft steps and starts as one change on the open canvas | GET /api/ask/proposals/{pid}/content | have (`propose_library` playbook edit with `starts`; shown on the canvas only, never saved or switched on by HQ) |
 | Flows (#3033): one Save of the canvas, a playbook and its automations together: review, save | POST /api/flows/changes/review, POST /api/flows/changes | **never** (the operator's own Save; HQ keeps its cards for single automations) |
 | Automations: a "Call a webhook" action's signing secret (make a new one, shown once) (#2248 P2) | POST /api/automations/{aid}/destination-secret | **never** (a credential) |
 | Automations: "Run a playbook" (#2221 P3): what a project could run (its deployed procedures, the team the pool gives each); clear an item whose last run was interrupted | GET /api/actions/procedures, POST /api/automations/{aid}/ledger/clear | **never** (HQ never authors an unattended start, and "its outcome is unknown, start it again" is the operator's own look) |
@@ -561,8 +562,8 @@ POST   /api/files/write                                                         
 POST   /api/flows/changes                                                         never  # the operator's Save of the canvas (#3033)
 POST   /api/flows/changes/review                                                  never  # what that Save would change (#3033)
 GET    /api/flows/layout/{playbook_id}/{flow_id}                                  n/a  # where steps lie on the canvas (#3013)
-GET    /api/flows/nodes                                                           P4  # read: what can become a node in a flow (#3010); HQ drafts from it in #2981 P2d
-GET    /api/flows/starts/{playbook_id}                                            P4  # read: what starts a playbook (#3033)
+GET    /api/flows/nodes                                                           have  # read: what can become a node in a flow (#3010); HQ: flow_parts (#3047)
+GET    /api/flows/starts/{playbook_id}                                            have  # read: what starts a playbook (#3033); HQ: flow_on_canvas (#3047)
 PUT    /api/flows/layout/{playbook_id}/{flow_id}                                  n/a  # where steps lie on the canvas (#3013)
 GET    /api/folders                                                               P1  # folder card
 POST   /api/folders/mkdir                                                         P1  # folder card

@@ -666,6 +666,12 @@ def _admit(rec: dict, secrets: list[str]) -> dict:
             if not (isinstance(mission, str) and missions.MISSION_ID_RE.match(mission)):
                 raise ValueError("malformed mission id")
             out["mission"] = mission
+        # The playbook whose canvas the message carried (#3047). Its content lies beside the turn.
+        canvas = rec.get("canvas")
+        if canvas is not None:
+            if not isinstance(canvas, dict) or set(canvas) != {"id", "name"}:
+                raise ValueError("malformed canvas")
+            out["canvas"] = {"id": text(canvas["id"], 64), "name": text(canvas["name"], 120)}
         # Files shared with this question (#1707): descriptors only — the bytes never enter the
         # JSONL. An id is a server-made UUID hex, the name stored text, the kind one of three.
         atts = rec.get("attachments")
@@ -2854,6 +2860,45 @@ def kept_entry(cid: str, pid: str) -> bytes:
     if not valid_cid(cid) or not _UUID_HEX_RE.fullmatch(pid):
         raise ConversationNotFound(cid)
     fd = os.open(_drafts_dir(cid) / f"{pid}.entry", os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as f:
+        return f.read()
+
+
+def _canvas_path(cid: str, turn_id: str) -> Path:
+    if not valid_cid(cid) or not valid_turn_id(turn_id):
+        raise FileNotFoundError(turn_id)
+    return _drafts_dir(cid) / f"{turn_id}.canvas"
+
+
+def keep_canvas(cid: str, turn_id: str, data: bytes) -> None:
+    """Keep the canvas a message carries (#3047), already through the boundary, beside its turn. It
+    lies with the conversation's drafts and goes with them. Written again by a repeat of the same
+    message. Raises StoreRefused. Blocking."""
+    try:
+        path = _canvas_path(cid, turn_id)
+        _ensure_root()
+        _ensure_dir(root() / "drafts")
+        _ensure_dir(path.parent)
+        tmp = path.with_suffix(".canvas.tmp")
+        tmp.unlink(missing_ok=True)
+        fd = os.open(
+            tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600
+        )
+        try:
+            _write_all(fd, data)
+        finally:
+            os.close(fd)
+        os.replace(tmp, path)
+        _sync_dir(path.parent)
+    except OSError:
+        raise StoreRefused(
+            said("the canvas could not be kept — nothing was sent", "errorsHq.canvas.notKept")
+        ) from None
+
+
+def read_canvas(cid: str, turn_id: str) -> bytes:
+    """Raises FileNotFoundError when the message carried none. Blocking."""
+    fd = os.open(_canvas_path(cid, turn_id), os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
     with os.fdopen(fd, "rb") as f:
         return f.read()
 

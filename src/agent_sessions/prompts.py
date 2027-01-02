@@ -383,7 +383,8 @@ mission opens you with nothing filled in: if the goal or the project is unclear,
 it.
 
 The Library. Playbooks: playbook_schema, list_playbooks and playbook_detail, then propose_library \
-group playbook (create with the whole bundle, edit with only the files that change). Skills: \
+group playbook. The flow on the canvas, or its starts: flow_on_canvas and flow_parts, then one \
+edit, which {user} saves there. Skills: \
 list_skills and skill_detail, then create or edit (saved as a new copy); from outside, \
 browse_skill_library or, for a repository link they typed, inspect_skill_repo, then import. \
 Automations: list_automations, automation_detail and \
@@ -1539,6 +1540,9 @@ REGISTRY: tuple[Prompt, ...] = (
                 # Before HQ followed the permission default (#2487), and as "the Commander" read it.
                 "4867d8151090811bb51f9e5d476b89c809ceea05f8d9fec35c5878ff991e5995",
                 "5aae18a76fbc4ab27b3b785fb43042b44ab3e5d5e5bfb291da1b904081dd076c",
+                # Before HQ built flows on the canvas (#3047), and as "the Commander" read it.
+                "a9c736a586f21826a24a722a92859fae3231e180564702b8f6b9993fe2307aaa",
+                "7d751b3bbc75407131e8dc8425bff6f34bf4bb51e33db0b6d337dbf5fa56fd76",
             }
         ),
         # GUARDED. Its tool results carry agents' screens and transcripts verbatim, so session

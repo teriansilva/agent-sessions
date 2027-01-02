@@ -1,5 +1,6 @@
 // Types mirroring the existing FastAPI `/api/*` contract (backend is unchanged).
 import type { Reads } from "../components/chat/receipt";
+import type { Trigger } from "./automations";
 import type { HqModelSettings, HqThinking } from "./hq";
 import type { SpecialistScope } from "./specialists";
 import type { WorkflowBlock } from "./workflows";
@@ -1450,6 +1451,26 @@ export interface AskCanvasDraft {
   files: Record<string, string | { base64: string }>;
   documents: Record<string, Record<string, unknown>>;
   readme: string;
+  /** The SHA-256 of the unsaved canvas it was made from; null when it was made from what is saved. */
+  canvas?: string | null;
+  starts?: AskCanvasStart[];
+  /** HQ read other people's text before it drew this. */
+  outside?: boolean;
+}
+/** A start HQ drafts: what it leaves out stays open on the canvas. */
+export interface AskCanvasStart {
+  op: "add" | "change" | "remove";
+  /** The automation's id, or a new start's own key. */
+  ref: string;
+  flow: string;
+  name: string;
+  revision?: number | null;
+  new_name?: string;
+  trigger?: Trigger;
+  /** The webhook's name. */
+  webhook?: string;
+  project_id?: string;
+  project?: string;
 }
 
 /** What a Library card shows of its draft (#1611): the files, the diff against what HQ read, or an
@@ -1460,6 +1481,7 @@ export type AskLibraryContent =
       files: { path: string; text: string | null }[];
       relies?: AskReliesRow[];
       canvas?: AskCanvasState;
+      outside?: boolean;
     }
   /** What HQ writes on a forge (#2998): an issue's text (may be empty) or a comment, as sent. */
   | { kind: "text"; text: string }
@@ -1490,6 +1512,10 @@ export type AskLibraryContent =
       }[];
       relies?: AskReliesRow[];
       canvas?: AskCanvasState;
+      /** A change only the canvas takes (`playbook.draw`). */
+      starts?: AskCanvasStart[];
+      /** HQ read other people's text before it drew this. */
+      outside?: boolean;
     }
   | {
       /** A specialist card (#1938): the specialist in full and, for an edit, the version it
@@ -1797,6 +1823,8 @@ export interface AskConversationTurn {
   contact?: string;
   /** Files shared with the question (#1707) — their descriptors, as stored. */
   attachments?: AskAttachment[];
+  /** #3047: the playbook whose canvas the message carried. */
+  canvas?: { id: string; name: string } | null;
   /** An answer to HQ's routing question (#2728): the files it carried on, and what it did. */
   carried?: AskAttachment[];
   route?: { project: string | null; remembered: boolean; dropped: string[] };

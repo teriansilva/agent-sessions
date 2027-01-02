@@ -12,6 +12,8 @@ type T = ReturnType<typeof useT>;
 
 function named(t: T, c: HqChange): string {
   switch (c.what) {
+    case "start":
+      return t("canvas.hq.start", { name: c.name });
     case "step":
       return c.name;
     case "flow":
@@ -59,6 +61,7 @@ export function HqBar({
           {line("removed", t("canvas.hq.groupRemoved"))}
         </ul>
         <p>{t("canvas.hq.unsaved")}</p>
+        {changes.outside && <p data-testid="hq-outside">{t("canvas.hq.outside")}</p>}
       </div>
       <div className={styles.acts}>
         <button type="button" className={buttons.ghost} disabled={busy} onClick={onUndo}>

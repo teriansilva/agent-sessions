@@ -49,9 +49,10 @@ afterEach(() => vi.clearAllMocks());
 
 test("the stored key is never shown; the field says one is stored", async () => {
   renderCard();
-  const key = await screen.findByLabelText("API key");
+  // The field is there before the stored endpoint is.
+  const key = await screen.findByPlaceholderText(/stored, encrypted/);
+  expect(key).toBe(screen.getByLabelText("API key"));
   expect(key).toHaveValue("");
-  expect(key).toHaveAttribute("placeholder", expect.stringMatching(/stored, encrypted/));
   expect(screen.getByLabelText("Base URL")).toHaveValue(STORED.base_url);
   expect(screen.getByText(/Tools:/)).toHaveTextContent(/cannot run commands or edit files/);
 });

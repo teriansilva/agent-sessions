@@ -361,6 +361,8 @@ def test_the_tool_list_and_each_tools_kind_are_pinned():
         # #1611: the Library — reads, and one proposal tool whose card the operator confirms.
         "list_playbooks": "read",
         "playbook_detail": "read",
+        "flow_on_canvas": "read",  # #3047: the playbook on the operator's canvas
+        "flow_parts": "read",  # #3047: what a flow can be built from
         "playbook_schema": "read",
         "list_skills": "read",
         "skill_detail": "read",

@@ -1479,7 +1479,9 @@ def view(row: dict) -> dict:
             for view_key, key in (("summary_msg", "outcome_msg"), ("reason_msg", "reason_msg"))
             if row.get(key) is not None
         },
-        "can_confirm": (state == PENDING or _resumable(row)) and not hidden,
+        "can_confirm": (state == PENDING or _resumable(row))
+        and not hidden
+        and not canvas_only(row),
         "can_dismiss": state == PENDING,
     }
     if state == PENDING and hidden:
@@ -1845,7 +1847,14 @@ def bound_draft(pid: str) -> tuple[int, dict, str]:
 
 
 #: The cards whose draft the playbook canvas can take (#3047).
-CANVAS_OPS = frozenset({"playbook.create", "playbook.edit"})
+CANVAS_OPS = frozenset({"playbook.create", "playbook.edit", "playbook.draw"})
+CANVAS_ONLY = "this change is saved on the canvas, by you"
+
+
+def canvas_only(row: dict) -> bool:
+    """A card whose only way is the canvas (#3047). Asked wherever a card could run: what it shows,
+    the tap and a call (`_prepare`, before the claim), and HQ itself, in every mode."""
+    return row.get("kind") == KIND and row.get("op") == "playbook.draw"
 
 
 def canvas(pid: str) -> tuple[int, dict]:
@@ -1903,6 +1912,8 @@ def content(pid: str) -> tuple[int, dict]:
     shown = ask_library.content_view(op_id, draft)
     if op_id in CANVAS_OPS:
         from .playbooks import store
+
+        shown["outside"] = bool(draft.get("outside"))
 
         # A Library that can't be read says nothing here; the save says why, as before.
         with contextlib.suppress(store.StoreError):
@@ -1973,6 +1984,10 @@ async def _prepare(cid: str, row: dict, inputs: object = None):
     matches. Raises ``ProposalError`` for a bad input (the entry stays pending)."""
     from . import ask_proposals
 
+    if canvas_only(row):
+        raise ask_proposals.ProposalError(
+            409, said("this change is saved on the canvas", "errorsHqCards.ops.onCanvas")
+        )
     pid = row["id"]
     op = CATALOG.get(row.get("op") or "")
     card = await asyncio.to_thread(_card_binding, cid, pid)
@@ -2214,6 +2229,8 @@ _DYNAMIC_CLASS = frozenset({"automation.run_now", "session.send", "session.adopt
 def card_only(row: dict, facts: dict | None = None) -> str:
     """Why this operation is always confirmed on its card even where its class acts (#2391), or
     "": a relay into a terminal session (HQ types into no terminal on its own, #1613 D17)."""
+    if canvas_only(row):
+        return CANVAS_ONLY
     basis = facts if facts is not None else row.get("facts")
     if row.get("op") == "mission.relay" and not (isinstance(basis, dict) and basis.get("api")):
         return "HQ types into an API session only; a terminal is always relayed on its card"

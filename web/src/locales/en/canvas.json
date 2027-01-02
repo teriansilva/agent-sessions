@@ -148,7 +148,7 @@
   "hq.movedSaved": "This playbook was saved again since HQ read it",
   "hq.movedFresh": "You already started a playbook here",
   "hq.useBody": "HQ’s version takes the place of what is on the canvas, with its changes marked. Undo brings yours back.",
-  "hq.againBody": "To keep yours and have HQ work from it, save it first, then ask HQ again.",
+  "hq.againBody": "To keep yours and have HQ work from it, go back and ask HQ again: it sees the canvas as it is.",
   "hq.use": "Use HQ’s version",
   "hq.again": "Ask HQ again",
   "hq.waits": "HQ’s change comes onto the canvas after that.",
@@ -161,5 +161,9 @@
   "hq.dismiss": "Close",
   "hq.undone": "HQ’s change is undone. Redo brings it back.",
   "hq.kept": "Kept. Save when you are ready.",
-  "hq.drafted": "HQ drafted this playbook"
+  "hq.drafted": "HQ drafted this playbook",
+  "hq.start": "start “{name}”",
+  "hq.starts": "What starts it",
+  "hq.outside": "HQ read other people’s text before it drew this. Look at it with that in mind.",
+  "hq.lostStart": "HQ also wanted to change what is no longer here: {names}."
 }

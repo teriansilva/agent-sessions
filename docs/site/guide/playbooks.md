@@ -118,10 +118,28 @@ Ask HQ for a playbook, or for a change to one you saved. Its card shows every fi
   - Nothing is saved until you choose **Save playbook**.
   - If you changed the playbook since HQ read it, the page asks first. **Use HQ's version** replaces
     yours on the canvas, and Undo brings yours back.
-  - HQ works from the saved playbook. Save first if it should build on your latest changes.
 - **Save as it is** saves HQ's version without opening it.
 
 After a save, the card says what your Library holds now.
+
+**HQ sees the canvas you have open.** While a playbook is open, a message to HQ carries it, with what
+you haven't saved: steps, details, files and starts. So you can say "check the docs before the review"
+and HQ works from exactly what you see. The line at the top of HQ says so, and your message notes it.
+
+- **Leave it out** keeps the canvas out of your messages until you choose **Let HQ see it** or open the
+  editor again. A canvas over 512 KiB stays out by itself, and the line says that.
+- Values of your stored secrets are taken out before HQ sees it. HQ can read such a canvas but not change it.
+- If you didn't change anything since your message, HQ's version goes straight onto the canvas.
+
+**HQ can also set up what starts it**: "run this every weekday at seven". It adds, changes or removes
+starts as part of the same change.
+
+- A change with starts, or one made from unsaved work, has no **Save as it is**. You look at it on the
+  canvas and save it there.
+- A new start is off until you turn it on. What HQ can't know, such as which webhook, says **Not
+  finished** until you fill it in.
+- If HQ read other people's text first, such as an issue or a tool's description, the card and the bar
+  say so.
 
 **Playbook details** holds the name, summary and README. **Workflow properties** names the workflow and
 defines its inputs. Select a step to open its **Properties**:

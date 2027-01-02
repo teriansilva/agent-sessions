@@ -152,6 +152,9 @@ CLASS_OF: dict[str, str] = {
     "playbook.create": "reversible",
     "playbook.duplicate": "reversible",
     "playbook.edit": "destructive",  # saves over the version it read
+    # A change for the canvas (#3047). HQ never runs it, whatever this class is set to
+    # (`ask_operations.canvas_only`): only the operator's Save there writes anything.
+    "playbook.draw": "starts",
     "skill.create": "reversible",
     "skill.import": "reversible",
     "skill.edit": "reversible",  # saves a new copy

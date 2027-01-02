@@ -147,5 +147,11 @@
   "follow.exhausted": "This conversation no longer follows sessions. Start a new conversation to follow more.",
   "error.startRetry": "Could not start a conversation — try again.",
   "composer.modelTitle": "HQ’s model: {model}. Open its settings",
-  "composer.placeholderHome": "Ask HQ, or tell it what to do"
+  "composer.placeholderHome": "Ask HQ, or tell it what to do",
+  "canvas.sees": "HQ sees this canvas, with what you haven’t saved",
+  "canvas.leaveOut": "Leave it out",
+  "canvas.leftOut": "HQ doesn’t see this canvas",
+  "canvas.include": "Let HQ see it",
+  "canvas.large": "This canvas is too large for a message, so HQ doesn’t see it",
+  "canvas.with": "Sent with the canvas of {name}"
 }

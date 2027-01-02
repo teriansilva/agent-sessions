@@ -137,5 +137,7 @@
   "canvas.asItIs": "So speichern",
   "canvas.saved": "Das ist in deiner Bibliothek gespeichert.",
   "canvas.moved": "Dieses Playbook wurde neu gespeichert, seit HQ es gelesen hat. Diese Karte kann es deshalb nicht überschreiben. Auf der Arbeitsfläche siehst du, was anders ist.",
-  "canvas.taken": "Es gibt schon ein Playbook mit der ID {id}. Zeige dieses auf der Arbeitsfläche, um es unter einer anderen ID zu speichern."
+  "canvas.taken": "Es gibt schon ein Playbook mit der ID {id}. Zeige dieses auf der Arbeitsfläche, um es unter einer anderen ID zu speichern.",
+  "canvas.drawn": "Ein neuer Start bleibt aus, bis du ihn einschaltest.",
+  "canvas.movedDrawn": "Dieses Playbook wurde erneut gespeichert, seit HQ es gelesen hat. Auf dem Canvas siehst du, was anders ist."
 }

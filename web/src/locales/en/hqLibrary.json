@@ -137,5 +137,7 @@
   "canvas.asItIs": "Save as it is",
   "canvas.saved": "This is saved in your Library.",
   "canvas.moved": "This playbook was saved again since HQ read it, so this card can’t save over it. On the canvas you see what differs.",
-  "canvas.taken": "There is already a playbook with the ID {id}. Show this one on the canvas to save it under another ID."
+  "canvas.taken": "There is already a playbook with the ID {id}. Show this one on the canvas to save it under another ID.",
+  "canvas.drawn": "A new start stays off until you turn it on.",
+  "canvas.movedDrawn": "This playbook was saved again since HQ read it. On the canvas you see what differs."
 }

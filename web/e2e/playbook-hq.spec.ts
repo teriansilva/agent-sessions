@@ -1,8 +1,11 @@
 /** A playbook card of HQ's on the canvas (#3047), in a real browser, desktop and phone. */
+import { createHash } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 import { PLAYBOOK_NEW_PATH, playbookEditPath } from "../src/lib/routes";
 import { NEXT, REV, setup } from "./playbookEditor";
 import { noSidewaysScroll } from "./askOperationShell";
+import { openAsk } from "./askSidebar";
+import { mockAskConversations } from "./askStream";
 import { TOUCH_FLOOR } from "./touchTarget";
 
 const CARD = "c".repeat(32);
@@ -238,4 +241,59 @@ test("a new playbook: a taken ID is said, and a save whose answer was lost is fo
   await expect(page.getByText("Playbook saved.")).toBeVisible();
   await expect(bar(page)).toHaveCount(0);
   expect(posts[0].files["template/asset.bin"]).toEqual({ base64: "AP+A/w==" });
+});
+
+test("a message carries this canvas, and HQ's change of it comes on without a choice", async ({ page }) => {
+  await setup(page);
+  await page.route("**/api/config", (r) =>
+    r.fulfill({
+      json: { csrf: "x", auth_mode: "none", username: null, terminal_backend: "ws", pulse: { configured: true }, new_session_engines: ["claude"], onboarded: true },
+    }),
+  );
+  await mockAskConversations(page, []);
+  const sent: (string | undefined)[] = [];
+  await page.route("**/api/ask/conversations/*/message/stream", (r) => {
+    sent.push((r.request().postDataJSON() as { canvas?: string }).canvas);
+    return r.fallback();
+  });
+  await page.goto(playbookEditPath("team-flow"));
+  await (await readme(page)).fill("Mine, not saved");
+  const panel = await openAsk(page);
+  const sees = panel.getByTestId("ask-canvas");
+  await expect(sees).toContainText("HQ sees this canvas, with what you haven’t saved");
+  const out = sees.getByRole("button", { name: "Leave it out" });
+  expect((await out.boundingBox())!.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
+  await noSidewaysScroll(page);
+  const say = async (text: string) => {
+    const before = sent.length;
+    await panel.getByTestId("composer-input").fill(text);
+    await panel.getByTestId("composer-send").click();
+    await expect.poll(() => sent.length).toBe(before + 1);
+  };
+  await say("check the docs first");
+  const canvas = JSON.parse(sent[0]!) as { id: string; revision: string; files: Record<string, unknown>; starts: unknown[] };
+  expect(canvas).toMatchObject({ id: "team-flow", revision: REV, starts: [] });
+  expect(canvas.files["README.md"]).toBe("Mine, not saved");
+
+  // The change was made from exactly this canvas.
+  const mine = { ...files, "README.md": "Mine, not saved" };
+  const digest = createHash("sha256").update(sent[0]!).digest("hex");
+  const server = await hq(page, draft({ files: mine, readme: "Mine, not saved", canvas: digest, starts: [], outside: true }));
+  await show(page);
+  await expect(bar(page)).toContainText("HQ changed 2 things here");
+  await expect(bar(page)).toContainText("HQ read other people’s text before it drew this.");
+  await expect(page.getByTestId("hq-moved-on")).toHaveCount(0);
+
+  // One made from another canvas is a choice, at the same saved version.
+  await press(page, "Undo all");
+  server.body = draft({ files: mine, readme: "Mine, not saved", canvas: "0".repeat(64) });
+  await show(page);
+  await expect(page.getByTestId("hq-moved-on")).toBeVisible();
+  await page.getByRole("button", { name: "Back to the canvas" }).click();
+
+  if (!(await panel.isVisible())) await openAsk(page);
+  await out.click();
+  await expect(sees).toContainText("HQ doesn’t see this canvas");
+  await say("and now?");
+  expect(sent[1]).toBeUndefined();
 });

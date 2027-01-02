@@ -147,5 +147,11 @@
   "follow.exhausted": "Diese Unterhaltung folgt keinen Sitzungen mehr. Starte eine neue Unterhaltung, um weiteren zu folgen.",
   "error.startRetry": "Unterhaltung konnte nicht gestartet werden – versuch es erneut.",
   "composer.modelTitle": "HQs Modell: {model}. Einstellungen öffnen",
-  "composer.placeholderHome": "Frag HQ oder sag, was zu tun ist"
+  "composer.placeholderHome": "Frag HQ oder sag, was zu tun ist",
+  "canvas.sees": "HQ sieht diesen Canvas, auch was du nicht gespeichert hast",
+  "canvas.leaveOut": "Weglassen",
+  "canvas.leftOut": "HQ sieht diesen Canvas nicht",
+  "canvas.include": "HQ zeigen",
+  "canvas.large": "Dieser Canvas ist zu groß für eine Nachricht, HQ sieht ihn also nicht",
+  "canvas.with": "Mit dem Canvas von {name} gesendet"
 }

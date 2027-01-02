@@ -135,10 +135,16 @@ export function StartWords({ start }: { start: StartView }) {
               ? t("canvas.mark.on")
               : t("canvas.mark.off")}
         </span>
-        {mark && (
-          <span className={styles.chip} data-mark={mark}>
-            {mark === "new" ? t("canvas.mark.new") : t("canvas.mark.changed")}
+        {start.hq ? (
+          <span className={styles.chip} data-mark={start.hq}>
+            {hqMarkWord(t, start.hq)}
           </span>
+        ) : (
+          mark && (
+            <span className={styles.chip} data-mark={mark}>
+              {mark === "new" ? t("canvas.mark.new") : t("canvas.mark.changed")}
+            </span>
+          )
         )}
         {start.problem ? (
           <span className={styles.chip} data-problem>

@@ -92,6 +92,9 @@ export const TOOL_LABELS: Record<string, { readonly label: string; noun?: string
   list_automations: { label: "hqSteps.tool.listAutomations", noun: "hqSteps.noun.automation" },
   automation_detail: { label: "hqSteps.tool.automationDetail" },
   list_secrets: { label: "hqSteps.tool.listSecrets", noun: "hqSteps.noun.secret" },
+  // #3047: the playbook open on the canvas, and what a flow can be built from.
+  flow_on_canvas: { label: "hqSteps.tool.flowOnCanvas" },
+  flow_parts: { label: "hqSteps.tool.flowParts", noun: "hqSteps.noun.part" },
   propose_library: { label: "hqSteps.tool.proposeLibrary" },
   propose_secret: { label: "hqSteps.tool.proposeSecret" },
   // #2163: project MCP servers.

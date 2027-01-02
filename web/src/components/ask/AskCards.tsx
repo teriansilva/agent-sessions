@@ -1382,7 +1382,7 @@ export function OperationCard({
         {p.state === "pending" ? (
           <FilesNote files={p.files} note={t("hqCards.files.noteMessage")} />
         ) : null}
-        {p.state === "pending" ? (
+        {p.state === "pending" && p.op !== "playbook.draw" ? (
           <AsksFirst reason={p.reason} testId="ask-operation-asks-first" />
         ) : null}
         {p.team ? (
@@ -1419,7 +1419,7 @@ export function OperationCard({
             stale={p.state === "stale"}
           />
         ) : null}
-        {canvas && p.state === "pending" ? <CanvasNote canvas={canvas} /> : null}
+        {canvas && p.state === "pending" ? <CanvasNote canvas={canvas} drawn={p.op === "playbook.draw"} /> : null}
         {Object.hasOwn(SPECIALIST_NOTE, p.op) && (p.state === "pending" || p.state === "deciding") ? (
           <div className={c.quiet} role="note" data-testid="ask-specialist-note">
             {SPECIALIST_NOTE[p.op]}
@@ -1580,7 +1580,7 @@ export function OperationCard({
               {t("hqLibrary.canvas.show")}
             </Link>
           ) : null}
-          {canvas && canvas.state !== "open" ? null : (
+          {p.op === "playbook.draw" || (canvas && canvas.state !== "open") ? null : (
           <button
             type="button"
             className={canvas ? c.ghost : danger ? c.ctaDanger : c.cta}

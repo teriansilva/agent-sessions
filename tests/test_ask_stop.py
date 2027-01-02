@@ -454,9 +454,9 @@ def test_a_long_turn_drops_old_results_on_the_wire_and_still_answers(app, ai, mo
         return {"text": "w" * 3_000, "part": next(parts)}, {"length": 3_000}
 
     tool(monkeypatch, "look", "read", big)
-    # Room for the system prompt, the question and the newest whole result (17,000 since the logins
-    # paragraph, #2961; the prompt grew before with #1938, #2251, #2145 and #2849).
-    budget = len(json.dumps(ask_orchestrator.tool_specs())) + 17_000
+    # Room for the system prompt, the question and the newest whole result (17,100 since the canvas
+    # sentence, #3047; the prompt grew before with #1938, #2251, #2145, #2849 and #2961).
+    budget = len(json.dumps(ask_orchestrator.tool_specs())) + 17_100
     monkeypatch.setattr(ask_orchestrator, "REQUEST_BUDGET_CHARS", budget)
     script = ai(*[call("look", cid=f"r{i}") for i in range(30)], answer("all read"))
     turn = app.ask(app.new(), "read them all").json()["turn"]

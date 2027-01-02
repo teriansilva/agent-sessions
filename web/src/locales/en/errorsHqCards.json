@@ -13,6 +13,7 @@
   "decide.sessionStarting": "another session from this conversation is still starting — try again shortly",
   "decide.stopOnlyCommand": "only a running command takes '{'\"decision\": \"stop\"'}'",
   "ops.cardAnswered": "this card was already answered",
+  "ops.onCanvas": "this change is saved on the canvas",
   "ops.chooseFirst": "choose a {input} on the card first",
   "ops.contentChanged": "this card's content changed after it was proposed",
   "ops.contentGone": "this card's content is no longer kept",

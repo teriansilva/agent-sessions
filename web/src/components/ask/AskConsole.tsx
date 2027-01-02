@@ -134,6 +134,8 @@ import { mapBatch, matchRoute, matchSeed } from "./askMatches";
 import a from "./AskConsole.module.css";
 import type { AskStep } from "./askStep";
 import { ConfirmDialog } from "../templates/ConfirmDialog";
+import { CanvasBar } from "./CanvasBar";
+import { canvasForMessage } from "./hqCanvas";
 import { AskSwitcher } from "./AskSwitcher";
 import {
   conversationRemoved,
@@ -229,6 +231,8 @@ export interface AskTurn {
   at: number | null;
   /** Files shared with the question (#1707). */
   attachments: AskAttachment[];
+  /** The playbook whose canvas it carried (#3047). */
+  canvas?: string;
   /** What the turn asked this screen to show (#2102): the stored requests, plus a live one the
    *  moment its event arrives. Rendered as lines; never executed from here. */
   shows: ScreenShow[];
@@ -332,6 +336,7 @@ function fromServer(t: AskConversationTurn): AskTurn {
     at: typeof t.asked_at === "number" ? t.asked_at : null,
     contact: t.contact ?? "off",
     attachments: t.attachments ?? [],
+    canvas: t.canvas?.name,
     shows: (t.shows ?? []).map(showOf).filter((s): s is ScreenShow => s !== null),
     continuation: t.via === "card",
     from: messengerOf(t.via),
@@ -1101,6 +1106,9 @@ export function AskConsole({
       };
       if ((!q && !atts.length) || busy || !configured) return refuse();
       const turnId = newTurnId();
+      // Taken now: what the operator sees while they send (#3047). A handed-over message is not
+      // about the page it happens to be sent from.
+      const canvas = mission ? null : canvasForMessage();
       gen.current++; // a read already in flight must not land over this turn
       const ctl = new AbortController();
       inflight.current = ctl;
@@ -1122,6 +1130,7 @@ export function AskConsole({
         at: null,
         contact: contactRef.current,
         attachments: atts,
+        canvas: canvas?.name,
         shows: [],
       };
       setTurns((prev) => [...prev, optimistic]);
@@ -1175,6 +1184,7 @@ export function AskConsole({
             ...(atts.length ? { attachments: atts.map((x) => x.id) } : {}),
             ...(mission ? { mission } : {}),
             ...(suggestions.length ? { suggestions } : {}),
+            ...(canvas ? { canvas: canvas.text } : {}),
           },
           (ev) => {
             if (ev.type === "screen") {
@@ -1316,6 +1326,7 @@ export function AskConsole({
       if ((!q && !atts.length) || !configured || id === null)
         return { outcome: "refused", conv: id };
       const turnId = newTurnId();
+      const canvas = canvasForMessage();
       const optimistic: AskTurn = {
         id: turnId,
         question: q,
@@ -1332,6 +1343,7 @@ export function AskConsole({
         at: null,
         contact: contactRef.current,
         attachments: atts,
+        canvas: canvas?.name,
         shows: [],
         queue: "queued",
         settledAt: null,
@@ -1347,6 +1359,7 @@ export function AskConsole({
             contact: optimistic.contact,
             ...(atts.length ? { attachments: atts.map((x) => x.id) } : {}),
             ...(suggestions.length ? { suggestions } : {}),
+            ...(canvas ? { canvas: canvas.text } : {}),
           },
           (ev) => {
             // The slot was free after all and it runs at once: its progress is its own.
@@ -2174,6 +2187,7 @@ export function AskConsole({
           has something to act on — this one's running turn, queue and question are already in
           the thread below. On HQ's page the strip heads the conversation list instead. */}
       {chrome === "sidebar" && visible ? <HqTasksStrip host="sidebar" exceptCid={cid} /> : null}
+      <CanvasBar />
       {confirmDelete ? (
         <ConfirmDialog
           tag={t("hqConsole.delete.tag")}
@@ -2283,6 +2297,11 @@ export function AskConsole({
                       attachments={turn.attachments}
                       expanded={turn.pending || turn.live === true}
                     />
+                    {turn.canvas ? (
+                      <div className={a.sentCanvas} data-testid="ask-sent-canvas">
+                        {t("hqConsole.canvas.with", { name: turn.canvas })}
+                      </div>
+                    ) : null}
                   </article>
                 )}
                 {turn.queue ? (

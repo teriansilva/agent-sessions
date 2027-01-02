@@ -13,6 +13,7 @@ import {
 import type { AutomationChange, FlowStart, FlowStarts, StartProject } from "../../types/flowChanges";
 import type { PluginAction } from "../../types/automations";
 import type { FlowNode, FlowNodes } from "../../types/flowNodes";
+import type { HqMark, HqMarks } from "../playbooks/hqChanges";
 
 export type StartEdit =
   | { op: "create"; flow: string; form: EditorForm }
@@ -30,6 +31,8 @@ export interface StartView {
   /** Null for one that is not saved yet. */
   saved: FlowStart | null;
   mark: "new" | "changed" | null;
+  /** HQ made that change, and it is not kept yet (#3047). */
+  hq?: HqMark;
   /** What it still needs, or null. */
   problem: string | null;
   /** It is on and its project has another version of the steps. */
@@ -54,6 +57,7 @@ export function startsOf(
   edits: StartEdits,
   flow: string,
   parts: FlowNodes | null,
+  hq?: HqMarks,
 ): StartView[] {
   const project = (id: string) => read?.projects.find((p) => p.id === id);
   const view = (ref: string, saved: FlowStart | null, edit?: StartEdit): StartView | null => {
@@ -68,6 +72,7 @@ export function startsOf(
       saved,
       mark: edit ? (edit.op === "create" ? "new" : "changed") : null,
       problem: form ? (formProblems(form)[0] ?? null) : null,
+      hq: edit && hq?.[ref],
       waits: !!saved?.enabled && project(saved.project_id)?.ready === false,
     };
   };

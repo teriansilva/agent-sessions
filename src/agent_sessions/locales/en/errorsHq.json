@@ -67,5 +67,8 @@
   "upload.oneFile": "only one file per request",
   "upload.secretFlag": "secret is 1 or 0",
   "upload.tooLarge": "that upload is larger than the limit",
-  "upload.unreadable": "the upload could not be read"
+  "upload.unreadable": "the upload could not be read",
+  "canvas.unreadable": "the canvas can't be read as it is; leave it out of the message",
+  "canvas.tooLarge": "this canvas is larger than {kib} KiB; leave it out of the message",
+  "canvas.notKept": "the canvas could not be kept — nothing was sent"
 }
