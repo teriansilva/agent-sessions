@@ -144,6 +144,7 @@ def vocabulary() -> dict:
                 },
             }
             for kind, args in missions.PROBE_ARG_SCHEMA.items()
+            if kind in schema.AUTHOR_PROBES
         },
         "limits": {
             "flows": schema.MAX_FLOWS,
@@ -155,5 +156,11 @@ def vocabulary() -> dict:
             "distinct": schema.MAX_DISTINCT_FROM,
             "rework_min": schema.REWORK_ROUNDS_MIN,
             "rework_max": schema.REWORK_ROUNDS_MAX,
+            "gives": schema.MAX_GIVES,
+            "takes": schema.MAX_TAKES,
+            "value_about": schema.VALUE_ABOUT_MAX,
+            "value_choices": schema.VALUE_CHOICES_MAX,
+            "value_choice": schema.VALUE_CHOICE_MAX,
         },
+        "value_types": list(schema.VALUE_TYPES),
     }

@@ -19,7 +19,12 @@ mission's roster now. A session detached from the mission, a mission archived, o
 retired by a relaunch of the same session can add nothing.
 
 **Separate from the secrets and HQ brokers on every axis**: its own table, socket, digest label
-and verb (``add``). Nothing it accepts can act: an item is something the operator reviews.
+and verbs. Nothing it accepts can act: an item is something the operator reviews.
+
+**What a step hands over rides the same capability (#3054)**: each step runs in a session of its
+own, so the launch already names the step and its round, and the agent names neither. Two more
+verbs: ``values`` says what this launch's step hands over (its tool's schema), ``hand_over`` gives
+it to the one judge, `mission_values.accept`.
 """
 
 from __future__ import annotations
@@ -36,7 +41,7 @@ import sqlite3
 import time
 from pathlib import Path
 
-from . import mission_shelf, missions, template_secrets
+from . import mission_shelf, mission_values, missions, template_secrets
 
 log = logging.getLogger(__name__)
 
@@ -299,7 +304,7 @@ def handle(token: object, op: object, item: object = None) -> dict:
     try:
         if not isinstance(token, str) or not token or len(token) > 256:
             raise Refused("unknown_capability")
-        if op != "add":
+        if op not in ("add", "values", "hand_over"):
             raise Refused("bad_request")
         try:
             digest = template_secrets.keyed_digest(_CAPABILITY_LABEL, token)
@@ -323,6 +328,12 @@ def handle(token: object, op: object, item: object = None) -> dict:
             raise Refused("store_unavailable")
         if not held:
             raise Refused("unknown_capability")
+        who = {"session_key": cap["session_key"], "phys_key": cap["phys_key"]}
+        if op == "values":
+            return {"ok": True, "gives": mission_values.declared_for(cap["mission_id"], **who)}
+        if op == "hand_over":
+            got = mission_values.accept(cap["mission_id"], item, cap_id=cap["id"], **who)
+            return {"ok": True, **got, "mission": cap["mission_id"]}
         out = mission_shelf.deliver(
             cap["mission_id"],
             item,
@@ -334,6 +345,8 @@ def handle(token: object, op: object, item: object = None) -> dict:
         return {"ok": False, "error": r.code}
     except mission_shelf.ShelfRefused as r:
         return {"ok": False, "error": r.code}
+    except mission_values.ValuesRefused as r:
+        return {"ok": False, "error": r.code, "refused": r.refused}
     except Exception:  # noqa: BLE001 — an agent never sees a traceback
         log.warning("shelf broker: a request failed", exc_info=True)
         return {"ok": False, "error": "store_unavailable"}
@@ -372,12 +385,16 @@ async def _client(reader, writer) -> None:
                 reply = await asyncio.to_thread(
                     handle, req.get("token"), req.get("op"), req.get("item")
                 )
+        done = (reply.pop("mission"), reply["step"]) if "mission" in reply else None
         with contextlib.suppress(ConnectionError):
             writer.write(json.dumps(reply).encode() + b"\n")
             await writer.drain()
     finally:
         with contextlib.suppress(Exception):
             writer.close()
+    if done is not None and reply.get("complete"):
+        # After the answer: the agent never waits for its step's check to be read.
+        await asyncio.to_thread(mission_values.settle, *done)
 
 
 async def serve() -> None:

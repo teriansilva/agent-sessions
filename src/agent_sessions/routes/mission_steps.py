@@ -1,6 +1,7 @@
 """The steps of a mission's plan, one API session per agent step (#1581 S1, #1613 D15).
 
 * ``GET  /api/missions/{id}/steps``                       — each step, its runs, can it start now
+* ``GET  /api/missions/{id}/steps/{step}/values``        — what a round got and handed over (#3054)
 * ``POST /api/missions/{id}/steps/{step}/start``          — ``{revision, expect_cwd, alternate?}``
 * ``POST /api/missions/{id}/steps/{step}/stop``           — ``{episode}``
 * ``POST /api/missions/{id}/steps/{step}/hold``           — ``{hold}`` (#1951 slice B)
@@ -21,7 +22,7 @@ import json
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from .. import error_text, mission_steps, missions, view_text
+from .. import error_text, mission_steps, mission_values, missions, view_text
 from ..error_text import said
 
 NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
@@ -107,6 +108,23 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             # A read: no reconcile here (it stops sessions). The supervisor's pass and every start
             # reconcile; this shows the store as it is.
             return _json(await missions.run_admitted(lambda: mission_steps.view_sync(mission_id)))
+        except missions.MissionError as e:
+            return _fail(e)
+
+    @app.get("/api/missions/{mission_id}/steps/{step_id}/values")
+    async def mission_step_values(
+        mission_id: str, step_id: str, episode: str = "", _user: str = Depends(logged_in)
+    ) -> JSONResponse:
+        """One step's values, stored secrets removed: the only read that carries any (#3054)."""
+        try:
+            n = None
+            if episode:
+                if not (episode.isascii() and episode.isdigit() and len(episode) <= 6):
+                    _int(None, "episode")
+                n = _int(int(episode), "episode")
+            return _json(
+                await missions.run_admitted(lambda: mission_values.read(mission_id, step_id, n))
+            )
         except missions.MissionError as e:
             return _fail(e)
 

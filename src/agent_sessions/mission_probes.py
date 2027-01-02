@@ -65,6 +65,8 @@ MECHANICAL: frozenset[str] = frozenset(
         "forge_run",
         "http_status",
         "http_revision",
+        # Did the step hand its values over (#3054)? Read from the mission's own store.
+        missions.STEP_OUTPUT_PROBE,
     }
 )
 
@@ -410,6 +412,11 @@ class Target:
 
 def resolve_target(mission: dict, obj: dict) -> Target:
     """Read every input a probe's destination depends on, once. Never raises."""
+    if str(obj.get("probe") or "") == missions.STEP_OUTPUT_PROBE:
+        # It asks the store about its own step: no checkout, branch or forge decides where.
+        none = mission_forge.none("")
+        step = str(obj.get("plan_step") or "")
+        return Target(missions.STEP_OUTPUT_PROBE, "{}", none, "", "", step, "", "", "")
     mission = objective_view(mission, obj)
     args = obj.get("probe_args") if isinstance(obj.get("probe_args"), dict) else {}
     cwd = str(mission.get("cwd") or "")
@@ -476,6 +483,13 @@ def probe_one(mission: dict, obj: dict, *, target: Target | None = None) -> Fact
     kind = str(obj.get("probe") or "")
     if kind not in MECHANICAL:
         return Fact.unknown(f"{kind} is not a probe the server can run")
+    if kind == missions.STEP_OUTPUT_PROBE:
+        from . import mission_values
+
+        got = mission_values.check(str(mission["id"]), str(obj.get("plan_step") or ""))
+        if got is None:
+            return Fact.unknown("the handed-over values could not be read")
+        return Fact.seen(got[0], got[1])
     args = obj.get("probe_args") if isinstance(obj.get("probe_args"), dict) else {}
     tgt = target if target is not None else resolve_target(mission, obj)
     # The row's OWN project's checkout (#1797 S2a) — taken from the BOUND target, never looked up

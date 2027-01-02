@@ -76,7 +76,7 @@ FIRST_PARTY_TOOLS: dict[str, list[str]] = {
     SKILLS_SERVER_NAME: ["skill_read", "skills_list"],
     SECRETS_SERVER_NAME: ["secret_list", "secret_path"],
     HQ_SERVER_NAME: ["hq_report"],
-    SHELF_SERVER_NAME: ["shelf_add"],
+    SHELF_SERVER_NAME: ["hand_over", "shelf_add"],
     ARTIFACTS_SERVER_NAME: [
         "artifact_list",
         "artifact_publish",
@@ -90,13 +90,19 @@ FIRST_PARTY_TOOLS: dict[str, list[str]] = {
 #: (operator, 2026-12-20: "the battlelab tools should always work"). A CLOSED list of named tools,
 #: never a server-wide selector (Hermes on #2797): each is already confined by its own broker and
 #: per-launch capability. ``artifact_share_public`` is left out on purpose: it makes a link anyone
-#: can open, so it still asks. A project MCP server can't take one of these server names
-#: (`mcp_registry` reserves the ``battlelab_`` prefix).
+#: can open, so it still asks. ``hand_over`` (#3054) is left out until the operator has approved it
+#: in their own comment there; until then a step asks before it hands its values over. A project
+#: MCP server can't take one of these server names (`mcp_registry` reserves the ``battlelab_``
+#: prefix).
 AUTO_ALLOWED_TOOLS: tuple[tuple[str, str], ...] = tuple(
     (server, tool)
     for server, tools in FIRST_PARTY_TOOLS.items()
     for tool in tools
-    if (server, tool) != (ARTIFACTS_SERVER_NAME, "artifact_share_public")
+    if (server, tool)
+    not in {
+        (ARTIFACTS_SERVER_NAME, "artifact_share_public"),
+        (SHELF_SERVER_NAME, "hand_over"),
+    }
 )
 
 

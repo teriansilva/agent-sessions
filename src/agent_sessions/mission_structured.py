@@ -61,6 +61,11 @@ NOT_MISSION_READY = "this agent's API client can't run missions yet"
 CONSOLE_REFUSED = "only a mission-ready API client can hold a mission role"
 
 
+#: A step's brief, in bytes: today's seed cap, plus the values it gets (`mission_values.
+#: SECTION_MAX`, 32 KiB) and the list of those it must hand over (`schema.MAX_GIVES`).
+STEP_BRIEF_MAX = 64 * 1024
+
+
 def ids(plan_id: str) -> tuple[str, str]:
     """``(session_id, brief_turn_id)`` for one dispatch attempt."""
     if not isinstance(plan_id, str) or not plan_id:
@@ -213,7 +218,9 @@ async def dispatch(
             "this dispatch has no plan id, so nothing was started"
         )
     try:
-        text = handoff.sanitize_seed(brief)
+        # A step's brief holds what it was handed and must hand over (#3054), each bounded where it
+        # is written; it goes into a turn, never through a terminal paste.
+        text = handoff.sanitize_seed(brief, cap=STEP_BRIEF_MAX if step is not None else None)
     except handoff.HandoffError as exc:
         raise headless_dispatch.DispatchError(str(exc.detail)) from None
     session_id, brief_id = ids(plan_id)

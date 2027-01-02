@@ -933,7 +933,7 @@ def register(
                 # kind added to the schema gains its fields here without a client change. The
                 # names are the schema's; the VALIDATION stays entirely server-side.
                 "mission_probes": {
-                    "kinds": sorted(missions.PROBE_KINDS),
+                    "kinds": sorted(missions.PROBE_KINDS - missions.INTERNAL_PROBES),
                     "non_gating": sorted(missions.NON_GATING_PROBES),
                     "args": {
                         kind: {
@@ -946,6 +946,7 @@ def register(
                             ),
                         }
                         for kind, spec in missions.PROBE_ARG_SCHEMA.items()
+                        if kind not in missions.INTERNAL_PROBES
                     },
                     # …and the JSON TYPE of each one. Without it the editor can only ever send
                     # strings, and `http_status.expect_status` — which strictly requires an
@@ -957,6 +958,7 @@ def register(
                             n: t for n, t in types.items() if n not in missions.SERVER_BOUND_ARGS
                         }
                         for kind, types in missions.PROBE_ARG_TYPES.items()
+                        if kind not in missions.INTERNAL_PROBES
                     },
                     # …and WHICH CHECKED FACTS a direction may name, per probe (#983 P2): the one
                     # placeholder table the renderer and the save validation use, so the editor's

@@ -964,10 +964,11 @@ def _template(tree: Tree, tid: str, rel: str, variables: dict) -> dict:
 # --- flows ---------------------------------------------------------------------------------------
 
 
-def _item_key(r: _Reader) -> str:
+def _item_key(r: _Reader, *, format: int) -> str:
     key = r.str("key", pattern=schema.ITEM_KEY_RE, max_len=schema.ITEM_KEY_MAX)
     if (
-        key.startswith(schema.ITEM_KEY_RESERVED_PREFIXES)
+        (format >= schema.VALUES_FORMAT and key.startswith(schema.GIVES_KEY_PREFIX))
+        or key.startswith(schema.ITEM_KEY_RESERVED_PREFIXES)
         or key in schema.ITEM_KEY_RESERVED
         or schema.ITEM_KEY_FORBIDDEN_SUBSTRING in key
     ):
@@ -1067,7 +1068,7 @@ def _step(sr: _Reader, *, format: int, variables: dict) -> dict:
         step["prompts"] = prompts
     for ir in _records(sr, "checklist", max_items=schema.MAX_ITEMS_PER_STEP):
         probe = missions.canonical_probe(ir.raw("probe"))
-        if not isinstance(probe, str) or probe not in missions.PROBE_KINDS:
+        if not isinstance(probe, str) or probe not in schema.AUTHOR_PROBES:
             raise _fail(
                 ir._f("probe"),
                 said(
@@ -1082,7 +1083,7 @@ def _step(sr: _Reader, *, format: int, variables: dict) -> dict:
                 ir._f("probe_args"), said("must be a table", "errorsPlaybookFormat.validate.table")
             )
         item = {
-            "key": _item_key(ir),
+            "key": _item_key(ir, format=format),
             "title": ir.str("title", max_len=schema.ITEM_TITLE_MAX),
             "probe": probe,
             "required": ir.bool("required", True),
@@ -1166,8 +1167,156 @@ def _step(sr: _Reader, *, format: int, variables: dict) -> dict:
         kr.done()
         step["skills"].append(skill)
     step["_where"] = sr.where
+    if format >= schema.VALUES_FORMAT:
+        _values(sr, step)
     sr.done()
     return step
+
+
+def _values(sr: _Reader, step: dict) -> None:
+    """What the step hands over and gets (format 6, #3054), plus the one check it gets for handing
+    something over. An earlier format has neither key, so its normalized form (and every digest
+    over it) is byte for byte what it was."""
+    gives: list[dict] = []
+    for gr in _records(sr, "gives", max_items=schema.MAX_GIVES):
+        name = gr.str("name", pattern=schema.VALUE_NAME_RE)
+        if name in schema.SLOT_TYPES:
+            raise _fail(
+                gr._f("name"),
+                said(
+                    f"{name!r} is the name of a fact the server checks itself; choose another",
+                    "errorsPlaybookFormat.validate.valueNameReserved",
+                    name=repr(name),
+                ),
+            )
+        if any(g["name"] == name for g in gives):
+            raise _fail(
+                gr._f("name"),
+                said(
+                    f"this step already hands over {name!r}",
+                    "errorsPlaybookFormat.validate.valueNameTwice",
+                    name=repr(name),
+                ),
+            )
+        typ = gr.str("type", "text", one_of=frozenset(schema.VALUE_TYPES))
+        choices = gr.raw("choices", [])
+        if typ == "choice":
+            if (
+                not isinstance(choices, list)
+                or not schema.VALUE_CHOICES_MIN <= len(choices) <= schema.VALUE_CHOICES_MAX
+                or any(
+                    not isinstance(c, str)
+                    or not c.strip()
+                    or c != c.strip()
+                    or len(c) > schema.VALUE_CHOICE_MAX
+                    or not c.isprintable()
+                    for c in choices
+                )
+                or len(set(choices)) != len(choices)
+            ):
+                raise _fail(
+                    gr._f("choices"),
+                    said(
+                        f"must be {schema.VALUE_CHOICES_MIN} to {schema.VALUE_CHOICES_MAX} "
+                        "different one-line entries of at most "
+                        f"{schema.VALUE_CHOICE_MAX} characters",
+                        "errorsPlaybookFormat.validate.valueChoices",
+                        lo=str(schema.VALUE_CHOICES_MIN),
+                        hi=str(schema.VALUE_CHOICES_MAX),
+                        max=str(schema.VALUE_CHOICE_MAX),
+                    ),
+                )
+        elif gr.has("choices"):
+            raise _fail(
+                gr._f("choices"),
+                said(
+                    "only a value of type choice has choices",
+                    "errorsPlaybookFormat.validate.valueChoicesOnly",
+                ),
+            )
+        about = gr.str("about", "", max_len=schema.VALUE_ABOUT_MAX)
+        if about and not about.isprintable():
+            raise _fail(
+                gr._f("about"),
+                said("must be one line of text", "errorsPlaybookFormat.validate.valueAbout"),
+            )
+        # Shown to the agent and the operator as it stands: nothing in it is ever filled in.
+        for text, key in [(about, "about"), *((c, "choices") for c in choices)]:
+            _text_tokens(text, gr._f(key), {})
+        gives.append(
+            {
+                "name": name,
+                "type": typ,
+                "about": about,
+                "optional": gr.bool("optional", False),
+                "choices": list(choices) if typ == "choice" else [],
+            }
+        )
+        gr.done()
+    if gives and step["actor"]["kind"] != schema.ACTOR_AGENT:
+        raise _fail(
+            sr._f("gives"),
+            said(
+                "only an agent step hands values over",
+                "errorsPlaybookFormat.validate.valuesAgentOnly",
+            ),
+        )
+    takes: list[dict] = []
+    for tr in _records(sr, "takes", max_items=schema.MAX_TAKES):
+        ref = tr.str("from", pattern=schema.VALUE_REF_RE, max_len=65)
+        alias = tr.str("as", ref.partition(".")[2], pattern=schema.VALUE_NAME_RE)
+        tr.done()
+        if any(t["from"] == ref for t in takes):
+            raise _fail(
+                tr._f("from"),
+                said(
+                    f"this step already gets {ref!r}",
+                    "errorsPlaybookFormat.validate.takesTwice",
+                    ref=repr(ref),
+                ),
+            )
+        if any(t["as"] == alias for t in takes):
+            raise _fail(
+                tr._f("as"),
+                said(
+                    f"this step already gets a value called {alias!r}; give this one another name "
+                    "with `as`",
+                    "errorsPlaybookFormat.validate.takesNameTwice",
+                    name=repr(alias),
+                ),
+            )
+        takes.append({"from": ref, "as": alias})
+    if takes and step["actor"]["kind"] != schema.ACTOR_AGENT:
+        raise _fail(
+            sr._f("takes"),
+            said(
+                "only an agent step gets values",
+                "errorsPlaybookFormat.validate.valuesTakesAgentOnly",
+            ),
+        )
+    step["gives"], step["takes"] = gives, takes
+    if gives:
+        step["checklist"].append(
+            {
+                "key": schema.gives_key(step["id"]),
+                "title": _gives_title(gives),
+                "probe": schema.GIVES_PROBE,
+                "required": True,
+                "probe_args": {},
+                "_where": sr._f("gives"),
+            }
+        )
+
+
+def _gives_title(gives: list[dict]) -> str:
+    """The minted check's title. The names are the author's, in a closed alphabet; eight of 32
+    characters would pass `ITEM_TITLE_MAX`, so the tail is counted rather than cut mid-name."""
+    names = [g["name"] for g in gives]
+    text = "Handed over: " + ", ".join(names)
+    while len(text) > schema.ITEM_TITLE_MAX:
+        names.pop()
+        text = f"Handed over: {', '.join(names)} and {len(gives) - len(names)} more"
+    return text
 
 
 def is_note(step: dict) -> bool:
@@ -1328,6 +1477,46 @@ def _check_arg(
         raise _fail(where, error_text.of(e)) from None
 
 
+def _check_take(
+    take: dict, where: str, sid: str, steps: dict[str, dict], ancestors: set[str]
+) -> None:
+    """A value is taken only from a step that is over before this one starts, and only when that
+    step declares it: one it hands over, or one of the facts it exposes in `outputs`."""
+    producer_id, _, name = take["from"].partition(".")
+    producer = steps.get(producer_id)
+    if producer is None:
+        raise _fail(
+            where,
+            said(
+                f"references an unknown step {producer_id!r}",
+                "errorsPlaybookFormat.validate.referencesUnknownStep",
+                producerId=repr(producer_id),
+            ),
+        )
+    if producer_id not in ancestors:
+        raise _fail(
+            where,
+            said(
+                f"step {producer_id!r} is not an ancestor of {sid!r}",
+                "errorsPlaybookFormat.validate.stepAncestor",
+                producerId=repr(producer_id),
+                id=repr(sid),
+            ),
+        )
+    if name not in producer["outputs"] and all(
+        g["name"] != name for g in producer.get("gives") or []
+    ):
+        raise _fail(
+            where,
+            said(
+                f"step {producer_id!r} does not hand over {name!r}",
+                "errorsPlaybookFormat.validate.stepDoesNotGive",
+                producerId=repr(producer_id),
+                name=repr(name),
+            ),
+        )
+
+
 def _check_graph(
     steps: dict[str, dict], variables: dict[str, dict], targets: dict[str, str]
 ) -> None:
@@ -1457,6 +1646,8 @@ def _check_graph(
             _text_tokens(s["actor"]["label"], f"{where}.actor.label", variables)
         for item in s["checklist"]:
             _text_tokens(item["title"], f"{item['_where']}.title", variables)
+        for i, take in enumerate(s.get("takes") or []):
+            _check_take(take, f"{where}.takes[{i}].from", sid, steps, ancestors[sid])
         for item in s["checklist"]:
             spec = missions.PROBE_ARG_SCHEMA[item["probe"]]
             args = item["probe_args"]
@@ -1831,6 +2022,16 @@ def validate_tree(tree: Tree) -> dict:
             said(
                 "role steps (flow format 5) require bundle format 5",
                 "errorsPlaybookFormat.validate.roleStepsFlowFormat",
+            ),
+        )
+    if doc["format"] < schema.VALUES_FORMAT and any(
+        flow["format"] >= schema.VALUES_FORMAT for flow in flows.values()
+    ):
+        raise _fail(
+            "playbook.toml: format",
+            said(
+                "steps that hand values over (flow format 6) require bundle format 6",
+                "errorsPlaybookFormat.validate.valuesFlowFormat",
             ),
         )
     if doc["format"] == 1:

@@ -10,6 +10,7 @@ manifest's.
 
 from __future__ import annotations
 
+import hashlib
 import re
 
 from .. import missions, template_send, templates, variable_names
@@ -20,13 +21,15 @@ from ..plugins import manifest as plugin_manifest
 #: adds the `{{secret_path:<name>}}` reference token (template materials only). Format 4 adds
 #: retained manual/template prompts directly on a step. Format 5 (#1654) replaces an agent step's
 #: engine/model with a ROLE: required skills by exact id plus an optional minimum grade; the
-#: specialist that fills it is chosen per mission, never by the bundle or a deployment. Earlier
-#: formats retain their own validation; reading/saving never silently upgrades a document.
-FORMAT = 5
-SUPPORTED_FORMATS = frozenset({1, 2, 3, 4, 5})
+#: specialist that fills it is chosen per mission, never by the bundle or a deployment. Format 6
+#: (#3054) adds the values an agent step hands over (`gives`) and a later step gets (`takes`).
+#: Earlier formats retain their own validation; reading/saving never silently upgrades a document.
+FORMAT = 6
+SUPPORTED_FORMATS = frozenset({1, 2, 3, 4, 5, 6})
 SECRET_PATH_FORMAT = 3
 DIRECT_PROMPT_FORMAT = 4
 ROLE_FORMAT = 5
+VALUES_FORMAT = 6
 #: Model tiers a role may require, weakest first (shown as Intern / Specialist / Senior). P2 is
 #: vocabulary only; mapping models to grades is P3 (#1613).
 GRADES = ("fast", "strong", "frontier")
@@ -213,6 +216,38 @@ ARG_SLOT_TYPES: dict[str, frozenset[str]] = {
     "branch": frozenset({"branch"}),
     "expect": frozenset({"sha"}),
 }
+
+# --- step values (format 6, #3054) ---
+#:
+#: What an agent step hands over (`gives`) and a later step gets (`takes`). These are an AGENT'S
+#: words, so they never join `OUTPUT_SLOTS`, `SLOT_TYPES` or `ARG_SLOT_TYPES`: no probe argument,
+#: folder, repository, agent, model or recipient is ever filled from one. They reach the next
+#: agent's brief, and nothing else. `docs/invariants/step-values.md`.
+VALUE_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+VALUE_TYPES = ("text", "number", "yes_no", "choice", "link", "artifact", "branch", "commit")
+#: `<step id>.<value name>`: what a `takes` names. A step id has no dot, so the split is exact.
+VALUE_REF_RE = re.compile(r"^([a-z][a-z0-9_-]{0,31})\.([a-z][a-z0-9_]{0,31})$")
+MAX_GIVES = 8
+MAX_TAKES = 16
+VALUE_ABOUT_MAX = 200
+VALUE_CHOICES_MIN, VALUE_CHOICES_MAX = 2, 16
+VALUE_CHOICE_MAX = 64
+#: The check a step that hands something over gets, minted by the validator and never written by an
+#: author: one item `handed_over_<step>` of this kind. A mission reads it from the handed-over
+#: values; no request leaves the host.
+GIVES_PROBE = missions.STEP_OUTPUT_PROBE
+GIVES_KEY_PREFIX = "handed_over_"
+#: The probe kinds a playbook author may write.
+AUTHOR_PROBES = missions.PROBE_KINDS - missions.INTERNAL_PROBES
+
+
+def gives_key(step_id: str) -> str:
+    """The key of a step's minted check. A step id may hold `--`, which an item key may not (it
+    separates the keys the mission store mints), so such an id is named by its digest."""
+    if ITEM_KEY_FORBIDDEN_SUBSTRING not in step_id:
+        return GIVES_KEY_PREFIX + step_id
+    return GIVES_KEY_PREFIX + hashlib.sha256(step_id.encode()).hexdigest()[:16]
+
 
 #: The arguments a LITERAL may fill. Everything else is target-bearing and takes only a reference
 #: (#1190 round 1: "a literal in a target-bearing argument (repo, url, branch) is refused").

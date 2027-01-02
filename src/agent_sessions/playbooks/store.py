@@ -2199,10 +2199,19 @@ def _remap_ref(value: object, steps: dict[str, str]) -> object:
     )
 
 
+def _remap_take(take: object, steps: dict[str, str]) -> object:
+    """One `takes` entry (format 6) with its step id mapped; anything malformed is left for the
+    validator to name."""
+    if not isinstance(take, dict) or not isinstance(take.get("from"), str):
+        return take
+    sid, dot, name = take["from"].partition(".")
+    return {**take, "from": f"{steps.get(sid, sid)}{dot}{name}"}
+
+
 def remap_flow(doc: dict, steps: dict[str, str]) -> dict:
     """A flow document with every step id — and every place one is named: `after`, `rework.to`,
-    `distinct_from[].step` and `{{steps.<id>.<slot>}}` in probe arguments — mapped through
-    `steps`. Retained direct prompts get fresh local IDs too.
+    `takes[].from`, `distinct_from[].step` and `{{steps.<id>.<slot>}}` in probe arguments —
+    mapped through `steps`. Retained direct prompts get fresh local IDs too.
     Everything else is copied unchanged."""
     from . import step_prompts
 
@@ -2227,6 +2236,8 @@ def remap_flow(doc: dict, steps: dict[str, str]) -> dict:
                     else d
                     for d in s["distinct_from"]
                 ]
+            if isinstance(s.get("takes"), list):
+                s["takes"] = [_remap_take(t, steps) for t in s["takes"]]
             if isinstance(s.get("checklist"), list):
                 items = []
                 for it in s["checklist"]:

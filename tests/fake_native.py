@@ -44,6 +44,7 @@ Behaviour is selected by the turn text, so a test drives it purely through the p
   ``mcpServerStatus/list`` only then. Its pid goes to ``late-mcp-pid``.
 * a ``leave-stray`` file — (claude) the first turn leaves a detached ``sleep 600`` behind that the
   agent never reports (#2479): only the process floor sees it. Its pid goes to ``stray-pid``.
+* a line ``HANDOVER:<json>`` in a step's brief (claude) — hand those values over (#3054).
 * OOM fixtures (#1732, `memory_turn`), every protocol; under a tiny `MemoryMax`:
   ``OOMCHILD:<n>`` runs n children one after another that each allocate until killed, and
   replies ``echo:children:<their return codes>``; ``OOMSELF`` allocates in the agent itself;
@@ -208,6 +209,16 @@ def memory_turn(text):
     """The OOM fixtures (#1732, module docstring): the word to reply with, or None."""
     import signal
 
+    handed = [line[9:] for line in text.split("\n") if line.startswith("HANDOVER:")]
+    if handed:
+        # A step of a mission (#3054): each line is one `hand_over` through the launch's own tool.
+        said = [
+            _mcp_tool_result(
+                claude_mcp_servers()["battlelab_shelf"], "hand_over", {"values": json.loads(v)}
+            )
+            for v in handed
+        ]
+        return "handed:" + " | ".join(r["content"][0]["text"] for r in said if r)
     if text.startswith("OOMCHILD:"):
         return "children:" + ",".join(str(hog()) for _ in range(int(text.split(":")[1])))
     if text == "OOMSELF":

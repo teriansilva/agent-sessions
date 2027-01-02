@@ -290,7 +290,8 @@ def _flow_format() -> dict:
     from .playbooks import schema
 
     return {
-        "flow": "format (5), title, description (optional), steps",
+        "flow": "format (5, or 6 when a step gives or takes a value; the playbook's own format "
+        "must then be 6 too), title, description (optional), steps",
         "step": {
             "id": "lowercase letters, digits, - and _; at most 32 characters",
             "title": f"at most {schema.ITEM_TITLE_MAX} characters",
@@ -302,6 +303,13 @@ def _flow_format() -> dict:
             "flow; probe is one of probes and probe_args takes only the args listed there",
             "outputs": "slots a probe of this step's checklist produces; a later step's "
             "probe_args may use {{steps.<id>.<slot>}}",
+            "gives": "format 6, agent steps only: values the agent hands to later steps: [{name, "
+            f"type: one of {', '.join(schema.VALUE_TYPES)}, about, optional, choices}}], "
+            f"at most {schema.MAX_GIVES}. The step is done only once the required ones are there; "
+            "never a probe target",
+            "takes": "format 6, agent steps only: what this step is given at its start: [{from: "
+            "<earlier step>.<name in its gives or outputs>, as: another name (optional)}], at most "
+            f"{schema.MAX_TAKES}",
             "distinct_from": "[{step, constraint: one of distinct_role}]",
             "rework": "{to: an earlier step, when: a supervisor_judged or forge_review key of "
             "this step, max_rounds}",

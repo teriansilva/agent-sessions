@@ -72,6 +72,7 @@ _QUALIFY_MAP = {
     "model_not_offered": "model_unavailable",
     "engine_not_mission_ready": "model_unavailable",
     "engine_cannot_load_skills": "model_unavailable",
+    "engine_cannot_hand_over": "model_unavailable",
     "usage_exhausted": "model_unavailable",
 }
 #: Standing consent's expiry (D-P6-4, reversible): the default and the hard maximum, in days.

@@ -42,6 +42,7 @@ CODES: tuple[str, ...] = (
     "skill_missing",
     "skill_pin_stale",
     "engine_cannot_load_skills",
+    "engine_cannot_hand_over",
     "engine_not_mission_ready",
     "model_not_offered",
     "grade_below_min",
@@ -147,6 +148,13 @@ class Context:
     pool_max: int = 6
     #: `(id, version)` → a pinned version that is no longer current (`with_pinned`).
     pinned: dict = field(default_factory=dict)
+    #: The plan's steps that hand values over (#3054): their agent needs a tool channel.
+    giving: frozenset = frozenset()
+
+
+#: The server that carries `hand_over` (`agent_tools.SHELF_SERVER_NAME`, pinned equal by a test):
+#: a specialist whose scope leaves it out could never meet its step's own check.
+_HAND_OVER_SERVER = "battlelab_shelf"
 
 
 # ---- qualification -------------------------------------------------------------------------------
@@ -227,6 +235,27 @@ def qualify(step: dict, version: dict, effective: dict | None, ctx: Context) -> 
                 _r(
                     "engine_cannot_load_skills",
                     f"{client.label} cannot load skills: it has no tool channel",
+                )
+            )
+        if step.get("id") in ctx.giving and not client.can_load_skills:
+            reasons.append(
+                _r(
+                    "engine_cannot_hand_over",
+                    f"{client.label} cannot hand values to later steps: it has no tool channel",
+                )
+            )
+        scope = version.get("scope")
+        servers = scope.get("mcp_servers") if isinstance(scope, dict) else None
+        if (
+            step.get("id") in ctx.giving
+            and servers is not None
+            and _HAND_OVER_SERVER not in servers
+        ):
+            reasons.append(
+                _r(
+                    "engine_cannot_hand_over",
+                    f"{name} cannot hand values to later steps: its scope leaves out "
+                    f"{_HAND_OVER_SERVER}",
                 )
             )
         if not client.mission_ready:
@@ -1012,7 +1041,10 @@ def with_pinned(ctx: Context, doc: dict) -> Context:
             pinned[(sid, n)] = store.version(sid, n)
         except Exception:  # noqa: BLE001, S112 — a gone version reads as gone
             continue
-    return replace(ctx, pinned=pinned)
+    from . import mission_values
+
+    giving = frozenset(s["id"] for s in doc["steps"] if mission_values.gives_of(doc, s["id"]))
+    return replace(ctx, pinned=pinned, giving=giving)
 
 
 # ---- operations (#1950 §5): the same function for both authors -----------------------------------

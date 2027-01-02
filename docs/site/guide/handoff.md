@@ -1,6 +1,6 @@
 # Handoff
 
-Handoff moves a live piece of work from one engine to another — Claude Code to Codex, opencode to
+Handoff lets you hand a live session over to another agent — Claude Code to Codex, opencode to
 Kimi, any direction — without you re-explaining the task.
 
 The case is ordinary: one agent is stuck, or has burned its context, or the other one is simply

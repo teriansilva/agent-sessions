@@ -15,6 +15,7 @@ import {
   Play,
   Radar,
   Scale,
+  PackageCheck,
   StickyNote,
   type LucideIcon,
 } from "lucide-react";
@@ -30,6 +31,7 @@ export const PROBE_ICONS: Record<string, LucideIcon> = {
   forge_run: Play,
   http_status: Globe,
   http_revision: Radar,
+  step_output: PackageCheck,
 };
 
 export function probeIcon(kind: string): LucideIcon {

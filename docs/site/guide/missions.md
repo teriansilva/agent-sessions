@@ -232,6 +232,10 @@ project's folder.
   Two steps that share a folder never run at the same time, even in different missions.
 - **A step is done when its evidence is met**, judged as for any objective. Its session is then
   stopped once it is between turns, and the next step can use its folder.
+- **Values between steps.** When the playbook says a step
+  [passes values on](/guide/playbooks#pass-values-from-step-to-step), it is done only once they are
+  there, and a later step starts with them in its instructions. If they don't fit, the card says so
+  and the step doesn't start.
 - **Stop step…** asks the step's session to stop. The step reads **stopped** only once the stop is
   proved; otherwise it reads **unknown** and keeps its folder until you stop it again. A session
   you detached, or one another mission holds, is never stopped.

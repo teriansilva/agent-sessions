@@ -51,9 +51,12 @@ log = logging.getLogger(__name__)
 APPROVAL = mission_steps.Authority("approval")
 #: The least time between two offers of a step the seam refused.
 RETRY_S = 60.0
-#: Refusal codes that only mean "not now" (a launch in flight, the cap, a busy folder): offered
+#: Refusal codes that only mean "not now" (a launch in flight, the cap, a busy folder, the stored
+#: secrets a step's values are checked against not readable): offered
 #: again at the next sweep rather than after `RETRY_S`.
-_TRANSIENT = frozenset({"launch_in_flight", "cap", "shared_cwd", "not_ready", "open_run"})
+_TRANSIENT = frozenset(
+    {"launch_in_flight", "cap", "shared_cwd", "not_ready", "open_run", "values_unavailable"}
+)
 _inflight: dict[str, asyncio.Task] = {}
 _retry_at: dict[tuple[str, str, str], float] = {}
 #: Consecutive refused offers per step: the back-off doubles with each, up to `RETRY_MAX_S`, so a

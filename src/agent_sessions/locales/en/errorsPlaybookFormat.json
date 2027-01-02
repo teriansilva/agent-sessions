@@ -145,10 +145,13 @@
   "validate.stepCannotComeAfter": "a step cannot come after itself",
   "validate.stepCannotDistinctItself": "a step cannot be distinct from itself",
   "validate.stepDoesDeclareOutput": "step {producerId} does not declare the output {slot}",
+  "validate.stepDoesNotGive": "step {producerId} does not hand over {name}",
   "validate.stepOutputMayReferenced": "a step output may only be referenced from a probe argument",
   "validate.string": "must be a string",
   "validate.stringMostCharacters": "must be a string of at most {maxLen} characters",
   "validate.table": "must be a table",
+  "validate.takesNameTwice": "this step already gets a value called {name}; give this one another name with `as`",
+  "validate.takesTwice": "this step already gets {ref}",
   "validate.takesValueVariable": "takes a {argType} value; '{{'{var}'}}' is a {type} variable",
   "validate.targetBearingTakesVariable": "is target-bearing and takes only a '{{'variable'}}' or '{{'steps.<id>.<slot>'}}' reference — a bundle never supplies a literal probe target",
   "validate.templateMaterialUtfText": "a template material must be UTF-8 text",
@@ -156,5 +159,13 @@
   "validate.trueFalse": "must be true or false",
   "validate.unknownProbeKind": "unknown probe kind {probe}",
   "validate.utf": "is not UTF-8",
-  "validate.validChoice": "is not a valid choice"
+  "validate.validChoice": "is not a valid choice",
+  "validate.valueAbout": "must be one line of text",
+  "validate.valueChoices": "must be {lo} to {hi} different one-line entries of at most {max} characters",
+  "validate.valueChoicesOnly": "only a value of type choice has choices",
+  "validate.valueNameReserved": "{name} is the name of a fact the server checks itself; choose another",
+  "validate.valueNameTwice": "this step already hands over {name}",
+  "validate.valuesAgentOnly": "only an agent step hands values over",
+  "validate.valuesFlowFormat": "steps that hand values over (flow format 6) require bundle format 6",
+  "validate.valuesTakesAgentOnly": "only an agent step gets values"
 }

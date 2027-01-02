@@ -116,7 +116,7 @@ def v45(tmp_path) -> Path:
 def test_v46_only_adds_nullable_message_columns(v45):
     before = _contents(v45)
     missions._ready(v45).close()
-    assert _version(v45) == 46 == missions.SCHEMA_VERSION
+    assert _version(v45) == missions.SCHEMA_VERSION
     assert _contents(v45) == before
     con = sqlite3.connect(v45)
     try:
@@ -137,7 +137,7 @@ def test_rollback_changes_only_the_version_and_an_old_build_runs_on_the_file(v45
     con.commit()
     con.close()
     before, cols = _contents(v45), _columns(v45)
-    assert missions.rollback_schema(45, path=v45) == {"from": 46, "to": 45}
+    assert missions.rollback_schema(45, path=v45) == {"from": missions.SCHEMA_VERSION, "to": 45}
     assert _version(v45) == 45
     assert _contents(v45) == before and _columns(v45) == cols
     # A v45 build's own writes name their columns, so the extra ones are invisible to it.
@@ -152,7 +152,7 @@ def test_rollback_changes_only_the_version_and_an_old_build_runs_on_the_file(v45
     con.close()
     missions.reset_schema_cache_for_test()
     missions._ready(v45).close()
-    assert _version(v45) == 46 and _columns(v45) == cols
+    assert _version(v45) == missions.SCHEMA_VERSION and _columns(v45) == cols
     got = missions.get_mission(mid, path=v45)
     assert any(e["text"] == "written by the older build" for e in got["events"])
 
@@ -161,7 +161,7 @@ def test_a_fresh_store_has_the_columns_an_upgraded_one_has(v45, tmp_path):
     missions._ready(v45).close()
     fresh = tmp_path / "fresh46.sqlite3"
     missions._ready(fresh).close()
-    assert _version(fresh) == 46
+    assert _version(fresh) == missions.SCHEMA_VERSION
     assert _columns(fresh) == _columns(v45)
 
 

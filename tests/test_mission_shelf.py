@@ -586,7 +586,7 @@ def test_the_tool_rides_every_mcp_channel_by_path_never_by_token(broker, mission
     cfg = json.loads(launch.suffix[-1])
     assert set(cfg["mcpServers"]) == {"battlelab_shelf"}
     copilot = json.loads(agent_tools.copilot_mcp_config([srv]))
-    assert copilot["mcpServers"]["battlelab_shelf"]["tools"] == ["shelf_add"]
+    assert copilot["mcpServers"]["battlelab_shelf"]["tools"] == ["hand_over", "shelf_add"]
     assert [t["name"] for t in shelf_mcp.TOOLS] == ["shelf_add"]
     assert agent_tools.shelf_server({"x": "/y"}) is None
 

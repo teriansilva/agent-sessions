@@ -45,6 +45,9 @@ export const PROBE_LABELS: Record<string, string> = {
   get http_revision() {
     return t("missionPlan.probe.httpRevision");
   },
+  get step_output() {
+    return t("missionPlan.probe.stepOutput");
+  },
 };
 
 export function probeLabel(kind: string): string {

@@ -1,9 +1,11 @@
 """The BattleLab shelf tool (#1740 P1a): ``battlelab_shelf`` for an agent working on a mission.
 
 A minimal stdio MCP server (``python -I -m agent_sessions.shelf_mcp``), the same shape as
-`hq_report_mcp`, started by the agent CLI as its own child (`agent_tools`). One tool,
-``shelf_add``: put a result — a file, a link or a piece of text — on the mission's shelf for the
-operator to review.
+`hq_report_mcp`, started by the agent CLI as its own child (`agent_tools`). ``shelf_add``: put a
+result — a file, a link or a piece of text — on the mission's shelf for the operator to review.
+``hand_over`` (#3054): give this step's declared values to later steps. It is listed only when the
+step behind this launch hands something over, with a schema made from its own declaration; the
+server judges every value (`mission_values`), and a refusal names a value and why, never the value.
 
 Its only inputs are its own environment: ``BATTLELAB_SHELF_SOCKET`` and the PATH of this launch's
 token file (``BATTLELAB_SHELF_TOKEN_FILE``). It takes **no mission or session argument**: the broker
@@ -102,6 +104,78 @@ TOOLS = [
         },
     }
 ]
+HAND_OVER_MEANING: dict[str, str] = {
+    "bad_request": "give values: an object of name and value",
+    "values_refused": "nothing was handed over, because of:",
+    "call_too_large": "too much at once: 64 KB at most; publish an artifact and hand over its id",
+    "too_many_calls": "this step has handed values over 20 times already; what it gave stays",
+    "run_full": "this step has handed over 256 KB already; what it gave stays",
+    "nothing_declared": "this step hands nothing over",
+    "step_over": "this step is over, so its values are final; nothing was changed",
+    "not_in_mission": "this session no longer belongs to a mission, so it can hand nothing over",
+    "unknown_capability": "this session cannot hand values over; it was not started with the tool",
+    "store_unavailable": f"{PRODUCT} cannot take values right now; try again later",
+    "too_long": "too much at once: 64 KB at most; publish an artifact and hand over its id",
+}
+#: Why one value was refused. `mission_values.VALUE_CODES` IS this table's keys.
+VALUE_MEANING: dict[str, str] = {
+    "unknown_name": "is not a name this step declares",
+    "wrong_type": "is not of its declared type",
+    "empty": "is empty",
+    "not_in_list": "is not one of its choices",
+    "too_long": "is too long (text 8 KB, a link 2,048 characters)",
+    "characters": "holds characters that are not text",
+    "link_invalid": "is not an http or https link",
+    "link_login": "is a link with a login in it; leave the login out",
+    "artifact_unknown": "is not the id of an artifact this session published",
+    "credential": "holds a secret or looks like a credential; describe it without the value",
+}
+HAND_OVER = "hand_over"
+
+
+def hand_over_tool(gives: list[dict]) -> dict:
+    """The tool's schema for one step, from its declaration."""
+    props: dict[str, dict] = {}
+    for g in gives:
+        kind, about = g["type"], [g["about"]] if g["about"] else []
+        if kind == "number":
+            p: dict = {"type": "number"}
+        elif kind == "yes_no":
+            p = {"type": "boolean"}
+        else:
+            p = {"type": "string"}
+            if kind == "choice":
+                p["enum"] = g["choices"]
+            hint = {
+                "text": "Text, at most 8 KB.",
+                "link": "An http or https link without a login.",
+                "artifact": "The id of an artifact published in this session.",
+                "branch": "A git branch name.",
+                "commit": "A git commit id.",
+            }.get(kind)
+            about += [hint] if hint else []
+        if g["optional"]:
+            about.append("Optional.")
+        if about:
+            p["description"] = " ".join(about)
+        props[g["name"]] = p
+    return {
+        "name": HAND_OVER,
+        "description": (
+            "Hand this step's values to the steps after it. They get exactly these values and do "
+            "not read your messages. Call it before you stop, with every value that is not "
+            "optional; you may call it again to change one while the step is open. All of a call "
+            "is kept or none of it. Never put a password, key or token in a value."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "values": {"type": "object", "properties": props, "additionalProperties": False}
+            },
+            "required": ["values"],
+            "additionalProperties": False,
+        },
+    }
 
 
 class Unavailable(Exception):
@@ -142,13 +216,13 @@ def absolute(args: dict, cwd: str | None = None) -> dict:
     return out
 
 
-def request(item: dict, *, env: dict | None = None) -> dict:
-    """One ``add`` to the broker over its socket; the broker's reply object."""
+def request(item: object, *, op: str = "add", env: dict | None = None) -> dict:
+    """One request to the broker over its socket; the broker's reply object."""
     env = os.environ if env is None else env
     path, token = env.get(ENV_SOCKET, ""), _read_token(env.get(ENV_TOKEN_FILE, ""))
     if not path.startswith("/") or not token:
         return {"ok": False, "error": "unknown_capability"}
-    payload = {"token": token, "op": "add", "item": item}
+    payload = {"token": token, "op": op, "item": item}
     try:
         line = json.dumps(payload, ensure_ascii=False).encode("utf-8") + b"\n"
     except (TypeError, ValueError, UnicodeEncodeError):
@@ -193,6 +267,39 @@ class Server:
         kind = reply.get("kind") if isinstance(reply.get("kind"), str) else "item"
         return f"On the shelf ({kind}). The operator will review it."
 
+    def tools(self) -> list[dict]:
+        """``shelf_add``, and ``hand_over`` when this launch's step hands something over. Asked at
+        each listing; a broker that does not answer leaves the shelf alone listed."""
+        try:
+            reply = request(None, op="values")
+            gives = reply.get("gives") if reply.get("ok") is True else None
+            return [*TOOLS, hand_over_tool(gives)] if gives else TOOLS
+        except (Unavailable, KeyError, TypeError):
+            return TOOLS
+
+    def hand_over(self, args: object) -> str:
+        if not isinstance(args, dict) or set(args) != {"values"}:
+            raise ToolError(HAND_OVER_MEANING["bad_request"])
+        try:
+            reply = request(args["values"], op="hand_over")
+        except Unavailable:
+            raise ToolError(HAND_OVER_MEANING["store_unavailable"]) from None
+        if reply.get("ok") is not True:
+            code = reply.get("error")
+            text = HAND_OVER_MEANING.get(
+                code if isinstance(code, str) else "", HAND_OVER_MEANING["store_unavailable"]
+            )
+            lines = [
+                f"- {r.get('name') or 'one value'} {VALUE_MEANING.get(r.get('code'), 'is refused')}"
+                for r in reply.get("refused") or []
+                if isinstance(r, dict)
+            ]
+            raise ToolError("\n".join([text, *lines]))
+        missing = [m for m in reply.get("missing") or [] if isinstance(m, str)]
+        if missing:
+            return "Kept. Still to hand over: " + ", ".join(missing) + "."
+        return "Handed over. Every value this step owes is there."
+
     def handle(self, msg: object) -> dict | None:
         if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0":
             return _error(None, -32600, "invalid request")
@@ -223,16 +330,16 @@ class Server:
         if method == "ping":
             return _result(rid, {})
         if method == "tools/list":
-            return _result(rid, {"tools": TOOLS})
+            return _result(rid, {"tools": self.tools()})
         if method == "tools/call":
             return _result(rid, self.call(params.get("name"), params.get("arguments")))
         return _error(rid, -32601, "method not found")
 
     def call(self, name: object, args: object) -> dict:
-        if name != "shelf_add":
+        if name not in ("shelf_add", HAND_OVER):
             return _text("unknown tool", error=True)
         try:
-            return _text(self.shelf_add(args))
+            return _text(self.shelf_add(args) if name == "shelf_add" else self.hand_over(args))
         except ToolError as exc:
             return _text(str(exc), error=True)
         except (UnicodeError, ValueError, OSError):

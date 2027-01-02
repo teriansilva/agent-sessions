@@ -68,7 +68,7 @@ log = logging.getLogger(__name__)
 MISSION_ID_RE = re.compile(r"^msn_[0-9a-f]{32}$")
 
 #: Bumped whenever the schema changes; ``PRAGMA user_version`` carries it in the file.
-SCHEMA_VERSION = 46
+SCHEMA_VERSION = 47
 
 #: How many live SUB-AGENTS one mission may hold, beyond the session it is already running.
 #:
@@ -292,8 +292,15 @@ PROBE_KINDS: frozenset[str] = frozenset(
         # the point: the WORKING agent is never asked whether it is done — its own claims are input
         # to the judge, never evidence.
         "supervisor_judged",
+        # DID THE STEP HAND ITS VALUES OVER (#3054): the check a format 6 step with `gives` gets,
+        # read from `mission_step_values` and nothing else. Minted with the procedure, never written
+        # by an author, an operator's edit or a model (`INTERNAL_PROBES`).
+        "step_output",
     }
 )
+STEP_OUTPUT_PROBE = "step_output"
+#: Probe kinds only the server writes: no editor lists them and no edit may set one.
+INTERNAL_PROBES: frozenset[str] = frozenset({STEP_OUTPUT_PROBE})
 #: The OLD spelling of a probe kind -> the current one (#1088). Applied on INPUT (`_validate_probe`,
 #: `validate_probe_args`, the prefs normaliser) and on READ (`_objective_row`), so an old client, a
 #: hand-edited `prefs.json` or a row the migration missed still resolves. Only the new name is ever
@@ -581,6 +588,7 @@ PROBE_ARG_SCHEMA: dict[str, _ArgSpec] = {
     # Nothing to configure: the operator settles `none` by hand; the supervisor judges the other.
     "none": {},
     "supervisor_judged": {},
+    "step_output": {},
     # The mission's own checkout answers these; `branch` narrows it when the objective is about
     # a specific one rather than whatever the mission is on.
     "git_local": {"branch": (False, _arg_text)},
@@ -1834,6 +1842,39 @@ SORTIES_DDL: tuple[str, ...] = (
 _SCHEMA += ";\n".join(SORTIES_DDL) + ";\n"
 
 
+#: v47 (#3054): what a step's round handed over (append-only: one row per name and accepted call,
+#: so a later call never changes what an earlier reader got), which of those a run was given, and a
+#: round's last refusal (names and closed codes, never a value). `mission_values` is the only writer
+#: and `docs/invariants/step-values.md` the rule. All three cascade with the mission. Additive.
+STEP_VALUES_DDL: tuple[str, ...] = (
+    "CREATE TABLE IF NOT EXISTS mission_step_values ("
+    "mission_id TEXT NOT NULL REFERENCES missions(id) ON DELETE CASCADE, "
+    "step_id TEXT NOT NULL, episode INTEGER NOT NULL, name TEXT NOT NULL, call INTEGER NOT NULL, "
+    "type TEXT NOT NULL, value TEXT NOT NULL, bytes INTEGER NOT NULL, "
+    "outside INTEGER NOT NULL CHECK(outside IN (0,1)), created_at REAL NOT NULL, "
+    "PRIMARY KEY (mission_id, step_id, episode, name, call))",
+    "CREATE TABLE IF NOT EXISTS mission_step_uses ("
+    "mission_id TEXT NOT NULL REFERENCES missions(id) ON DELETE CASCADE, "
+    "step_id TEXT NOT NULL, episode INTEGER NOT NULL, name TEXT NOT NULL, "
+    "from_step TEXT NOT NULL, from_name TEXT NOT NULL, from_episode INTEGER, from_call INTEGER, "
+    "outside INTEGER NOT NULL CHECK(outside IN (0,1)), "
+    "present INTEGER NOT NULL CHECK(present IN (0,1)), fact TEXT, created_at REAL NOT NULL, "
+    "PRIMARY KEY (mission_id, step_id, episode, name))",
+    "CREATE TABLE IF NOT EXISTS mission_step_refusals ("
+    "mission_id TEXT NOT NULL REFERENCES missions(id) ON DELETE CASCADE, "
+    "step_id TEXT NOT NULL, episode INTEGER NOT NULL, refused TEXT NOT NULL, "
+    "times INTEGER NOT NULL, created_at REAL NOT NULL, "
+    "PRIMARY KEY (mission_id, step_id, episode))",
+)
+_SCHEMA += ";\n".join(STEP_VALUES_DDL) + ";\n"
+
+
+def _migrate_46_to_47(con) -> None:
+    """Additive only (workflow §0): three tables. Idempotent."""
+    for statement in STEP_VALUES_DDL:
+        con.execute(statement)
+
+
 def _migrate_40_to_41(con) -> None:
     """Additive only (workflow §0): two tables, one index. Idempotent, and it converges a table an
     earlier build of this version made without `stopping`."""
@@ -1900,7 +1941,28 @@ def _migrate_45_to_46(con) -> None:
             con.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
 
 
-ROLLBACK_TARGETS: frozenset[int] = frozenset({33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45})
+ROLLBACK_TARGETS: frozenset[int] = frozenset(
+    {33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46}
+)
+
+
+def _holds_step_values(con) -> bool:
+    """Does a mission that is not over hold a plan whose steps hand values over (#3054)?"""
+    if not _has_table(con, "mission_plan_revisions"):
+        return False
+    for row in con.execute(
+        "SELECT p.document_json, m.state FROM mission_plan_revisions p "
+        "JOIN missions m ON m.id=p.mission_id WHERE m.archived_at IS NULL AND p.revision=("
+        "SELECT MAX(revision) FROM mission_plan_revisions WHERE mission_id=p.mission_id)"
+    ):
+        if row[1] in TERMINAL_STATES:
+            continue
+        doc = _loads(row[0]) or {}
+        for o in doc.get("objectives") or []:
+            steps = ((o.get("procedure") or {}).get("flow") or {}).get("steps") or []
+            if any(s.get("gives") or s.get("takes") for s in steps):
+                return True
+    return False
 
 
 def rollback_schema(to: int, *, path: Path | None = None) -> dict:
@@ -1914,8 +1976,9 @@ def rollback_schema(to: int, *, path: Path | None = None) -> dict:
     on the refusals by change (to 43), v45 the sortie links (to 44: a v44 build starts an
     unattended sortie's steps under its approval alone, so turn the automation off first), v46
     four nullable message columns (to 45: a v45 build never names them; a message it leaves stale
-    beside English it rewrote no longer renders to that English, so it is never shown); an
-    older build never reads any of them, and every `INSERT
+    beside English it rewrote no longer renders to that English, so it is never shown), v47 the
+    values steps hand over (to 46: refused while a mission that is not over holds a plan with them,
+    see below); an older build never reads any of them, and every `INSERT
     INTO mission_step_runs` names its columns. (A v41 build starts no step by itself, so the holds
     it does not read hold nothing it would start; a v42 build reads no rework round and so resets
     nothing again. A plan revision carrying a team, #1950, reads fine on an older build. Applying
@@ -1972,6 +2035,17 @@ def rollback_schema(to: int, *, path: Path | None = None) -> dict:
                         f"the missions store is at schema {version}; nothing to roll back",
                         "errorsMissions.store.missionsStoreSchemaNothing",
                         version=str(version),
+                    ),
+                    status=409,
+                )
+            if to < 47 and _holds_step_values(con):
+                # A v46 build runs no `step_output` check and hands nothing over (#3054), so such a
+                # mission's steps would wait for ever there, or start without what they were to get.
+                raise MissionError(
+                    said(
+                        "a mission that is not over yet hands values from step to step; finish or "
+                        "abandon it before rolling back past schema 47",
+                        "errorsMissions.values.rollback",
                     ),
                     status=409,
                 )
@@ -2140,6 +2214,8 @@ def _migrate(con) -> int:
             _migrate_44_to_45(con)
         if version < 46:
             _migrate_45_to_46(con)
+        if version < 47:
+            _migrate_46_to_47(con)
     con.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
     return SCHEMA_VERSION
 
@@ -11381,7 +11457,9 @@ def claim_step(
       again since, or beyond the approval's 1 + rework rounds for the step (`bound_reached`,
       #1951 §4);
     * the mission's budget is held or spent (`budget`). This one refusal WRITES: a cap reached
-      here holds the mission, committed before the refusal, so the decision surfaces.
+      here holds the mission, committed before the refusal, so the decision surfaces;
+    * the values earlier steps handed over to this one (#3054) are too large for a brief
+      (`values_too_large`) or can't be checked for secrets now (`values_unavailable`).
 
     Then the run row (the next episode), the dispatch row and the state move commit together with
     one thread row. The returned dict is the plan `mission_dispatch.run` launches (its `plan_id`
@@ -11423,6 +11501,10 @@ def claim_step(
     limit = step_concurrency() if cap is None else max(0, int(cap))
     ts = time.time() if now is None else now
     sid, sver = specialist
+    from . import mission_values
+
+    # Read before the lock: a secret store can be slow. None for a step that gets no value.
+    value_secrets = mission_values.launch_secrets(mission_id, step_id)
     with _write_lock:
         con = _ready(path)
         try:
@@ -11679,6 +11761,14 @@ def claim_step(
                         )
             # THE MISSION'S BUDGET (#1581 S3): created by its first step claim; a hold or a spent
             # cap refuses, and a cap reached here is recorded (and committed) before the refusal.
+            # WHAT EARLIER STEPS HANDED OVER (#3054), read in the transaction that makes this run:
+            # the values of each producer's newest finished round. Before the budget, because this
+            # refusal writes nothing.
+            given, inputs = mission_values.claim_tx(
+                con, mission_id, doc, rows, step_id, value_secrets
+            )
+            if given:
+                brief = f"{brief}\n\n{given}"
             spent = _budget_admit_tx(con, mission_id, ts)
             if spent is not None:
                 con.execute("COMMIT")
@@ -11722,6 +11812,7 @@ def claim_step(
                     reopen,
                 ),
             )
+            mission_values.record_uses_tx(con, mission_id, step_id, episode, inputs, ts)
             con.execute(
                 "INSERT INTO mission_dispatches "
                 "(mission_id, plan_id, engine, cwd, session_key, started_at, project_id, "
@@ -15483,6 +15574,14 @@ def _op_add(
                 status=422,
             )
     probe, args = _validate_probe(op.get("probe", "none"), op.get("probe_args"), gate)
+    if placement is None and probe in INTERNAL_PROBES:
+        # Only a procedure's own writer mints one (it alone passes a placement).
+        raise MissionError(
+            said(
+                f"unknown probe {probe!r}", "errorsMissions.store.unknownProbe", probe=repr(probe)
+            ),
+            status=422,
+        )
     direction = _validate_direction(op.get("direction"), probe)
     nxt = con.execute(
         "SELECT COALESCE(MAX(ord), -1) + 1 FROM mission_objectives WHERE mission_id=?",

@@ -44,6 +44,7 @@ from dataclasses import dataclass
 from . import (
     error_text,
     mission_approval,
+    mission_values,
     missions,
     model_grades,
     prefs,
@@ -57,7 +58,7 @@ from .error_text import said, said_around
 log = logging.getLogger(__name__)
 
 #: The longest step instruction (`step_prompts.compose`) a brief carries; the whole brief must
-#: still fit the seed cap (`handoff.sanitize_seed`).
+#: still fit `mission_structured.STEP_BRIEF_MAX`.
 INSTRUCTION_MAX = 6000
 #: Checklist lines a brief lists (a step holds at most `schema` limits; this bounds the text).
 CHECKLIST_MAX = 12
@@ -241,10 +242,16 @@ def compose_brief(mission: dict, objective: dict, step: dict) -> str:
         lines += ["", "The mission, in the operator's words:", goal[:2000]]
     if instruction:
         lines += ["", "How to do this step:", instruction]
-    checks = [c for c in flow_step.get("checklist") or [] if isinstance(c, dict)]
+    # The check on handed-over values is the server's, and has its own lines below.
+    checks = [
+        c
+        for c in flow_step.get("checklist") or []
+        if isinstance(c, dict) and c.get("probe") != missions.STEP_OUTPUT_PROBE
+    ]
     if checks:
         lines += ["", "Done means (an independent judge checks each):"]
         lines += [f"- {c.get('title') or c.get('key')}" for c in checks[:CHECKLIST_MAX]]
+    lines += mission_values.hand_over_brief(flow_step.get("gives") or [])
     lines += [
         "",
         "Work on this step only. When it is done, say what you did and stop; other steps run "
@@ -1136,6 +1143,10 @@ def view_sync(mission_id: str) -> dict:
     cap = missions.step_concurrency()
     by_obj = {o["id"]: o for o in doc["objectives"]}
     folders = missions.open_step_folders()
+    values = mission_values.states(mission_id, doc)
+    too_large = mission_values.too_large(
+        mission_id, doc, [sid for sid in values if states.get(sid) == "ready"]
+    )
     cfg = prefs.get_mission_orchestration()
     switched_off = not cfg.get("enabled") or str(cfg.get("autonomy") or "") == prefs.ORCH_TIERS[0]
     budget = missions.budget(mission_id)
@@ -1175,6 +1186,8 @@ def view_sync(mission_id: str) -> dict:
                 if other["mission_id"] == mission_id
                 else f"a step of another mission is working in the same folder ({cwd})"
             )
+        if why is None and s["id"] in too_large:
+            why = "the values it gets are too large for a brief"
         if why is None and switched_off:
             why = "orchestration is off or its autonomy is off"
         if why is None and held:
@@ -1242,6 +1255,8 @@ def view_sync(mission_id: str) -> dict:
                         "max_rounds": s["rework"]["max_rounds"],
                     }
                 ),
+                # What it hands over and gets (#3054): names and states, never a value.
+                **({"values": values[s["id"]]} if s["id"] in values else {}),
                 "runs": [public_run(r) for r in mine],
             }
         )

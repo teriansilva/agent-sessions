@@ -111,7 +111,9 @@ def test_copilot_server_tools_are_exactly_the_first_party_tool_names():
         agent_tools.SKILLS_SERVER_NAME: sorted(t["name"] for t in skills_mcp.TOOLS),
         agent_tools.SECRETS_SERVER_NAME: sorted(t["name"] for t in secrets_mcp.TOOLS),
         agent_tools.HQ_SERVER_NAME: sorted(t["name"] for t in hq_report_mcp.TOOLS),
-        agent_tools.SHELF_SERVER_NAME: sorted(t["name"] for t in shelf_mcp.TOOLS),
+        agent_tools.SHELF_SERVER_NAME: sorted(
+            [*(t["name"] for t in shelf_mcp.TOOLS), shelf_mcp.HAND_OVER]
+        ),
         agent_tools.ARTIFACTS_SERVER_NAME: sorted(t["name"] for t in artifacts_mcp.TOOLS),
     }
 
@@ -305,10 +307,14 @@ def test_battlelab_tools_that_skip_the_prompt_are_real_tools_and_never_the_publi
 
     names = {t["name"] for t in artifacts_mcp.TOOLS}
     assert "artifact_share_public" in names
-    # A closed list (Hermes on #2797): every tool BattleLab's servers name, but the public link.
+    # A closed list (Hermes on #2797): every tool BattleLab's servers name, but the public link and
+    # `hand_over`, which asks until the operator allows it on #3054.
     assert set(agent_tools.AUTO_ALLOWED_TOOLS) == {
         (server, tool) for server, tools in agent_tools.FIRST_PARTY_TOOLS.items() for tool in tools
-    } - {(agent_tools.ARTIFACTS_SERVER_NAME, "artifact_share_public")}
+    } - {
+        (agent_tools.ARTIFACTS_SERVER_NAME, "artifact_share_public"),
+        (agent_tools.SHELF_SERVER_NAME, "hand_over"),
+    }
     allowed = agent_tools.claude_allowed_tools().split(",")
     assert native_protocol._ALLOWED_TOOLS.fullmatch(",".join(allowed))
     assert "mcp__battlelab_memory__memory_index" in allowed

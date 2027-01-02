@@ -7195,7 +7195,7 @@ TOOLS: dict[str, Tool] = {
                 "instruction (1–2 sentences in operator's words). For Plan with HQ on an "
                 "existing draft replace both with mission_id. Pick fitting deployed "
                 "procedure_index from this turn's list_procedures (omit only for a "
-                "single-procedure playbook). Only if none fits, supply flow_id and format 5 "
+                "single-procedure playbook). Only if none fits, supply flow_id and "
                 "flow per playbook_schema. Agent steps need roles with Library skills and "
                 "min_grade, instructions in brief, no prompts. Approvals are operator steps. "
                 "If project/procedure unclear, ask_operator. Confirmation creates or plans "
@@ -7207,7 +7207,7 @@ TOOLS: dict[str, Tool] = {
                     "procedure_index": {"type": "integer"},
                     "mission_id": {"type": "string", "description": "a draft to plan"},
                     "flow_id": {"type": "string"},
-                    "flow": {"type": "object", "description": "a format 5 flow document"},
+                    "flow": {"type": "object", "description": "a flow document, format 5 or 6"},
                 },
                 [],
             ),

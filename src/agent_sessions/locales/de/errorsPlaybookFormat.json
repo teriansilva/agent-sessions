@@ -145,10 +145,13 @@
   "validate.stepCannotComeAfter": "ein Schritt kann nicht nach sich selbst kommen",
   "validate.stepCannotDistinctItself": "ein Schritt kann nicht von sich selbst verschieden sein",
   "validate.stepDoesDeclareOutput": "der Schritt {producerId} deklariert die Ausgabe {slot} nicht",
+  "validate.stepDoesNotGive": "Schritt {producerId} übergibt {name} nicht",
   "validate.stepOutputMayReferenced": "auf eine Schrittausgabe darf nur aus einem Prüfungsargument verwiesen werden",
   "validate.string": "muss ein String sein",
   "validate.stringMostCharacters": "muss ein String mit höchstens {maxLen} Zeichen sein",
   "validate.table": "muss eine Tabelle sein",
+  "validate.takesNameTwice": "dieser Schritt bekommt schon einen Wert namens {name}; gib diesem mit `as` einen anderen Namen",
+  "validate.takesTwice": "dieser Schritt bekommt {ref} schon",
   "validate.takesValueVariable": "nimmt einen {argType}-Wert an; „'{{'{var}'}}'“ ist eine {type}-Variable",
   "validate.targetBearingTakesVariable": "trägt ein Ziel und nimmt nur einen „'{{'variable'}}'“- oder „'{{'steps.<id>.<slot>'}}'“-Verweis an — ein Bundle liefert nie ein wörtliches Prüfungsziel",
   "validate.templateMaterialUtfText": "ein Vorlagenmaterial muss UTF-8-Text sein",
@@ -156,5 +159,13 @@
   "validate.trueFalse": "muss true oder false sein",
   "validate.unknownProbeKind": "unbekannte Prüfungsart {probe}",
   "validate.utf": "ist kein UTF-8",
-  "validate.validChoice": "ist keine gültige Auswahl"
+  "validate.validChoice": "ist keine gültige Auswahl",
+  "validate.valueAbout": "muss eine Textzeile sein",
+  "validate.valueChoices": "müssen {lo} bis {hi} verschiedene einzeilige Einträge mit höchstens {max} Zeichen sein",
+  "validate.valueChoicesOnly": "nur ein Wert vom Typ choice hat Auswahlmöglichkeiten",
+  "validate.valueNameReserved": "{name} ist der Name einer Tatsache, die der Server selbst prüft; wähle einen anderen",
+  "validate.valueNameTwice": "dieser Schritt übergibt {name} schon",
+  "validate.valuesAgentOnly": "nur ein Agentenschritt übergibt Werte",
+  "validate.valuesFlowFormat": "Schritte, die Werte übergeben (Ablaufformat 6), brauchen Bundle-Format 6",
+  "validate.valuesTakesAgentOnly": "nur ein Agentenschritt bekommt Werte"
 }

@@ -562,7 +562,7 @@ def test_a_deployed_snapshot_keys_the_target_rule_on_its_manifest_format(
         assert _doc(o)["objectives"][0]["procedure"]["manifest_format"] == manifest
 
 
-@pytest.mark.parametrize("bad", [None, 0, 6, True, "5"])
+@pytest.mark.parametrize("bad", [None, 0, 7, True, "5"])
 def test_a_deployed_snapshot_must_name_a_supported_manifest_format(bad):
     o = _objective("o1")
     o["procedure"]["manifest_format"] = bad

@@ -381,5 +381,10 @@
   "team.stepOverrideClear": "step {id} has no override to clear",
   "team.stepPlanStepId": "step must be a plan step id",
   "team.stepSpecialistAssignOne": "step {id} has no specialist: assign one first",
-  "team.takesExactlyOptionally": "{op} takes exactly {list} (and optionally {optional})"
+  "team.takesExactlyOptionally": "{op} takes exactly {list} (and optionally {optional})",
+  "values.noRound": "that round does not exist",
+  "values.rollback": "a mission that is not over yet hands values from step to step; finish or abandon it before rolling back past schema 47",
+  "values.tooLarge": "the values step {stepId} gets are larger than {max} KB together; take fewer, or hand over an artifact instead of its text",
+  "values.unavailable": "the values this step gets can't be checked for secrets right now; try again",
+  "values.unreadable": "the values can't be shown: stored secrets could not be read to remove them"
 }

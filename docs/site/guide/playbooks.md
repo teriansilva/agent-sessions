@@ -179,6 +179,57 @@ creates independent copies. Secrets and image attachments cannot be imported int
 If fields changed, choose and map the source again. A deleted source leaves the retained copy
 usable. A stale import refuses without discarding your choices. Nothing is sent during these edits.
 
+## Pass values from step to step
+
+An agent step can pass typed values to later steps: a severity, a summary, a link, an artifact. The
+later step's agent gets exactly those values when it starts. You declare them in the flow (format 6):
+
+```toml
+[[steps]]
+id = "triage"
+title = "Triage"
+actor = { kind = "agent" }
+
+[[steps.gives]]
+name = "severity"
+type = "choice"
+choices = ["low", "high"]
+about = "How bad it is"
+
+[[steps.gives]]
+name = "summary"
+about = "What is broken, in two sentences"
+
+[[steps]]
+id = "fix"
+title = "Fix it"
+actor = { kind = "agent" }
+after = ["triage"]
+
+[[steps.takes]]
+from = "triage.severity"
+
+[[steps.takes]]
+from = "triage.summary"
+```
+
+- **Types**: `text` (at most 8 KB, the default), `number`, `yes_no`, `choice`, `link`, `artifact`,
+  `branch` and `commit`. Add `optional = true` to a value the step may leave out.
+- **The step is done only when its values are there.** BattleLab adds that check itself. An agent that
+  stops without them is asked to continue.
+- **Every later step can get them**, not only the next one. If two values share a name, give one another
+  with `as = "…"`. A step can also get the facts it lists under `outputs` (pull request, branch, commit),
+  which BattleLab reads itself.
+- **A value only informs the next agent.** It can't choose what a check looks at, a folder, an agent or a
+  recipient.
+- **Secrets are refused.** A value that holds one of your stored secrets, or looks like a password or
+  token, isn't accepted, and the agent is told why without the value being repeated.
+- **After a rework round** the old values no longer count. The step passes new ones.
+
+The agent passes values with a BattleLab tool (`hand_over`), so its specialist needs a client that can
+load BattleLab's tools, and a scope that includes `battlelab_shelf`. Claude asks before it uses the tool,
+unless your [permission setting](/guide/missions#permission-bypass) skips its prompts. HQ knows these fields and can write such a flow for you.
+
 ### Bundle compatibility
 
 Format 4 can retain an ordered `prompts` array directly on a step. Each prompt has an ID, a title

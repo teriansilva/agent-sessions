@@ -381,5 +381,10 @@
   "team.stepOverrideClear": "Schritt {id} hat keine Überschreibung zum Entfernen",
   "team.stepPlanStepId": "step muss eine Planschritt-ID sein",
   "team.stepSpecialistAssignOne": "Schritt {id} hat keinen Spezialisten: weise zuerst einen zu",
-  "team.takesExactlyOptionally": "{op} nimmt genau {list} (und optional {optional})"
+  "team.takesExactlyOptionally": "{op} nimmt genau {list} (und optional {optional})",
+  "values.noRound": "diese Runde gibt es nicht",
+  "values.rollback": "eine noch laufende Mission gibt Werte von Schritt zu Schritt weiter; beende sie oder brich sie ab, bevor du hinter Schema 47 zurückgehst",
+  "values.tooLarge": "die Werte, die Schritt {stepId} bekommt, sind zusammen größer als {max} KB; nimm weniger oder übergib ein Artefakt statt des Textes",
+  "values.unavailable": "die Werte für diesen Schritt können gerade nicht auf Geheimnisse geprüft werden; versuche es erneut",
+  "values.unreadable": "die Werte können nicht gezeigt werden: gespeicherte Geheimnisse konnten nicht gelesen werden, um sie zu entfernen"
 }

@@ -9,6 +9,7 @@
   "probe.forgeRun": "Forge: Workflow-Lauf",
   "probe.httpStatus": "HTTP: Status",
   "probe.httpRevision": "HTTP: Revision ist live",
+  "probe.stepOutput": "Schritt gibt seine Werte weiter",
   "judged.earlier": "früher beurteilt · nicht aktuell",
   "judged.metRejected": "als erfüllt beurteilt ({c}) · abgelehnt",
   "judged.met": "als erfüllt beurteilt ({c})",

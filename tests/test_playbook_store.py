@@ -2276,7 +2276,7 @@ def test_editor_vocabulary_reuses_admission_and_probe_contracts(monkeypatch):
     out = authoring.vocabulary()
     assert out["agents"] == admitted[:1]
     assert len(admitted) > 1
-    assert set(out["probes"]) == set(missions.PROBE_ARG_SCHEMA)
+    assert set(out["probes"]) == set(missions.PROBE_ARG_SCHEMA) - missions.INTERNAL_PROBES
     assert out["probes"]["http_status"]["args"]["url"] == {
         "required": True,
         "type": "url",

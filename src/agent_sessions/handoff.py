@@ -993,7 +993,7 @@ def _cap(doc: str) -> str:
     return raw[: cap - len(marker)].decode("utf-8", "ignore").rstrip() + _CAP_MARKER
 
 
-def sanitize_seed(text: str) -> str:
+def sanitize_seed(text: str, *, cap: int | None = None) -> str:
     """Normalize a CLIENT-SUPPLIED seed (the Phase-2 editable preview) to exactly the
     guarantees the builders provide: control bytes stripped (the bracketed-paste breakout
     guard — an ESC could otherwise end the paste early and smuggle key input) and the hard
@@ -1004,6 +1004,9 @@ def sanitize_seed(text: str) -> str:
     never wrote. The builders truncate their own generated output (``_cap``) because
     there is no author to tell; here there is. Raises ``HandoffError(422)`` on empty or
     over-cap input — ``meta.cap`` tells the client the limit up front.
+
+    ``cap`` replaces the limit for a text the SERVER wrote and bounded itself and that no
+    terminal paste carries: a mission step's brief (`mission_structured.STEP_BRIEF_MAX`).
     """
     cleaned = _clean(text).strip()
     if not cleaned:
@@ -1015,8 +1018,9 @@ def sanitize_seed(text: str) -> str:
     # raw textarea bytes against ``meta.cap`` can therefore never invite a 422. The paste is
     # submitted by the delivery's own CR, so the newline was cosmetic anyway.
     size = len(cleaned.encode("utf-8"))
-    if size > SEED_CAP_BYTES:
-        raise HandoffError(422, f"handoff seed is too large: {size} bytes (cap {SEED_CAP_BYTES})")
+    limit = SEED_CAP_BYTES if cap is None else cap
+    if size > limit:
+        raise HandoffError(422, f"handoff seed is too large: {size} bytes (cap {limit})")
     return cleaned
 
 
