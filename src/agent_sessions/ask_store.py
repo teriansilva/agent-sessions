@@ -2387,17 +2387,19 @@ def _admit_made(op: str, made: object, secrets: list[str]) -> dict | None:
 
 
 def _admit_forge_made(op: str, made: object, secrets: list[str]) -> dict:
-    """What a forge confirmed (#2998): the issue's number and, for a comment, its id."""
+    """What a forge confirmed (#2998): the issue's number, for a comment its id, and for a change
+    which values the item has since (`ask_forge._seen`)."""
+    new = op in {"forge.issue", "forge.comment"}
     if not (
-        op in {"forge.issue", "forge.comment"}
+        (new or op in {"forge.edit", "forge.close", "forge.reopen", "forge.labels"})
         and isinstance(made, dict)
-        and set(made) == {"number", "comment"}
+        and set(made) == {"number", "comment"} | (set() if new else {"seen"})
         and all(type(v) is int and 0 <= v < 10**15 for v in made.values())
         and made["number"] > 0
         and (made["comment"] > 0) == (op == "forge.comment")
     ):
         raise ValueError("malformed forge record")
-    return {"number": made["number"], "comment": made["comment"]}
+    return {k: made[k] for k in sorted(made)}
 
 
 def _admit_entry_made(op: str, made: object, secrets: list[str]) -> dict | None:
@@ -2445,7 +2447,10 @@ def _admit_operation(e: dict, pid: str, tid: str, secrets: list[str], *, fresh: 
                 op.startswith(("storage.", "calendar.", "forge."))
                 and _CONNECTOR_ID_RE.match(target)
             )
-            or (op in {"storage.undo", "calendar.undo"} and _ACTION_ID_RE.match(target))
+            or (
+                op in {"storage.undo", "calendar.undo", "forge.undo"}
+                and _ACTION_ID_RE.match(target)
+            )
             or (
                 op in {"memory.edit", "memory.delete"}
                 and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", target)

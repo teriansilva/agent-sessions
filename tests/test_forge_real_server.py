@@ -16,6 +16,7 @@ from drive_harness import result
 from test_ask_operations import ai, answer, call, live  # noqa: F401
 from test_connectors_real_servers import BASE, SERVERS, servers  # noqa: F401
 from test_hq_mail_limit import default_mode  # noqa: F401
+from test_hq_undo import _cards, _undo
 
 pytestmark = pytest.mark.skipif(
     not SERVERS, reason="needs scripts/connectors-real-servers (CI only)"
@@ -27,14 +28,14 @@ class Forge:
     """One account's forge, as the server itself has it, with one repository of this test's own."""
 
     def __init__(self, s: dict, name: str):
-        self.s, self.repo = s, f"jordan/{name}"
+        self.s = s
         self.http = httpx.Client(
             base_url=f"{s['origin']}/api/v1",
             headers={"Authorization": f"token {s['own']}"},
-            timeout=60,
+            timeout=40,
             trust_env=False,
         )
-        self.do("POST", "/user/repos", 201, json={"name": name, "auto_init": True})
+        self.repo = f"jordan/{self._made(name)}"
         self.do("POST", f"/repos/{self.repo}/issues", 201, json={"title": "Flaky", "body": "x"})
         # Forgejo indexes a new issue for search in the background; HQ can only name one it found.
         for _ in range(60):
@@ -43,6 +44,17 @@ class Forge:
                 return
             time.sleep(0.5)
         raise AssertionError(f"the server's search never found the issue in {self.repo}")
+
+    def _made(self, name: str) -> str:
+        """A new repository's name. The server's first one can hang for a minute on the
+        busy CI host, so one that doesn't answer is left behind for another of a new name."""
+        for n in (name, f"{name}-2", f"{name}-3"):
+            try:
+                self.do("POST", "/user/repos", 201, json={"name": n, "auto_init": True})
+                return n
+            except httpx.TimeoutException:
+                continue
+        raise AssertionError("the server made no repository in three tries")
 
     def do(self, method: str, path: str, want: int, **kw):
         r = self.http.request(method, path, **kw)
@@ -130,3 +142,47 @@ def test_an_archived_repository_is_named_as_the_reason(live, ai, real):
     got = result(ask(live, ai, real, ("a", step)), "a")
     assert got.get("ran") == "failed" and "archived or locked" in got["outcome"], got
     assert real.comments(1) == []
+
+
+def test_changes_stand_there_and_undo_puts_them_back(live, ai, real):
+    """Title, text, labels and state of one issue, and Undo of each, newest first."""
+    connect(live, real, "write")
+    for name in ("bug", "prio/high", "prio/low"):
+        made = {"name": name, "color": "#d73a4a", "exclusive": "/" in name}
+        real.do("POST", f"/repos/{real.repo}/labels", 201, json=made)
+    one, page = f"/repos/{real.repo}/issues/1", f"/repos/{real.repo}/issues/1/labels"
+    real.do("PATCH", one, 201, json={"body": "One.\r\n\r\n- [ ] two  \r\n"})
+    real.do("PUT", page, 200, json={"labels": ["bug", "prio/low"]})
+    ref = {"item_ref": f"issue:{real.repo}#1"}
+
+    def now() -> dict:
+        i = real.do("GET", one, 200)
+        return {**{k: i[k] for k in ("title", "state")}, "body": i["body"].replace("\r\n", "\n"),
+                "labels": sorted(x["name"] for x in i["labels"])}  # fmt: skip
+
+    was = now()
+    script = ask(
+        live, ai, real,
+        ("a", {"action": "edit", **ref, "title": "Uhr “ü”", "old_text": "[ ] two",
+               "new_text": "[x] two\n\n" + TEXT}),
+        ("b", {"action": "set_labels", **ref, "add_labels": ["prio/high"],
+               "remove_labels": ["bug"]}),
+        ("c", {"action": "close", **ref}),
+    )  # fmt: skip
+    for c in "abc":
+        assert result(script, c).get("ran") == "done", result(script, c)
+    after = now()
+    assert after["title"] == "Uhr “ü”" and "[x] two\n\n" + TEXT in after["body"]
+    assert after["labels"] == ["prio/high"] and after["state"] == "closed"
+
+    cid = live.c.get("/api/ask/conversations").json()["conversations"][0]["id"]
+    for card in reversed(_cards(live, cid)):
+        assert card["can_undo"] is True, card
+        assert _undo(live, card["action_id"]).status_code == 202
+        end = time.monotonic() + 60
+        while not next(c for c in _cards(live, cid) if c["action_id"] == card["action_id"]).get(
+            "undone"
+        ):
+            assert time.monotonic() < end, _cards(live, cid)[-1]
+            time.sleep(0.2)
+    assert now() == was

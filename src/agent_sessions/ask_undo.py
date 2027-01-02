@@ -48,6 +48,8 @@ _CALENDAR = (
     "calendar.contact_change",
 )
 
+_FORGE = ("forge.issue", "forge.edit", "forge.close", "forge.reopen", "forge.labels")
+
 #: A project's name or colour is undone only through the store's own precondition (`if_name` /
 #: `if_color`, compared under its lock), so a change landing after the last read still wins. A
 #: session rename has no such precondition (and its old title may have been the AI's), so it
@@ -76,6 +78,8 @@ INVERSE: dict[str, tuple[str, Callable[[dict], dict]]] = {
     "storage.move": ("storage.undo", _SAME),
     # Calendar and contacts (#2881): a change is put back, what HQ added is taken out again.
     **dict.fromkeys(_CALENDAR, ("calendar.undo", _SAME)),
+    # What HQ changed on a forge (#2998) is put back, an issue it opened is closed.
+    **dict.fromkeys(_FORGE, ("forge.undo", _SAME)),
 }
 
 
@@ -92,7 +96,7 @@ _TARGET: dict[str, Callable[[dict], object]] = {
     "storage.upload": _filed,
     "storage.folder": _filed,
     "storage.move": _filed,
-    **dict.fromkeys(_CALENDAR, _filed),
+    **dict.fromkeys((*_CALENDAR, *_FORGE), _filed),
 }
 
 #: What must still hold for an undo to run, read live as the operator: ``op -> (fact, value from

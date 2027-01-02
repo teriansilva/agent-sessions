@@ -24,4 +24,4 @@ scopes = ["read:user", "read:issue", "read:repository", "write:issue"]
 read = ["repos", "issues", "pulls", "ci", "files"]
 
 [docs]
-setup = "Create a token in Forgejo under Settings → Applications with read:user, read:issue and read:repository. With write:issue instead of read:issue, HQ can also open issues and comment."
+setup = "Create a token in Forgejo under Settings → Applications with read:user, read:issue and read:repository. With write:issue instead of read:issue, HQ can also open, comment on and change issues and pull requests."

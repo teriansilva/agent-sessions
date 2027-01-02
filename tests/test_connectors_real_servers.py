@@ -357,11 +357,26 @@ class Box:
         self.s, self.context = s, ssl.create_default_context(cafile=s["ca"])
         self.context.check_hostname = False  # the test's own client connects by address
 
+    def _signed_in(self) -> imaplib.IMAP4_SSL:
+        """The server drops a connection now and then on an overloaded runner. This is the test's
+        own way in, never the code under test, so it tries again."""
+        for left in (2, 1, 0):
+            try:
+                c = imaplib.IMAP4_SSL(
+                    "127.0.0.1", self.s["imaps"], ssl_context=self.context, timeout=60
+                )
+                c.login(MAILBOX, self.s["password"])
+                return c
+            except (imaplib.IMAP4.abort, OSError):
+                if not left:
+                    raise
+                time.sleep(3)
+        raise AssertionError("unreachable")
+
     @contextlib.contextmanager
     def session(self):
-        c = imaplib.IMAP4_SSL("127.0.0.1", self.s["imaps"], ssl_context=self.context)
+        c = self._signed_in()
         try:
-            c.login(MAILBOX, self.s["password"])
             yield c
         finally:
             with contextlib.suppress(Exception):

@@ -1,0 +1,20 @@
+{
+  "forge.issueDescribe": "Opens the issue “{title}” in {repo}, as “{account}” on {host}.",
+  "forge.commentDescribe": "Comments on {repo}#{number}, as “{account}” on {host}.",
+  "forge.opened": "Opened {repo}#{number}, as “{account}” on {host}.",
+  "forge.commented": "Commented on {repo}#{number}, as “{account}” on {host}.",
+  "forge.editDescribe": "Changes {what, select, title {the title} text {the text} other {the title and the text}} of {repo}#{number}, as “{account}” on {host}.",
+  "forge.closeDescribe": "Closes {repo}#{number}, as “{account}” on {host}.",
+  "forge.reopenDescribe": "Reopens {repo}#{number}, as “{account}” on {host}.",
+  "forge.labelsDescribe": "Changes the labels of {repo}#{number}, as “{account}” on {host}.",
+  "forge.undoDescribe": "Undoes what HQ changed, as “{account}” on {host}.",
+  "forge.edited": "Changed {what, select, title {the title} text {the text} other {the title and the text}} of {repo}#{number}, as “{account}” on {host}.",
+  "forge.closed": "Closed {repo}#{number}, as “{account}” on {host}.",
+  "forge.reopened": "Reopened {repo}#{number}, as “{account}” on {host}.",
+  "forge.labelled": "Changed the labels of {repo}#{number}, as “{account}” on {host}.",
+  "forge.undone": "Undone: {repo}#{number} is as it was before, as “{account}” on {host}.",
+  "forge.undoneClosed": "Undone: closed {repo}#{number}, as “{account}” on {host}.",
+  "forge.failed": "Nothing was written as “{account}” on {host}: {why, select, forbidden {the token may not write there, or the conversation is locked} rejected {the forge no longer accepts the token} not_found {it isn’t there, or the token can’t see it} issues_off {issues are switched off there} archived {the repository is archived or locked} invalid {the forge didn’t accept the title or text} too_large {the text is too long for the forge} rate_limited {the forge’s rate limit is used up for now} moved {the repository moved; look it up again} unreachable {the forge can’t be reached} write_disabled {the connector is off} stale {the connector changed} secret_now {the text now holds a secret} changed {it changed since HQ read it} blocked {the forge doesn’t allow that right now, for example because something still depends on it} label_gone {one of the labels is no longer there} other {the forge refused it}}.",
+  "forge.unconfirmed": "No clear answer came back, so it may or may not be there. Look at {repo} on {host} (account “{account}”) before you ask again.",
+  "forge.tooMany": "HQ wrote there {n} times in the last hour; tap again later. Nothing was sent."
+}

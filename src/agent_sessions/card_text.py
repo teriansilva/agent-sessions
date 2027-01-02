@@ -30,10 +30,12 @@ from .notify_text import Msg
 #: namespaces: the browser build never ships them). Split so each stays within the server
 #: catalogs' per-namespace cap: ``cards`` for the operation cards, ``cardsSteps`` for a step
 #: list's outcomes and the command card, ``cardsCalendar`` for the calendar sentences that name
-#: a time (their day and clock in the reader's language, :data:`KINDS`).
-NAMESPACES = ("cards", "cardsSteps", "cardsCalendar")
+#: a time (their day and clock in the reader's language, :data:`KINDS`), ``cardsForge`` for what HQ
+#: writes on a forge.
+NAMESPACES = ("cards", "cardsSteps", "cardsCalendar", "cardsForge")
 _ID_RE = re.compile(
-    r"(?:cards|cardsSteps|cardsCalendar)\.[A-Za-z][A-Za-z0-9]{0,40}\.[A-Za-z][A-Za-z0-9]{0,60}"
+    r"(?:cards|cardsSteps|cardsCalendar|cardsForge)"
+    r"\.[A-Za-z][A-Za-z0-9]{0,40}\.[A-Za-z][A-Za-z0-9]{0,60}"
 )
 _VALUE_RE = re.compile(r"[a-z][A-Za-z0-9]{0,30}")
 VALUES_MAX = 10

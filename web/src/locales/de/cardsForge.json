@@ -1,0 +1,20 @@
+{
+  "forge.issueDescribe": "Öffnet das Issue „{title}“ in {repo}, als „{account}“ auf {host}.",
+  "forge.commentDescribe": "Kommentiert {repo}#{number}, als „{account}“ auf {host}.",
+  "forge.opened": "{repo}#{number} geöffnet, als „{account}“ auf {host}.",
+  "forge.commented": "{repo}#{number} kommentiert, als „{account}“ auf {host}.",
+  "forge.editDescribe": "Ändert {what, select, title {den Titel} text {den Text} other {Titel und Text}} von {repo}#{number}, als „{account}“ auf {host}.",
+  "forge.closeDescribe": "Schließt {repo}#{number}, als „{account}“ auf {host}.",
+  "forge.reopenDescribe": "Öffnet {repo}#{number} wieder, als „{account}“ auf {host}.",
+  "forge.labelsDescribe": "Ändert die Labels von {repo}#{number}, als „{account}“ auf {host}.",
+  "forge.undoDescribe": "Macht rückgängig, was HQ geändert hat, als „{account}“ auf {host}.",
+  "forge.edited": "{what, select, title {Titel} text {Text} other {Titel und Text}} von {repo}#{number} geändert, als „{account}“ auf {host}.",
+  "forge.closed": "{repo}#{number} geschlossen, als „{account}“ auf {host}.",
+  "forge.reopened": "{repo}#{number} wieder geöffnet, als „{account}“ auf {host}.",
+  "forge.labelled": "Labels von {repo}#{number} geändert, als „{account}“ auf {host}.",
+  "forge.undone": "Rückgängig gemacht: {repo}#{number} ist wieder wie vorher, als „{account}“ auf {host}.",
+  "forge.undoneClosed": "Rückgängig gemacht: {repo}#{number} geschlossen, als „{account}“ auf {host}.",
+  "forge.failed": "Als „{account}“ auf {host} wurde nichts geschrieben: {why, select, forbidden {das Token darf dort nicht schreiben, oder die Unterhaltung ist gesperrt} rejected {der Server nimmt das Token nicht mehr an} not_found {es ist nicht da, oder das Token sieht es nicht} issues_off {Issues sind dort ausgeschaltet} archived {das Repository ist archiviert oder gesperrt} invalid {der Server hat Titel oder Text nicht angenommen} too_large {der Text ist zu lang für den Server} rate_limited {das Anfragelimit des Servers ist gerade aufgebraucht} moved {das Repository ist umgezogen; such es noch einmal} unreachable {der Server ist nicht erreichbar} write_disabled {der Connector ist aus} stale {der Connector hat sich geändert} secret_now {der Text enthält jetzt ein Geheimnis} changed {es wurde geändert, seit HQ es gelesen hat} blocked {die Forge lässt das gerade nicht zu, zum Beispiel weil noch etwas davon abhängt} label_gone {eines der Labels gibt es nicht mehr} other {der Server hat es abgelehnt}}.",
+  "forge.unconfirmed": "Es kam keine klare Antwort, also ist es vielleicht da, vielleicht nicht. Sieh in {repo} auf {host} nach (Konto „{account}“), bevor du noch einmal fragst.",
+  "forge.tooMany": "HQ hat dort in der letzten Stunde {n}-mal geschrieben; tippe später noch einmal. Es wurde nichts gesendet."
+}

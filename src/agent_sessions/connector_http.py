@@ -977,16 +977,23 @@ _SEND_PATHS = {
         r"/[A-Za-z0-9._~%-]+"
     ),
 }
-#: What HQ writes on a forge (#2998), one request each and nothing else: the path with its owner,
-#: repository and number, and the JSON fields it may carry. No route deletes anything.
+#: What HQ writes on a forge (#2998), one request each and nothing else: the method, the path with
+#: its owner, repository and number, and the JSON fields it carries. No route deletes anything.
 FORGE_WRITES = {
-    "issue": ("/repos/{o}/{r}/issues", ("title", "body")),
-    "comment": ("/repos/{o}/{r}/issues/{n}/comments", ("body",)),
+    "issue": ("POST", "/repos/{o}/{r}/issues", ("title", "body")),
+    "comment": ("POST", "/repos/{o}/{r}/issues/{n}/comments", ("body",)),
+    "title": ("PATCH", "/repos/{o}/{r}/issues/{n}", ("title",)),
+    "text": ("PATCH", "/repos/{o}/{r}/issues/{n}", ("body",)),
+    "title_text": ("PATCH", "/repos/{o}/{r}/issues/{n}", ("title", "body")),
+    "state": ("PATCH", "/repos/{o}/{r}/issues/{n}", ("state",)),
+    "labels": ("PUT", "/repos/{o}/{r}/issues/{n}/labels", ("labels",)),
 }
+#: The ones that change an item: their answer says how it stands now.
+FORGE_CHANGES = frozenset({"title", "text", "title_text", "state", "labels"})
 FORGE_BASES = {"forgejo-api": "/api/v1", "github-rest": ""}
 _FORGE_PATH_RE = re.compile(
     r"(?:/api/v1)?/repos/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}"
-    r"/issues(?:/[1-9][0-9]{0,9}/comments)?"
+    r"/issues(?:/[1-9][0-9]{0,9}(?:/comments|/labels)?)?"
 )
 #: A forge answers with what it stored, so its reply is as long as the text and more.
 _FORGE_REPLY_MAX = 1024 * 1024
@@ -1146,8 +1153,11 @@ def _message_id(adapter: str, reply: object) -> str:
 
 
 def _forge_id(what: str, reply: object) -> str:
-    """The number of the issue a forge opened, or the id of the comment it stored."""
-    got = reply.get("number" if what == "issue" else "id") if isinstance(reply, dict) else None
+    """The number of the issue a forge opened or changed, or the id of the comment it stored. The
+    answer to new labels is their list, which has neither: "0"."""
+    if what == "labels":
+        return "0" if isinstance(reply, list) else ""
+    got = reply.get("id" if what == "comment" else "number") if isinstance(reply, dict) else None
     return str(got) if type(got) is int and 0 < got < 10**15 else ""
 
 
@@ -1166,7 +1176,8 @@ def _forge_refusal(status: int, headers: httpx.Headers) -> dict:
         else "moved"
         if status < 400
         else {401: "rejected", 403: "forbidden", 404: "not_found", 410: "issues_off",
-              413: "too_large", 422: "invalid", 423: "archived"}.get(status, "refused")
+              412: "blocked", 413: "too_large", 422: "invalid",
+              423: "archived"}.get(status, "refused")
     )  # fmt: skip
     return {"outcome": "failed", "code": code, "message_id": "", "status": status}
 
@@ -1292,7 +1303,8 @@ async def _send_once(
     mid = _forge_id(forge, reply) if forge else _message_id(bound.adapter, reply)
     if not mid:
         return {"outcome": "unconfirmed", "code": "no_message_id", "message_id": ""}
-    return {"outcome": "sent", "code": "", "message_id": mid}
+    out = {"outcome": "sent", "code": "", "message_id": mid}
+    return {**out, "reply": reply} if forge in FORGE_CHANGES else out
 
 
 async def mx_login(origin: str, user: str, password: str, name: str) -> dict:
@@ -1454,21 +1466,30 @@ async def _send(
     return out
 
 
+def _forge_value(key: str, value: object) -> bool:
+    if key == "state":
+        return value in ("open", "closed")
+    if key == "labels":
+        return isinstance(value, list) and all(type(v) in (int, str) and v for v in value)
+    return isinstance(value, str)
+
+
 async def _forge_write(
-    bound: Bound, what: str, at: dict[str, str], body: dict[str, str], final_check: FinalCheck
+    bound: Bound, what: str, at: dict[str, str], body: dict, final_check: FinalCheck
 ) -> dict:
     """THE forge write site (#2998): one member of `FORGE_WRITES`, in one request, never repeated.
     A forge has no key that would make a repeat harmless, so a lost answer stays `unconfirmed`."""
-    path, keys = FORGE_WRITES[what]
+    method, path, keys = FORGE_WRITES[what]
     path = FORGE_BASES.get(bound.adapter, "") + path.format(**at)
     if (
         not bound.for_forge
         or bound.adapter not in FORGE_BASES
         or set(body) != set(keys)
+        or not all(_forge_value(k, v) for k, v in body.items())
         or not _FORGE_PATH_RE.fullmatch(path)
     ):
         return {"outcome": "failed", "code": "refused", "message_id": ""}
-    return await _send_once(bound, "POST", path, body, final_check, forge=what)
+    return await _send_once(bound, method, path, body, final_check, forge=what)
 
 
 async def _edit(

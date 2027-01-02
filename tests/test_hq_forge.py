@@ -136,7 +136,7 @@ def test_he_asks_and_hq_opens_an_issue_and_comments_on_it(live, ai, wire):
     assert one["line"] is True and one["forge_url"] == opened["url"]
     assert one["summary"] == f"Opened ops/app#41, as “commander” on {wire.host}."
     assert two["summary"] == f"Commented on ops/app#41, as “commander” on {wire.host}."
-    assert "can_undo" not in one
+    assert one["can_undo"] is True and "can_undo" not in two
 
 
 def test_a_pull_request_takes_a_comment_and_an_issue_needs_no_text(live, ai, wire):
@@ -198,12 +198,18 @@ def test_the_transport_sends_only_what_its_table_names(wire):
         write(at={**at, "r": "../../user"}),
         write(at={**at, "n": "1/lock"}),
         write(body={"body": "x", "state": "closed"}),
+        write(what="state", body={"state": "deleted"}),
+        write(what="labels", body={"labels": [{"id": 1}]}),
         write(b=replace(bound, for_forge=False)),
         write(b=replace(bound, adapter="nextcloud")),
     ]
-    assert [r["code"] for r in refused] == ["refused"] * 5
+    assert [r["code"] for r in refused] == ["refused"] * 7
     assert wire.got == []
-    assert set(connector_http.FORGE_WRITES) == {"issue", "comment"}
+    # What there is: nothing deletes, and an item's own fields are the only ones it can set.
+    assert {(m, *keys) for m, _p, keys in connector_http.FORGE_WRITES.values()} == {
+        ("POST", "title", "body"), ("POST", "body"), ("PATCH", "title"), ("PATCH", "body"),
+        ("PATCH", "title", "body"), ("PATCH", "state"), ("PUT", "labels"),
+    }  # fmt: skip
     assert write()["outcome"] == "sent"
 
 

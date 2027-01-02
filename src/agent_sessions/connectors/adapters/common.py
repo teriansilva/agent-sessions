@@ -59,6 +59,11 @@ def count(v: object) -> int:
     return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else 0
 
 
+def label_names(rows: object) -> list[str]:
+    rows = rows if isinstance(rows, list) else []
+    return [text(x.get("name"), 100) for x in rows if isinstance(x, dict)]
+
+
 def login(user: object) -> str:
     return text(user.get("login"), 100) if isinstance(user, dict) else ""
 

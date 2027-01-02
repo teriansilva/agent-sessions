@@ -36,6 +36,7 @@ from .common import (
     contents_path,
     dir_entries,
     file_text,
+    label_names,
     valid_name,
     valid_path,
     web_url,
@@ -193,6 +194,7 @@ async def read_issue(bound: Bound, o: str, r: str, n: int) -> dict:
         "state": _str(issue.get("state"), 20),
         "author": _login(issue.get("user")),
         "body": _str(issue.get("body")),
+        "labels": label_names(issue.get("labels")),
         "comments": [
             {
                 "author": _login(c.get("user")),

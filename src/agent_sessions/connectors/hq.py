@@ -50,7 +50,7 @@ from urllib.parse import urlsplit
 from .. import ask_pages, ask_store, connector_http, connector_imap, prompts, template_secrets
 from . import inventory, store
 from . import manifest as manifest_mod
-from .adapters import common, for_kind
+from .adapters import common, for_kind, forge_items
 
 QUERY_MAX = 200
 TITLE_MAX = 200
@@ -557,6 +557,7 @@ async def read(turn: TurnConnectors, args: dict) -> tuple[dict, dict]:
                 "title": _guard(issue["title"], TITLE_MAX, secrets),
                 "state": issue["state"],
                 "author": _guard(issue["author"], 100, secrets),
+                "labels": issue["labels"],
                 "body": _guard(issue["body"], BODY_MAX, secrets),
                 "comments_total": total,
                 "comments": comments,
@@ -624,6 +625,12 @@ async def read(turn: TurnConnectors, args: dict) -> tuple[dict, dict]:
     await _settle(listed)
     if "refs" in payload:
         payload["refs"] = [m for ref in payload["refs"] if (m := turn.mint(idx, ref))]
+    if kind == "issue":
+        # HQ may replace a text only if it was shown the whole of it (#2998, `ask_forge`).
+        whole = payload["body"] == issue["body"]
+        turn.versions[(idx, args["item_ref"])] = (
+            forge_items.text_version(issue["body"]) if whole else ""
+        )
     return result, {"count": 1, "length": length}
 
 

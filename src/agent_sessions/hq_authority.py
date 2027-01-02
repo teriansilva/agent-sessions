@@ -215,6 +215,13 @@ CLASS_OF: dict[str, str] = {
     # an issue or a comment on the Commander's connected forge (#2998), under his account there
     "forge.issue": "external",
     "forge.comment": "external",
+    # ... and a change to one: title, text, state, labels
+    "forge.edit": "external",
+    "forge.close": "external",
+    "forge.reopen": "external",
+    "forge.labels": "external",
+    # its Undo: only his tap stages it (`ask_undo`)
+    "forge.undo": "external",
     # single entries in the Commander's own calendar and contacts (#2881), never one with guests,
     # only where he let HQ change things
     "calendar.add": "external",

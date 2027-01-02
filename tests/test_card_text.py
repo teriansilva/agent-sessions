@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import ast
 import json
+import re
 import uuid
 from pathlib import Path
 
@@ -392,6 +393,15 @@ def _said_time_before(said: str) -> str:
 @pytest.mark.parametrize("said", _TIMES)
 def test_a_time_in_english_is_the_old_wording(said):
     assert card_text.said_when(i18n.SOURCE, said) == _said_time_before(said)
+
+
+def test_every_forge_message_the_server_names_is_in_the_english_catalog():
+    text = (SRC / "ask_forge.py").read_text(encoding="utf-8")
+    said = json.loads((SRC / "locales/en/cardsForge.json").read_text(encoding="utf-8"))
+    ends = {"edited", "closed", "reopened", "labelled"}
+    asked = {f"{k}Describe" for k in ("comment", "close", "reopen", "labels")}
+    named = set(re.findall(r'"cardsForge\.forge\.(\w+)"', text))
+    assert {f"forge.{k}" for k in ends | asked | named} == set(said)
 
 
 def test_every_calendar_time_message_the_server_names_is_in_the_english_catalog():

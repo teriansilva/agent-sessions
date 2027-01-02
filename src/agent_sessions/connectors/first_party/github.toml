@@ -25,4 +25,4 @@ scopes = ["contents:read", "issues:read", "pull_requests:read", "commit_statuses
 read = ["repos", "issues", "pulls", "ci", "files"]
 
 [docs]
-setup = "Create a fine-grained token on GitHub under Settings → Developer settings → Personal access tokens, for the repositories HQ may read, with read-only access to Contents, Issues, Pull requests, Commit statuses and Actions. With read and write access to Issues and Pull requests, HQ can also open issues and comment."
+setup = "Create a fine-grained token on GitHub under Settings → Developer settings → Personal access tokens, for the repositories HQ may read, with read-only access to Contents, Issues, Pull requests, Commit statuses and Actions. With read and write access to Issues and Pull requests, HQ can also open, comment on and change them."

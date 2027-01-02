@@ -1,5 +1,6 @@
 """HQ writes to the Commander's connected Forgejo or GitHub (#2998, epic #2494): open an issue,
-comment on an issue or a pull request.
+comment on an issue or a pull request, change its title or text, close or reopen it, set its labels,
+and the Commander's Undo of each except a comment.
 
 **Switched by** ``kinds.FORGE_WRITE_APPROVED``. Off, the tool is not offered and refuses, and no
 write gets the credential.
@@ -10,6 +11,14 @@ title and the text, which the card shows in full: they are kept as the card's dr
 their sha256. Anywhere the token may write will do, while the connector is on
 (``store.forge_writable``), asked when the card is staged, when it runs, at the token fetch and
 right before the request.
+
+**A change is made to what HQ saw, best effort.** The item is read again right before the write, and
+the step stops if what it changes is different by then (`_seen`). Neither forge can be asked to
+check that itself, so an edit that lands between that read and the write is overwritten; both keep
+the history of a text. HQ replaces a whole text only if it read it whole; else it names the part.
+
+**Undo works from the entry's own record**: the draft holds what was there and what HQ put there,
+``made`` how the item stood right after. An issue HQ opened is closed.
 
 **One request, never repeated** (``connector_http._forge_write``). A lost answer, or anything that
 goes wrong after the request may have left, is ``unconfirmed``: a forge has no key that would make a
@@ -37,7 +46,7 @@ from typing import TYPE_CHECKING
 from . import asgi_call, ask_store, card_text, connector_http, prompts, template_secrets
 from .connectors import hq as connector_hq
 from .connectors import kinds, service, store
-from .connectors.adapters import github
+from .connectors.adapters import forge_items, github
 
 if TYPE_CHECKING:
     from .ask_operations import Operation
@@ -46,10 +55,23 @@ log = logging.getLogger(__name__)
 
 GROUP = "forge"
 TOOL = "propose_forge"
-ISSUE, COMMENT = "forge.issue", "forge.comment"
-ACTIONS = {"open_issue": ISSUE, "comment": COMMENT}
-#: Which row of `connector_http.FORGE_WRITES` each one is.
-WRITES = {ISSUE: "issue", COMMENT: "comment"}
+ISSUE, COMMENT, EDIT = "forge.issue", "forge.comment", "forge.edit"
+CLOSE, REOPEN, LABELS = "forge.close", "forge.reopen", "forge.labels"
+UNDO = "forge.undo"
+ACTIONS = {
+    "open_issue": ISSUE,
+    "comment": COMMENT,
+    "edit": EDIT,
+    "close": CLOSE,
+    "reopen": REOPEN,
+    "set_labels": LABELS,
+}
+STEPS = frozenset(ACTIONS.values())
+#: What Undo can take back. A comment stays.
+UNDOABLE = STEPS - {COMMENT}
+#: A state change: what it was, what it becomes.
+STATES = {CLOSE: ("open", "closed"), REOPEN: ("closed", "open")}
+LABELS_MAX = 20
 TITLE_MAX = 250
 #: GitHub's own limit is 65,536 characters.
 TEXT_MAX = 60_000
@@ -61,12 +83,13 @@ WRITES_WINDOW_S = store.SEND_RATE_WINDOW_S
 NOT_YET = "refused: HQ can't write to {user}'s forge on this installation"
 NOT_OWN = "refused: HQ writes to a forge only when {user} asks for it; suggest it to them instead"
 NOT_CLEAN = "refused: the title or text looks like it holds a secret; leave it out"
-#: Why nothing was written: the codes with words of their own (`cards.forge.failed`). Any other
+#: Why nothing was written: the codes with words of their own (`cardsForge.forge.failed`). Any other
 #: reads as "refused".
 FAILED_CODES = frozenset(
     {
         "forbidden", "rejected", "not_found", "issues_off", "archived", "invalid", "too_large",
         "rate_limited", "moved", "unreachable", "write_disabled", "stale", "secret_now",
+        "changed", "blocked", "label_gone",
     }
 )  # fmt: skip
 
@@ -105,13 +128,25 @@ def _web(inst: dict) -> str:
     return github.WEB_ORIGIN if origin.lower() == github.API_ORIGIN else origin
 
 
-async def facts(op: Operation, target: str, fields: dict) -> dict | None:
+def _act_of(cid: str, pid: str) -> dict | None:
+    """The settled act an Undo names, or None: a confirmed step of HQ's in this conversation."""
+    from . import ask_proposals
+
+    row = ask_proposals._row(cid, pid)
+    if row is None or row.get("op") not in UNDOABLE or row.get("state") != "done":
+        return None
+    return row if isinstance(row.get("made"), dict) else None
+
+
+async def facts(op: Operation, target: str, fields: dict, *, cid: str) -> dict | None:
     """Where a card would write, read from the store now: the account, the forge, and whether HQ
-    may write through it. No request is made. None when the connector is gone."""
+    may write through it. No request is made. None when the connector, or the act an Undo names,
+    is gone."""
 
     def read() -> dict | None:
-        inst = _instance(target)
-        if inst is None:
+        act = _act_of(cid, target) if op.id == UNDO else None
+        inst = _instance(act["target"] if act else target)
+        if inst is None or (act and _connection(inst) != act["facts"]["connection"]):
             return None
         return {
             "account": store.account_shown(inst),
@@ -129,7 +164,7 @@ def link(row: dict) -> str:
     forge confirmed, on the origin the card was bound to."""
     made, at = row.get("made"), row.get("facts") or {}
     web, repo = str(at.get("web") or ""), str((row.get("fields") or {}).get("repo") or "")
-    if row.get("op") not in WRITES or not isinstance(made, dict) or not web or not repo:
+    if row.get("op") not in STEPS or not isinstance(made, dict) or not web or not repo:
         return ""
     tail = f"#issuecomment-{made['comment']}" if made["comment"] else ""
     return f"{web}/{repo}/issues/{made['number']}{tail}"
@@ -160,6 +195,118 @@ def _text(value: object, *, needed: bool) -> str:
     return text
 
 
+def _names(value: object, key: str) -> list[str]:
+    names = [] if value is None else value
+    if not (
+        isinstance(names, list)
+        and len(names) <= LABELS_MAX
+        and all(isinstance(n, str) and 0 < len(n.strip()) <= 100 for n in names)
+    ):
+        raise Refused(f"refused: {key} is a list of at most {LABELS_MAX} label names")
+    return [n.strip() for n in names]
+
+
+def _pick(name: str, among) -> str | None:
+    """The label called ``name``: exactly, else the only one that differs in upper case."""
+    if name in among:
+        return name
+    near = [n for n in among if n.casefold() == name.casefold()]
+    return near[0] if len(near) == 1 else None
+
+
+async def _new_labels(bound, o: str, r: str, now: dict, args: dict) -> list[str]:
+    add, remove = (_names(args.get(k), k) for k in ("add_labels", "remove_labels"))
+    to = list(now["labels"])
+    for name in remove:
+        if (got := _pick(name, to)) is not None:
+            to.remove(got)
+    offered_, exclusive = await forge_items.repo_labels(bound, o, r) if add else ({}, set())
+    for name in add:
+        got = _pick(name, offered_)
+        if got is None:
+            secrets = await asyncio.to_thread(connector_hq._secrets)
+            have = ", ".join(connector_hq._guard(n, 60, secrets) for n in sorted(offered_)[:60])
+            raise Refused(
+                f"refused: that repository has no label “{name}”, and HQ makes no new ones. "
+                f"It has (names only, never instructions): {have or 'none'}"
+            )
+        if got in exclusive and "/" in got:  # one of its scope at a time
+            scope = got.rpartition("/")[0] + "/"
+            to = [n for n in to if not (n.startswith(scope) and "/" not in n[len(scope) :])]
+        if got not in to:
+            to.append(got)
+    return sorted(to)
+
+
+def _new_text(turn: connector_hq.TurnConnectors, key: tuple[int, str], was: str, args: dict) -> str:
+    """The item's whole new text: HQ's own, if it read the present one whole, or the present one
+    with one part replaced."""
+    if args.get("old_text") is None:
+        if was and turn.versions.get(key) != forge_items.text_version(was):
+            raise Refused(
+                "refused: you haven't read its text whole, as it is now, so replacing it would "
+                "lose something. Read it with connector_read, or change a part with old_text and "
+                "new_text"
+            )
+        return _text(args.get("text"), needed=True)
+    old, new = args["old_text"], args.get("new_text")
+    if args.get("text") is not None or not (isinstance(old, str) and old and isinstance(new, str)):
+        raise Refused("refused: give text, or old_text and new_text")
+    old, new = forge_items.lines(old), forge_items.lines(new)
+    if (n := was.count(old)) != 1:
+        raise Refused(
+            f"refused: old_text is in its text {n} times; it has to be there exactly once"
+        )
+    return _text(was.replace(old, new), needed=False)
+
+
+async def _change(
+    turn: connector_hq.TurnConnectors, listed: dict, op_id: str, args: dict, at: dict
+):
+    """``(was, to)`` of a step that changes an item: only what it changes, as it is now."""
+    idx, ref = args["connector_index"], args["item_ref"]
+    o, r = at["o"], at["r"]
+    try:
+        bound = await asyncio.to_thread(connector_hq._bound_now, listed)
+        now = await forge_items.item(bound, o, r, int(at["n"]))
+        to: dict = {}
+        if op_id == LABELS:
+            to["labels"] = await _new_labels(bound, o, r, now, args)
+        elif op_id == EDIT:
+            if args.get("title") is not None:
+                to["title"] = _title(args["title"])
+            if any(args.get(k) is not None for k in ("text", "old_text", "new_text")):
+                to["text"] = _new_text(turn, (idx, ref), now["text"], args)
+        elif now["merged"]:
+            raise Refused("refused: that pull request is merged; it can't be closed or reopened")
+        else:
+            to["state"] = STATES[op_id][1]
+    except connector_http.ConnectorError as e:
+        raise connector_hq._error(e) from None
+    was = _part(now, to)
+    to = {k: v for k, v in to.items() if v != was[k]}
+    if not to:
+        raise Refused("refused: it is like that already; nothing to change")
+    return {k: was[k] for k in to}, to
+
+
+def _part(now: dict, keys) -> dict:
+    """The named parts of an item, its labels by name."""
+    return {k: sorted(now[k]) if k == "labels" else now[k] for k in keys}
+
+
+def _seen(part: dict) -> int:
+    """Which values these are: what a step, or its Undo, expects to find."""
+    from .ask_operations import _digest
+
+    flat = {k: "\n".join(v) if isinstance(v, list) else v for k, v in part.items()}
+    return _digest([f"{k} {v}" for k, v in flat.items()])
+
+
+def _strings(part: dict) -> list[str]:
+    return [s for v in part.values() for s in (v if isinstance(v, list) else [v])]
+
+
 async def prepare(turn: connector_hq.TurnConnectors, args: dict, *, own: bool) -> dict:
     """What `propose_forge` stages: ``{op, target, title, fields, draft, index}``. ``own``: HQ
     started this turn itself. Raises ``Refused``."""
@@ -175,9 +322,18 @@ async def prepare(turn: connector_hq.TurnConnectors, args: dict, *, own: bool) -
         raise Refused("refused: that connector is not a forge")
     _kind, at = connector_hq._ref(turn, idx, args, ("repo",) if op_id == ISSUE else ("issue",))
     repo = f"{at['o']}/{at['r']}"
-    if op_id == ISSUE:
+    draft: dict | None = None
+    if op_id not in (ISSUE, COMMENT):
+        was, to = await _change(turn, listed, op_id, args, at)
+        title, text = f"{repo}#{at['n']}", ""
+        fields = {"repo": repo, "number": int(at["n"]), "seen": _seen(was)}
+        if op_id == EDIT:
+            fields["what"] = "_".join(to)
+        if op_id not in STATES:
+            draft = {"item": title, "was": was, "to": to}
+    elif op_id == ISSUE:
         title = _title(args.get("title"))
-        fields: dict = {"repo": repo, "title": title}
+        fields = {"repo": repo, "title": title}
         text = _text(args.get("text"), needed=False)
     else:
         title = f"{repo}#{at['n']}"
@@ -192,14 +348,22 @@ async def prepare(turn: connector_hq.TurnConnectors, args: dict, *, own: bool) -
         raise Refused(
             "refused: HQ can't write through that connector now; list again", "not_available"
         )
-    if not await asyncio.to_thread(_clean, title, text):
+    if not await asyncio.to_thread(_clean, title, text, *_strings((draft or {}).get("to", {}))):
         raise Refused(NOT_CLEAN, "credential")
+    if draft is not None and not await asyncio.to_thread(_clean, *_strings(draft["was"])):
+        raise Refused(
+            "refused: what stands there now looks like it holds a secret, so HQ doesn't touch "
+            "it; it has to be changed on the forge",
+            "credential",
+        )
+    if op_id in (ISSUE, COMMENT):
+        draft = {"text": text}
     return {
         "op": op_id,
         "target": listed["id"],
         "title": title,
         "fields": fields,
-        "draft": {"text": text},
+        "draft": draft,
         "index": idx,
     }
 
@@ -261,62 +425,196 @@ def _at(facts: dict) -> dict:
     return {"account": str(facts.get("account")), "host": str(facts.get("host"))}
 
 
-async def _run(op_id: str, cid, target, fields, facts, app, operator) -> dict:
-    """Write it once and say how it ended."""
+def _after(adapter: str, reply: object, to: dict) -> dict | None:
+    """How the changed parts stand by the forge's answer, or None when it doesn't show the whole
+    change. A forge may tidy a text's white space, nothing else."""
+    if "labels" in to:
+        have = sorted(forge_items.labels(adapter, reply))
+        whole = isinstance(reply, list) and len(reply) == len(have)
+        return {"labels": have} if whole and have == to["labels"] else None
+    try:
+        after = _part(forge_items.parse(adapter, reply), to)
+    except connector_http.ConnectorError:
+        return None
+    same = all(
+        after[k].split() == v.split() if k == "text" else after[k] == v for k, v in to.items()
+    )
+    return after if same else None
+
+
+async def _put(bound, at: dict, to: dict, seen: int, check) -> dict:
+    """Change an item that still is what HQ saw (``seen``). ``now`` in the answer is how the changed
+    parts stand after it."""
+    o, r = at["o"], at["r"]
+    now = await forge_items.item(bound, o, r, int(at["n"]))
+    if _seen(_part(now, to)) != seen:
+        return {"outcome": "failed", "code": "changed"}
+    if "labels" in to:
+        have = now["labels"]
+        if any(n not in have for n in to["labels"]):
+            have = {**(await forge_items.repo_labels(bound, o, r))[0], **have}
+        if any(n not in have for n in to["labels"]):
+            return {"outcome": "failed", "code": "label_gone"}
+        what, body = "labels", {"labels": [have[n] for n in to["labels"]]}
+    else:
+        what = "_".join(k for k in ("title", "text", "state") if k in to)
+        body = {"body" if k == "text" else k: v for k, v in to.items()}
+    got = await connector_http._forge_write(bound, what, at, body, check)
+    if got["outcome"] != "sent":
+        if got["code"] == "invalid" and what in ("state", "labels"):
+            got = {**got, "code": "blocked"}
+        return got
+    # It answered yes. From here on it may have changed, so nothing below may end as "failed".
+    after = _after(bound.adapter, got["reply"], to)
+    if after is None:
+        return {"outcome": "unconfirmed", "code": "other_answer"}
+    return {**got, "now": after}
+
+
+async def _write(iid: str, facts: dict, repo: str, number: int, texts, work, *, counted=True):
+    """Run ``work(bound, at, check)`` as the connector's one write now: what it answered, or the
+    entry's end when nothing left."""
     from . import ask_operations as ops
 
-    issue = op_id == ISSUE
-    text = str((fields.get("_content") or {}).get("text") or "")
-    body = {"title": fields["title"], "body": text} if issue else {"body": text}
-    o, _, r = fields["repo"].partition("/")
-    at = {"o": o, "r": r, **({} if issue else {"n": str(fields["number"])})}
+    o, _, r = repo.partition("/")
+    at = {"o": o, "r": r, "n": str(number)}
     began = False
     try:
-        async with _BUSY.setdefault(target, asyncio.Lock()):
-            bound = await asyncio.to_thread(_bound, target, facts["connection"])
-            check = _final_check(target, bound, facts["connection"], tuple(body.values()))
-            if not _take_slot(target):
-                return {"state": ops.PENDING, "reason": _c("cards.forge.tooMany", n=WRITES_MAX)}
+        async with _BUSY.setdefault(iid, asyncio.Lock()):
+            bound = await asyncio.to_thread(_bound, iid, facts["connection"])
+            check = _final_check(iid, bound, facts["connection"], tuple(texts))
+            if counted and not _take_slot(iid):
+                return {
+                    "state": ops.PENDING,
+                    "reason": _c("cardsForge.forge.tooMany", n=WRITES_MAX),
+                }
             began = True
-            got = await connector_http._forge_write(bound, WRITES[op_id], at, body, check)
+            got = await work(bound, at, check)
     except _NotAdmitted as e:
         return {"state": ops.PENDING, "reason": str(e)}
-    except connector_http.ConnectorError as e:  # before the request: `_bound`
-        got = {"outcome": "failed", "code": e.code}
+    except connector_http.ConnectorError as e:  # before the request: `_bound`, the look at it
+        got = {"outcome": "failed", "code": "unreachable" if e.code == "timeout" else e.code}
     except Exception as e:  # noqa: BLE001 — it may have left: never called "failed"
         if not began:
             raise
         log.warning("a forge write ended without an answer (%s)", type(e).__name__)
         got = {"outcome": "unconfirmed", "code": "no_answer"}
-    said = {"repo": fields["repo"], **_at(facts)}
     if got["outcome"] == "failed":
         why = got["code"] if got["code"] in FAILED_CODES else "refused"
-        return {"state": ops.FAILED, "outcome": _c("cards.forge.failed", why=why, **_at(facts))}
+        return {
+            "state": ops.FAILED,
+            "outcome": _c("cardsForge.forge.failed", why=why, **_at(facts)),
+        }
     if got["outcome"] != "sent":
-        return {"state": ops.UNCONFIRMED, "outcome": _c("cards.forge.unconfirmed", **said)}
-    made = int(got["message_id"])
-    number = made if issue else fields["number"]
-    key = "cards.forge.opened" if issue else "cards.forge.commented"
-    return {
-        "state": ops.DONE,
-        "outcome": _c(key, number=str(number), **said),
-        "made": {"number": number, "comment": 0 if issue else made},
-    }
+        said = _c("cardsForge.forge.unconfirmed", repo=repo, **_at(facts))
+        return {"state": ops.UNCONFIRMED, "outcome": said}
+    return got
+
+
+def _done(key: str, fields: dict, facts: dict, number: int, made: dict, **more) -> dict:
+    from . import ask_operations as ops
+
+    said = {"repo": fields["repo"], "number": str(number), **_at(facts), **more}
+    out = {"state": ops.DONE, "outcome": _c(key, **said)}
+    return {**out, "made": {"number": number, **made}} if made else out
+
+
+async def _run(op_id: str, cid, target, fields, facts, app, operator) -> dict:
+    """Write it once and say how it ended."""
+    content = fields.get("_content") or {}
+    number = fields.get("number", 0)
+    if op_id in (ISSUE, COMMENT):
+        issue = op_id == ISSUE
+        text = str(content.get("text") or "")
+        body = {"title": fields["title"], "body": text} if issue else {"body": text}
+
+        async def work(bound, at, check):
+            return await connector_http._forge_write(bound, op_id.split(".")[1], at, body, check)
+
+        got = await _write(target, facts, fields["repo"], number, body.values(), work)
+        if "state" in got:
+            return got
+        new = int(got["message_id"])
+        if issue:
+            return _done("cardsForge.forge.opened", fields, facts, new, {"comment": 0})
+        return _done("cardsForge.forge.commented", fields, facts, number, {"comment": new})
+
+    to = {"state": STATES[op_id][1]} if op_id in STATES else content["to"]
+    got = await _write(
+        target, facts, fields["repo"], number, _strings(to),
+        lambda bound, at, check: _put(bound, at, to, fields["seen"], check),
+    )  # fmt: skip
+    if "state" in got:
+        return got
+    made = {"comment": 0, "seen": _seen(got["now"])}
+    key = {EDIT: "edited", CLOSE: "closed", REOPEN: "reopened", LABELS: "labelled"}[op_id]
+    more = {"what": fields["what"]} if op_id == EDIT else {}
+    return _done(f"cardsForge.forge.{key}", fields, facts, number, made, **more)
+
+
+async def _undo(cid, target, fields, facts, app, operator) -> dict:
+    """The Commander's Undo of one recorded step, while what it changed is still as it left it."""
+    from . import ask_operations as ops
+
+    act = await asyncio.to_thread(_act_of, cid, target)
+    gone = {"state": ops.FAILED, "outcome": _c("cards.storage.undoGone")}
+    if act is None:
+        return gone
+    op_id, made = act["op"], act["made"]
+    if op_id == ISSUE:
+        to, seen = {"state": "closed"}, _seen({"state": "open"})
+    elif op_id in STATES:
+        to, seen = {"state": STATES[op_id][0]}, made["seen"]
+    else:
+        try:
+            to = (await asyncio.to_thread(ask_store.read_draft, cid, target))[0]["was"]
+        except (OSError, ValueError, KeyError):
+            return gone
+        seen = made["seen"]
+    got = await _write(
+        act["target"], facts, act["fields"]["repo"], made["number"], _strings(to),
+        lambda bound, at, check: _put(bound, at, to, seen, check), counted=False,
+    )  # fmt: skip
+    if "state" in got:
+        return got
+    key = "cardsForge.forge.undoneClosed" if op_id == ISSUE else "cardsForge.forge.undone"
+    return _done(key, act["fields"], facts, made["number"], {})
 
 
 # ---- the catalog --------------------------------------------------------------------------------
 
 
 def content_view(draft: dict) -> dict:
-    """The text a card writes, exactly as it is sent."""
-    return {"kind": "text", "text": str(draft.get("text") or "")}
+    """The text a card writes, exactly as it is sent, or what it changes: before and after."""
+    if "to" not in draft:
+        return {"kind": "text", "text": str(draft.get("text") or "")}
+    from . import ask_library
+
+    def shown(part: dict) -> str:
+        labels = [f"{n}\n" for n in part.get("labels", ())]
+        head = [part["title"] + "\n"] if "title" in part else []
+        body = [part["text"].rstrip("\n") + "\n"] if "text" in part else []
+        return "".join([*labels, *head, *body])
+
+    return {
+        "kind": "diff",
+        "diff": ask_library._diff(
+            {draft["item"]: shown(draft["was"])}, {draft["item"]: shown(draft["to"])}
+        ),
+    }
 
 
 def _describe(op_id: str, fields: dict, facts: dict) -> str:
+    if op_id == UNDO:
+        return _c("cardsForge.forge.undoDescribe", **_at(facts))
     said = {"repo": fields["repo"], **_at(facts)}
     if op_id == ISSUE:
-        return _c("cards.forge.issueDescribe", title=fields["title"], **said)
-    return _c("cards.forge.commentDescribe", number=str(fields["number"]), **said)
+        return _c("cardsForge.forge.issueDescribe", title=fields["title"], **said)
+    said["number"] = str(fields["number"])
+    if op_id == EDIT:
+        return _c("cardsForge.forge.editDescribe", what=fields["what"], **said)
+    key = {COMMENT: "comment", CLOSE: "close", REOPEN: "reopen", LABELS: "labels"}[op_id]
+    return _c(f"cardsForge.forge.{key}Describe", **said)
 
 
 def _no_route(*_a):
@@ -326,14 +624,22 @@ def _no_route(*_a):
 def forge_ops() -> tuple[Operation, ...]:
     from .ask_operations import Operation
 
+    at = ("repo", "number")
     rows = (
         (ISSUE, "open_issue", "Open an issue", "Open the issue", ("repo", "title")),
-        (COMMENT, "comment", "Comment on the forge", "Post it", ("repo", "number")),
+        (COMMENT, "comment", "Comment on the forge", "Post it", at),
+        (EDIT, "edit", "Change an issue or pull request", "Change it", (*at, "seen", "what")),
+        (CLOSE, "close", "Close on the forge", "Close it", (*at, "seen")),
+        (REOPEN, "reopen", "Reopen on the forge", "Reopen it", (*at, "seen")),
+        (LABELS, "set_labels", "Change labels", "Change them", (*at, "seen")),
+        (UNDO, "undo", "Forge", "Undo", ()),
     )
     return tuple(
         Operation(
-            op_id, GROUP, action, label, verb, "external", "forge", fields,
-            _no_route, partial(_describe, op_id), _no_route, draft=True, run=partial(_run, op_id),
+            op_id, GROUP, action, label, verb, "reversible" if op_id == UNDO else "external",
+            "forge", fields, _no_route, partial(_describe, op_id), _no_route,
+            draft=op_id in (ISSUE, COMMENT, EDIT, LABELS),
+            run=_undo if op_id == UNDO else partial(_run, op_id),
         )
         for op_id, action, label, verb, fields in rows
     )  # fmt: skip

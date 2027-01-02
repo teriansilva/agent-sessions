@@ -1042,7 +1042,7 @@ async def facts_for(
     if op.group == "forge":  # an issue or a comment on a connected forge (#2998)
         from . import ask_forge
 
-        return await ask_forge.facts(op, target, fields)
+        return await ask_forge.facts(op, target, fields, cid=cid)
     if op.target == "session":
         facts = await _session_facts(app, operator, target)
         if facts is not None and op.id == "session.move" and fields.get("project_id"):

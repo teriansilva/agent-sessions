@@ -697,12 +697,13 @@ Codeberg, which speak the same API) and **GitHub**, and there is a storage conne
 pull requests, read an issue or PR with its recent comments (a very long thread is read without
 its comments, and HQ says so), check a commit's CI status, and read text files at a commit. An issue or PR comes with the link to its page on that
 forge, so HQ can give it to you. When you ask, it also
-[opens issues and comments](#forge-writing). There is no merging or deleting.
+[opens issues, comments, and edits, closes and labels them](#forge-writing). There is no merging or
+deleting.
 
 Set one up in **Settings → AI → HQ → Connectors**. You use your own account: create a personal
 access token in Forgejo under *Settings → Applications* with `read:user`, `read:issue` and `read:repository`
 (the test reads the token's own account, which needs `read:user`). With `write:issue` instead of
-`read:issue`, HQ can also open issues and comment. Then:
+`read:issue`, HQ can also open, comment on and change issues and pull requests. Then:
 
 1. **Add Forgejo** from the list of available connectors.
 2. Enter its **address** (for example `https://git.example.com`) and the **access token**, then
@@ -720,8 +721,8 @@ confirm it.
 **GitHub** always talks to `api.github.com`, so it only needs a token. Create a
 **fine-grained** token on GitHub (*Settings → Developer settings → Personal access tokens*) for
 the repositories HQ may read, with read-only **Contents**, **Issues**, **Pull requests**, **Commit
-statuses** and **Actions**. With **read and write** on Issues and Pull requests, HQ can also open
-issues and comment. A classic token works too, but one that can write can write everywhere its
+statuses** and **Actions**. With **read and write** on Issues and Pull requests, HQ can also open,
+comment on and change them. A classic token works too, but one that can write can write everywhere its
 account can, and the test says so.
 
 GitHub reports CI in more than one place. HQ reads commit statuses and GitHub Actions runs for the
@@ -731,22 +732,33 @@ rather than green, unless something it could see already failed.
 
 ### Let HQ write on your forge {#forge-writing}
 
-Once a Forgejo or GitHub connector is on, and its token may write, HQ can **open an issue** and
-**comment** on an issue or a pull request: "open an issue in web about the slow login", "tell them
-on PR 42 that we'll look on Monday". There is nothing else to switch on.
+Once a Forgejo or GitHub connector is on, and its token may write, there is nothing else to switch on.
+HQ can:
+
+- **open an issue**: "open an issue in web about the slow login"
+- **comment** on an issue or a pull request: "tell them on PR 42 that we'll look on Monday"
+- **change its title or text**: "tick off the first two boxes in issue 12"
+- **close or reopen** it
+- **set labels**, from the ones that exist there; HQ makes no new ones. Labels a whole Forgejo
+  organisation shares need `read:organization` on the token too.
 
 - **To limit HQ, limit the token.** HQ can write where the token can. With a read-only token it
   only reads, and says so when you ask for more.
 - **It appears under the account** the connector signs in with, and everyone who can read the
   repository sees it. `@name` in the text notifies that person.
 - **Whether HQ asks first** is the *external* row in [Authority](#authority). When it asks, the card
-  shows the whole text, exactly as it will be posted. When it's done, **View** takes you to its page.
+  shows the whole text exactly as it will be posted, and for a change what was there and what will be.
+  When it's done, **View** takes you to its page.
 - **Only when you ask.** A turn HQ started itself writes nothing on a forge.
 - **Nothing with a secret in it is sent**, neither one BattleLab stores nor text that looks like one.
 - **When the connection breaks**, HQ says it may or may not be there and doesn't try again, so nothing
   is posted twice. Look on the forge first.
-- At most 20 an hour through one connector, one after the other. There is no Undo; edit or close it
-  on the forge.
+- **Undo** puts a changed title, text, label or state back, and closes an issue HQ opened. A comment
+  stays; delete it on the forge.
+- **If someone changed the same thing** since HQ looked, HQ stops and says so, and Undo does too. A
+  forge can't lock an item, so an edit in the very second HQ writes can still be lost. Forgejo and
+  GitHub keep the earlier versions of a text.
+- At most 20 an hour through one connector, one after the other.
 
 **Nextcloud** lets HQ read your own files: it lists folders, finds files by name, and reads a
 text file (Markdown, plain text, JSON, YAML and the like, up to 256 KiB; images and other binary

@@ -30,12 +30,19 @@ function prefsOnDisk(app: App): Record<string, unknown> {
   return existsSync(f) ? (JSON.parse(readFileSync(f, "utf8")) as Record<string, unknown>) : {};
 }
 
+/** The app's first paint. On a busy runner a cold load has taken more than the usual 15 s, so only
+ *  this wait gets longer; what the page then shows is still held to the normal limit. */
+async function painted(page: Page): Promise<void> {
+  const first = page.getByTestId("operator-menu").or(page.getByRole("dialog")).first();
+  await expect(first).toBeAttached({ timeout: 60_000 });
+}
 async function signIn(page: Page, app: App): Promise<void> {
   await page.goto(`${app.base}/login`);
   await page.getByLabel("Username").fill(USER);
   await page.getByLabel("Password").fill(PASSWORD);
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.waitForURL((u) => !u.pathname.startsWith("/login"));
+  await painted(page);
 }
 /** A second device: a browser context of its own (no cookies, no session storage). */
 async function secondDevice(browser: Browser, app: App): Promise<Page> {
@@ -46,6 +53,7 @@ async function secondDevice(browser: Browser, app: App): Promise<Page> {
 }
 /** The app shell has settled on its config: the top bar is up. */
 async function settled(page: Page): Promise<void> {
+  await painted(page);
   await expect(page.getByTestId("operator-menu")).toBeVisible();
   // One more config read's worth of time for an overlay that would open.
   await page.waitForLoadState("networkidle");
