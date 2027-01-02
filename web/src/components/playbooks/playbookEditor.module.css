@@ -245,7 +245,8 @@
 /* What the canvas says and offers, over its lower edge. */
 .foot {
   position: absolute;
-  inset: auto var(--sp-3) 56px;
+  /* Above the lines on the keys, which take two rows beside HQ. */
+  inset: auto var(--sp-3) 76px;
   z-index: var(--z-raised);
   display: grid;
   justify-items: center;

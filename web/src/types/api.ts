@@ -1433,10 +1433,34 @@ export interface AskOperationCard {
   memory?: { scope: string; slug: string; rule: boolean; turn: string };
 }
 
+/** Where a playbook card's draft belongs (#3047), and what the Library holds there now: what HQ read
+ *  (`open`), exactly this draft (`saved`), or something else (`moved`). */
+export interface AskCanvasState {
+  id: string;
+  new: boolean;
+  state: "open" | "saved" | "moved";
+}
+/** A playbook card's whole draft, as the editor reads a playbook (#3047). */
+export interface AskCanvasDraft {
+  kind: "canvas";
+  id: string;
+  new: boolean;
+  /** The revision HQ read; null for a new playbook. */
+  revision: string | null;
+  files: Record<string, string | { base64: string }>;
+  documents: Record<string, Record<string, unknown>>;
+  readme: string;
+}
+
 /** What a Library card shows of its draft (#1611): the files, the diff against what HQ read, or an
  *  automation's scope lines as the server renders them. Text, rendered as text — never markup. */
 export type AskLibraryContent =
-  | { kind: "files"; files: { path: string; text: string | null }[]; relies?: AskReliesRow[] }
+  | {
+      kind: "files";
+      files: { path: string; text: string | null }[];
+      relies?: AskReliesRow[];
+      canvas?: AskCanvasState;
+    }
   /** What HQ writes on a forge (#2998): an issue's text (may be empty) or a comment, as sent. */
   | { kind: "text"; text: string }
   | {
@@ -1465,6 +1489,7 @@ export type AskLibraryContent =
         diff: string;
       }[];
       relies?: AskReliesRow[];
+      canvas?: AskCanvasState;
     }
   | {
       /** A specialist card (#1938): the specialist in full and, for an edit, the version it

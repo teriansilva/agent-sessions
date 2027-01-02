@@ -132,5 +132,10 @@
   "open.automation": "Open the automation",
   "open.continue": "Continue setup",
   "open.setup": "Open the setup",
-  "open.library": "Open in Library"
+  "open.library": "Open in Library",
+  "canvas.show": "Show on the canvas",
+  "canvas.asItIs": "Save as it is",
+  "canvas.saved": "This is saved in your Library.",
+  "canvas.moved": "This playbook was saved again since HQ read it, so this card can’t save over it. On the canvas you see what differs.",
+  "canvas.taken": "There is already a playbook with the ID {id}. Show this one on the canvas to save it under another ID."
 }

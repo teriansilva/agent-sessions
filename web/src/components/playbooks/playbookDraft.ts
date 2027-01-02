@@ -87,6 +87,8 @@ export interface Draft {
   files: Files;
   documents: Record<string, Document>;
   readme: string;
+  /** Files without fields that changed here (#3047; null: removed), over `files`. */
+  others?: Record<string, string | { base64: string } | null>;
 }
 export interface AuthoringSchema {
   agents: string[];
@@ -296,7 +298,21 @@ export function fromDetail(pb: PlaybookDetail): Draft {
 }
 export const same = (a: unknown, b: unknown) =>
   JSON.stringify(a) === JSON.stringify(b);
-export function draftFiles(draft: Draft, baseline: Draft): Files {
+/** The files that hold no fields, as the draft leaves them. */
+export function withOthers(draft: Draft): Draft {
+  if (!draft.others) return draft;
+  const files = { ...draft.files };
+  for (const [path, file] of Object.entries(draft.others))
+    if (file === null) delete files[path];
+    else files[path] = file;
+  return { ...draft, files, others: undefined };
+}
+/** Something of the draft is not in the saved playbook. */
+export const changedFrom = (draft: Draft, saved: Draft) =>
+  !same([draft.documents, draft.readme], [saved.documents, saved.readme]) ||
+  Object.entries(draft.others ?? {}).some(([p, file]) => !same(file ?? undefined, saved.files[p]));
+export function draftFiles(raw: Draft, baseline: Draft): Files {
+  const draft = withOthers(raw);
   const files = { ...draft.files };
   for (const path of Object.keys(baseline.documents)) {
     if (!(path in draft.documents)) delete files[path];
@@ -325,9 +341,10 @@ export function ancestors(steps: Step[], id: string): Set<string> {
   return found;
 }
 export function differences(
-  draft: Draft,
+  mine: Draft,
   current: Draft,
 ): { path: string; mine: string; current: string }[] {
+  const draft = withOthers(mine);
   const paths = new Set([
     ...Object.keys(draft.files),
     ...Object.keys(current.files),

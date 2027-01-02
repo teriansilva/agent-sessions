@@ -13,6 +13,7 @@ export function PlaybookDialog({
   confirmLabel,
   cancelLabel,
   note,
+  extra,
   busy = false,
   confirmDisabled = false,
   danger = false,
@@ -28,6 +29,8 @@ export function PlaybookDialog({
   cancelLabel?: string;
   /** Said beside the buttons, such as why there is nothing to confirm yet. */
   note?: ReactNode;
+  /** Another way on, between the way out and the confirm. */
+  extra?: ReactNode;
   busy?: boolean;
   confirmDisabled?: boolean;
   danger?: boolean;
@@ -85,6 +88,7 @@ export function PlaybookDialog({
         >
           {cancelLabel ?? t("playbooks.dialog.cancel")}
         </button>
+        {extra}
         {confirmLabel && <button
           className={danger ? buttons.dangerFilled : buttons.primary}
           disabled={busy || confirmDisabled}

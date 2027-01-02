@@ -355,6 +355,8 @@ there and leaves it open on a wide screen. A `/hq` link, or an old `/ask` one, o
   [Specialists](/guide/specialists#ask-hq-for-one). When HQ writes a playbook that needs
   specialists you don't have yet, it proposes them too, one card each. The playbook's card lists the specialists it relies on:
   **Exists**, **Proposed** or **Missing**. Saving the playbook creates no specialist.
+- **See a playbook of HQ's before you save it.** **Show on the canvas** on its card opens the editor
+  with HQ's change marked. See [Let HQ draft or change it](/guide/playbooks#let-hq-draft-or-change-it).
 - HQ **plans every mission**. **New mission** (Missions, the rail, the Dashboard's **New** menu)
   opens HQ on a fresh conversation; HQ asks for the goal and the project. **Plan with HQ** on a
   draft that has no plan opens HQ bound to that draft. HQ answers with a mission card: the project, the

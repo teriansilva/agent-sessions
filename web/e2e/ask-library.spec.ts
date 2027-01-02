@@ -113,6 +113,31 @@ test("an edit card shows the diff with its signs, not colour alone (#1611)", asy
   await noSidewaysScroll(page);
 });
 
+test("a playbook card goes to the canvas, and says so once it is saved there (#3047)", async ({ page }) => {
+  await shell(page, card({ op: "playbook.edit", label: "Edit playbook", verb: "Save changes" }));
+  const diff = [{ path: "README.md", status: "changed", added: 1, removed: 0, diff: "+New" }];
+  const canvas = { id: "release-train", new: false, state: "open" };
+  await content(page, { kind: "diff", diff, canvas });
+  let c = await open(page);
+  const show = c.getByTestId("ask-operation-canvas");
+  await minTarget(show);
+  await expect(show).toHaveAttribute("href", `/library/playbooks/release-train/edit?from=${PID}`);
+  await expect(c.getByTestId("ask-operation-confirm")).toHaveText("Save as it is");
+  await noSidewaysScroll(page);
+
+  await content(page, { kind: "diff", diff, canvas: { ...canvas, state: "saved" } });
+  c = await open(page);
+  await expect(c.getByTestId("ask-canvas-note")).toContainText("This is saved in your Library.");
+  await expect(c.getByTestId("ask-operation-canvas")).toHaveCount(0);
+  await expect(c.getByTestId("ask-operation-confirm")).toHaveCount(0);
+
+  await content(page, { kind: "diff", diff, canvas: { ...canvas, state: "moved" } });
+  c = await open(page);
+  await expect(c.getByTestId("ask-canvas-note")).toContainText("saved again since HQ read it");
+  await expect(c.getByTestId("ask-operation-canvas")).toBeVisible();
+  await expect(c.getByTestId("ask-operation-confirm")).toHaveCount(0);
+});
+
 test("the enable card is a consent card: every scope line and the whole instruction (#1611)", async ({
   page,
 }) => {

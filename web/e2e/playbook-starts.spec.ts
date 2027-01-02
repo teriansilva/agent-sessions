@@ -216,6 +216,54 @@ test("a save without an answer is finished with the very same request", async ({
   expect(server.saves[2].automations).toMatchObject([{ op: "change", id: "a9", config: { name: "Renamed since" } }]);
 });
 
+test("a change of HQ's waits for a save without an answer, and keeps what was edited since (#3047)", async ({ page }) => {
+  const { server } = await open(page);
+  const card = "c".repeat(32);
+  const flow = (title: string) => ({
+    format: 5,
+    title: "Main flow",
+    steps: [{ id: "build", title, actor: { kind: "operator" }, checklist: [{ key: "built", title: "Built", probe: "supervisor_judged" }] }],
+  });
+  await page.route(`**/api/ask/proposals/${card}/content?canvas=true`, (r) =>
+    r.fulfill({
+      json: {
+        kind: "canvas", id: "team-flow", new: false, revision: "a".repeat(64), files: {}, readme: "Original README",
+        documents: {
+          "playbook.toml": { format: 5, identity: { id: "team-flow", name: "Team flow", publisher: "Team", version: "1.0.0", domain: "development" }, flows: { default: "main" } },
+          "flows/main.toml": flow("Build by HQ"),
+        },
+      },
+    }),
+  );
+  await addPart(page, "On a schedule");
+  await expect(panel(page).getByTestId("play-team-row")).toHaveCount(1);
+  server.drop = true;
+  await save(page);
+  await page.getByRole("button", { name: "Save 1 change", exact: true }).click();
+  await backToCanvas(page);
+  await panel(page).getByLabel("Name", { exact: true }).fill("Renamed since");
+  const show = () =>
+    page.evaluate((to) => {
+      window.history.pushState(null, "", to);
+      window.dispatchEvent(new PopStateEvent("popstate", { state: null }));
+    }, `${playbookEditPath("team-flow")}?from=${card}`);
+  const lost = page.getByTestId("changes-unanswered");
+  await show();
+  await expect(lost).toContainText("HQ’s change comes onto the canvas after that.");
+  // Going back leaves the card where it is.
+  await backToCanvas(page);
+  await expect(page.getByTestId("hq-bar")).toHaveCount(0);
+  await expect(panel(page).getByLabel("Name", { exact: true })).toHaveValue("Renamed since");
+  await show();
+  await page.getByRole("button", { name: "Finish the save", exact: true }).click();
+  // The very same request; the later name is an unsaved change, so HQ's version is a choice.
+  await page.getByRole("button", { name: "Use HQ’s version", exact: true }).click();
+  expect(server.saves).toHaveLength(2);
+  expect(server.saves[1]).toEqual(server.saves[0]);
+  await expect(page.getByTestId("hq-bar")).toContainText("Changed: Build by HQ");
+  await expect(starts(page).filter({ hasText: "Renamed since" })).toHaveCount(1);
+});
+
 test("a new start removed before its save is finished stays removed", async ({ page }) => {
   const { server } = await open(page, { starts: [] });
   await addPart(page, "On a schedule");

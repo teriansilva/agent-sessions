@@ -12,6 +12,7 @@
   "decide.sessionDecisions": "ein Sitzungsvorschlag wird gestartet oder verworfen",
   "decide.sessionStarting": "eine andere Sitzung aus dieser Unterhaltung startet noch – versuch es gleich noch einmal",
   "decide.stopOnlyCommand": "nur ein laufender Befehl nimmt '{'\"decision\": \"stop\"'}'",
+  "ops.cardAnswered": "diese Karte wurde schon beantwortet",
   "ops.chooseFirst": "{input, select, folder {wähl zuerst einen Ordner auf der Karte} value {gib zuerst den Wert auf der Karte ein} file {wähl zuerst eine Datei auf der Karte} other {wähl zuerst „{input}“ auf der Karte}}",
   "ops.contentChanged": "der Inhalt dieser Karte hat sich nach dem Vorschlag geändert",
   "ops.contentGone": "der Inhalt dieser Karte wird nicht mehr aufbewahrt",

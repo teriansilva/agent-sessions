@@ -132,5 +132,10 @@
   "open.automation": "Automation öffnen",
   "open.continue": "Einrichtung fortsetzen",
   "open.setup": "Einrichtung öffnen",
-  "open.library": "In der Bibliothek öffnen"
+  "open.library": "In der Bibliothek öffnen",
+  "canvas.show": "Auf der Arbeitsfläche zeigen",
+  "canvas.asItIs": "So speichern",
+  "canvas.saved": "Das ist in deiner Bibliothek gespeichert.",
+  "canvas.moved": "Dieses Playbook wurde neu gespeichert, seit HQ es gelesen hat. Diese Karte kann es deshalb nicht überschreiben. Auf der Arbeitsfläche siehst du, was anders ist.",
+  "canvas.taken": "Es gibt schon ein Playbook mit der ID {id}. Zeige dieses auf der Arbeitsfläche, um es unter einer anderen ID zu speichern."
 }

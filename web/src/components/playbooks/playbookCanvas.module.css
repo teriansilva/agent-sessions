@@ -45,6 +45,10 @@
   --nj-edge: var(--accent);
   border-top-color: var(--accent);
 }
+/* HQ added or changed it (#3047); the words are in its chip. */
+.node[data-hq]:not([data-selected="true"]) {
+  --nj-edge: var(--status-draft);
+}
 /* What starts the workflow (#3033): the same panel with the edge of something that begins. */
 .start {
   min-height: 112px;
@@ -210,6 +214,9 @@
   flex: 1;
   min-width: 0;
   padding: 0 var(--sp-3) var(--sp-3) 0;
+}
+.row[data-hq] {
+  border-color: var(--status-draft);
 }
 .startBody {
   padding: var(--sp-1) var(--sp-3) var(--sp-3);

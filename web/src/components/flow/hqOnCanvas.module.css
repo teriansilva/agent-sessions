@@ -1,0 +1,51 @@
+/* HQ's change on the canvas (#3047): the bar over its lower edge. Tokens only. */
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-4);
+  width: 100%;
+  padding: var(--sp-3);
+}
+.bar:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -2px;
+}
+.words {
+  flex: 1 1 260px;
+  min-width: 0;
+  /* Many changes scroll here instead of covering the picture. */
+  max-height: 132px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-meta);
+}
+.words strong {
+  font-size: var(--fs-body);
+}
+.words ul {
+  margin: var(--sp-1) 0;
+  padding: 0;
+  list-style: none;
+}
+.words p {
+  margin: 0;
+  color: var(--text-2);
+}
+.acts {
+  display: flex;
+  flex: 0 1 auto;
+  gap: var(--sp-2);
+}
+@media (max-width: 800px) {
+  .words {
+    flex-basis: 100%;
+    max-height: 88px;
+  }
+  .acts {
+    flex: 1 1 100%;
+  }
+  .acts button {
+    flex: 1;
+  }
+}

@@ -64,6 +64,7 @@ the same list.
 | `components/flow/flow.module.css` | css | 10 | done | route:automation-flow | a dot along the arrow into a step at work, and that step's frame: web animations on transform / opacity in Full only, held while paused (`FlowMotion.tsx`, #2981) |
 | `components/flow/palette.module.css` | css | 10 | todo | no sweep id yet: `e2e/playbook-builder.spec.ts` drives the parts beside the canvas, in the arrow's menu and in the phone's sheet (#3013) | none: a part's edge lights on hover/focus (colour only); the menu and the sheet open in place |
 | `components/flow/changes.module.css` | css | 10 | todo | no sweep id yet: `e2e/playbook-starts.spec.ts` opens the review, the unanswered save and the result (#3033) | none: the lines of one save in the shared dialog |
+| `components/flow/hqOnCanvas.module.css` | css | 10 | todo | no sweep id yet: `e2e/playbook-hq.spec.ts` shows a change of HQ's and its bar (#3047) | none: the bar appears in place |
 | `components/automations/automationFields.module.css` | css | 10 | todo | no sweep id yet: `e2e/playbook-starts.spec.ts` opens the fields in the panel beside the canvas (#3033) | none: only spacing around the wizard's own fields |
 | `components/automations/wizard/wizard.module.css` | css | 10 | done | route:automation-editor popup:consent | none: cards, presets and folds light in the chrome without a transition |
 | `components/chat/Avatar.module.css` | css | 6 | done | share:open route:settings-profile | none (static discs) |
@@ -250,6 +251,7 @@ the same list.
 | `components/files/UploadQueue.tsx` | popup | 3 | done | popup:upload-collision | deploy-in (fade + 6 px rise + scan), scrim fade, ≤800px sheet slide-up, 120 ms fade in Reduced |
 | `components/flow/AddPart.tsx` | popup | 10 | todo | no sweep id yet: `e2e/playbook-builder.spec.ts` opens the menu from an arrow on a desktop and the sheet on a phone, and closes it back to its button (#3013) | none: the menu and the sheet open in place |
 | `components/flow/ChangesDialog.tsx` | popup | 10 | todo | no sweep id yet: `e2e/playbook-starts.spec.ts` opens the review of a save, answers it and goes back to the canvas (#3033) | the shared playbook dialog (`PlaybookDialog.tsx`) |
+| `components/flow/HqOnCanvas.tsx` | popup | 10 | todo | no sweep id yet: `e2e/playbook-hq.spec.ts` opens the choice and answers it (#3047) | the shared playbook dialog (`PlaybookDialog.tsx`) |
 | `components/flow/AgentSheet.tsx` | popup | 10 | todo | no sweep id yet: `e2e/flow-agent-window.spec.ts` opens it on a phone and closes it back to its row (#3004) | none: a full-height sheet that opens in place |
 | `components/FolderPickerModal.tsx` | popup | 3 | done | popup:folder-picker | deploy-in (fade + 6 px rise + scan), scrim fade, ≤800px sheet slide-up, 120 ms fade in Reduced |
 | `components/links/OpenLinkDialog.tsx` | popup | 3 | done | popup:open-link | deploy-in (fade + 6 px rise + scan), scrim fade, ≤800px sheet slide-up, 120 ms fade in Reduced |

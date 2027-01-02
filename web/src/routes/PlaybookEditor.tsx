@@ -38,6 +38,7 @@ import { useT } from "../lib/i18n/useT";
 import {
   MANIFEST,
   ROLE_FORMAT,
+  changedFrom,
   differences,
   draftFiles,
   flowId,
@@ -45,18 +46,22 @@ import {
   freshId,
   fromDetail,
   newDraft,
-  same,
   upgradeSteps,
   upgradeToRoles,
+  withOthers,
   withStep,
 } from "../components/playbooks/playbookDraft";
 import type {
   AuthoringSchema,
   Draft,
+  Files,
   Flow,
   Manifest,
   Step,
 } from "../components/playbooks/playbookDraft";
+import { hqChanges, hqDrafted, samePlaybook, takeDraft, type HqChanges } from "../components/playbooks/hqChanges";
+import { libraryChanged } from "../components/ask/libraryChanged";
+import type { AskCanvasDraft } from "../types/api";
 import type { PlaybookDetail, PlaybookWriteResult } from "../types/playbooks";
 import buttons from "../components/ui/actionButton.module.css";
 import styles from "../components/playbooks/playbookEditor.module.css";
@@ -66,6 +71,7 @@ import { UpgradeRoles } from "../components/playbooks/PlaybookRole";
 import { NodePalette } from "../components/flow/NodePalette";
 import { AddPartMenu, AddPartSheet } from "../components/flow/AddPart";
 import { ChangesDialog } from "../components/flow/ChangesDialog";
+import { HqBar, HqMovedOn } from "../components/flow/HqOnCanvas";
 import { StartPanel } from "../components/flow/StartPanel";
 import {
   leftAfter,
@@ -143,6 +149,15 @@ const withoutStarts = (h: History): History => {
   const bare = (b: History["present"]) => ({ ...b, starts: {} });
   return { ...h, past: h.past.map(bare), present: bare(h.present), future: h.future.map(bare) };
 };
+
+/** A card of HQ's on its way onto the canvas (#3047). */
+type Arrival =
+  | { at: "reading" }
+  | { at: "failed"; card: string; why: Said; again: boolean }
+  /** The canvas is not what HQ looked at, so the operator chooses. */
+  | { at: "choice"; draft: AskCanvasDraft }
+  /** A save is not settled yet. */
+  | { at: "waits"; draft: AskCanvasDraft };
 
 export default function PlaybookEditor() {
   const t = useT();
@@ -328,10 +343,7 @@ function Editor({
     };
   }, []);
   // `files` belong to the loaded revision and never change here.
-  const stepsDirty = !same(
-    [draft.documents, draft.readme],
-    [baseline.documents, baseline.readme],
-  );
+  const stepsDirty = changedFrom(draft, baseline);
   const onLoaded = useCallback((path: string, positions: Positions) => {
     dispatch({ type: "seed", path, positions });
     if (Object.keys(positions).length) setLoads((n) => n + 1);
@@ -346,6 +358,7 @@ function Editor({
   });
   const manifest = draft.documents[MANIFEST] as Manifest;
   const paths = flowPaths(draft);
+  const allFiles = Object.keys(withOthers(draft).files).sort();
   const flow = draft.documents[path] as Flow | undefined;
   const steps = flow?.steps ?? [];
   const chosen = selection.filter((id) => steps.some((s) => s.id === id));
@@ -361,7 +374,7 @@ function Editor({
   const source =
     chosen.length === 1 && !isNote(steps.find((s) => s.id === chosen[0])!) ? chosen[0] : undefined;
 
-  function edit(next: Draft, at?: { path?: string; layouts?: Record<string, Positions> }) {
+  function edit(next: Draft, at?: { path?: string; layouts?: Record<string, Positions>; hq?: HqChanges }) {
     dispatch({ type: "commit", draft: next, merge: typingIn(), ...at });
     setNotice("");
     setError("");
@@ -543,7 +556,7 @@ function Editor({
     });
     keepFocus();
   }
-  function step(type: "undo" | "redo") {
+  function step(type: "undo" | "redo" | "undoHq" | "keepHq") {
     dispatch({ type });
     setNote(null);
     setNotice("");
@@ -652,13 +665,16 @@ function Editor({
     const sent = JSON.stringify(request.playbook?.files);
     if (pb && JSON.stringify(draftFiles(draft, baseline)) === sent) adopt(pb, true, left);
     else {
+      if (left) dispatch({ type: "adopt", draft, keep: true, starts: left });
       // Steps edited since then stay, over what is saved now.
       if (pb) {
-        setBaseline(fromDetail(pb));
+        const now = fromDetail(pb);
+        setBaseline(now);
         setRevision(pb.revision);
+        dispatch({ type: "rebase", files: now.files });
       }
-      if (left) dispatch({ type: "adopt", draft, keep: true, starts: left });
     }
+    if (done.length) libraryChanged();
     // A new start goes on under the id it was saved with, so it can be turned on right there.
     const made = automations.filter((i) => i.op === "create" && left?.[i.id ?? ""]?.op !== "remove");
     const now = made.find((i) => i.ref === openStart) ?? (made.length === 1 ? made[0] : undefined);
@@ -741,6 +757,100 @@ function Editor({
       throw e;
     }
   }
+  /** A new playbook. Its ID may be taken by the very save whose answer was lost: that is this one. */
+  async function create(files: Files): Promise<PlaybookDetail & PlaybookWriteResult> {
+    try {
+      return await api.createPlaybook(files);
+    } catch (e) {
+      if (!(e instanceof ApiError) || e.status !== 409) throw e;
+      const there = await api.playbook(manifest.identity.id).catch(() => null);
+      if (there?.editable && there.ok && samePlaybook(fromDetail(there), draft)) return there;
+      throw e;
+    }
+  }
+  /* ---- a change of HQ's (#3047) ---- */
+
+  const [arrival, setArrival] = useState<Arrival | null>(null);
+  const [hqShown, setHqShown] = useState(0);
+  const hqBar = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!hqShown) return;
+    hqBar.current?.focus({ preventScroll: true });
+    // A phone shows the page's head first; the picture is further down.
+    if (window.matchMedia("(max-width: 800px)").matches) stage.current?.scrollIntoView({ block: "start" });
+  }, [hqShown]);
+  const lastRead = useRef(0);
+  const from = new URLSearchParams(location.search).get("from");
+  const [asked, setAsked] = useState<string | null>(null);
+  if (from !== asked) {
+    setAsked(from);
+    if (from) setArrival({ at: "reading" });
+  }
+  function readCard(card: string) {
+    const read = ++lastRead.current;
+    const mine = () => live.current && read === lastRead.current;
+    api.askCanvasDraft(card).then(
+      (d) => mine() && arrive.current(d),
+      (e: unknown) => {
+        if (!mine()) return;
+        const gone = e instanceof ApiError && (e.status === 409 || e.status === 404);
+        setArrival({
+          at: "failed",
+          card,
+          why: gone ? keep("canvas.hq.answered") : keep("canvas.hq.failed"),
+          again: !gone,
+        });
+      },
+    );
+  }
+  /** Decided on the canvas as it is when the draft is here, not when it was asked for. */
+  const arrive = useRef<(d: AskCanvasDraft) => void>(() => {});
+  useLayoutEffect(() => {
+    arrive.current = (d) => {
+      if (original ? d.new || d.id !== original.id : !d.new)
+        return setArrival({ at: "failed", card: "", why: keep("canvas.hq.other"), again: false });
+      if (canvasSave.pending || canvasSave.phase || busy) {
+        setArrival({ at: "waits", draft: d });
+        if (canvasSave.pending && !canvasSave.phase) canvasSave.resume();
+        return;
+      }
+      if (samePlaybook(draft, takeDraft(draft, d))) {
+        setArrival(null);
+        setNote({ text: keep("canvas.hq.already") });
+      } else if (dirty || (original && d.revision !== (compared?.revision ?? revision)))
+        setArrival({ at: "choice", draft: d });
+      else putOn(d);
+    };
+  });
+  const waiting = arrival?.at === "waits" ? arrival.draft : null;
+  const settled = !busy && !canvasSave.phase && !canvasSave.busy;
+  const unanswered = !!canvasSave.pending;
+  // Left unsettled, the card stays where it is and can be shown again.
+  if (waiting && settled && unanswered) setArrival(null);
+  useEffect(() => {
+    if (waiting && settled && !unanswered) arrive.current(waiting);
+  }, [waiting, settled, unanswered]);
+  function putOn(d: AskCanvasDraft) {
+    const next = takeDraft(draft, d);
+    const hq = original || dirty ? hqChanges(draft, next) : hqDrafted(next);
+    const at = path in hq.marks ? path : (Object.keys(hq.marks)[0] ?? path);
+    edit(next, { path: at, hq });
+    setArrival(null);
+    show([]);
+    setDetails(false);
+    setUpgrading(false);
+    setLoads((n) => n + 1);
+    setHqShown((n) => n + 1);
+    if (mobile) ask.close();
+  }
+  useEffect(() => {
+    if (!from) return;
+    // Used once: a reload or Back never brings the change in again.
+    navigate({ search: "" }, { replace: true, state: location.state });
+    readCard(from);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per card in the address
+  }, [from]);
+
   async function save(copy = false) {
     if (busyRef.current || (!copy && conflict && !compared)) return;
     busyRef.current = true;
@@ -758,7 +868,8 @@ function Editor({
               compared?.revision ?? revision!,
               files,
             )
-          : await api.createPlaybook(files);
+          : await create(files);
+      libraryChanged();
       if (!live.current) return;
       // Its new page starts from here; its layouts are saved there.
       if (copy || !original) carried.set(pb.id, withoutStarts(history));
@@ -1149,6 +1260,7 @@ function Editor({
                       if (part && !busy) addPart(part, { at });
                     }}
                     starts={starts}
+                    marks={history.present.hq?.marks[path]}
                     openStart={openStart}
                     onStart={showStart}
                     onPull={(after, at, x, y) => {
@@ -1188,6 +1300,7 @@ function Editor({
                           )}
                         <PlaybookStepList
                           steps={steps}
+                          marks={history.present.hq?.marks[path]}
                           selection={chosen}
                           onOpen={selectStep}
                           onSelect={(ids) => show(ids, false)}
@@ -1216,6 +1329,27 @@ function Editor({
                     </div>
                   )}
                   <div className={styles.foot}>
+                    {arrival?.at === "reading" && (
+                      <div role="status" className={styles.note}>
+                        {t("canvas.hq.reading")}
+                      </div>
+                    )}
+                    {arrival?.at === "failed" && (
+                      <div role="alert" className={styles.note} data-problem data-testid="hq-failed">
+                        {said(t, arrival.why)}
+                        {arrival.again && (
+                          <button type="button" className={buttons.ghost} onClick={() => {
+                              setArrival({ at: "reading" });
+                              readCard(arrival.card);
+                            }}>
+                            {t("canvas.hq.retry")}
+                          </button>
+                        )}
+                        <button type="button" className={buttons.ghost} onClick={() => setArrival(null)}>
+                          {t("canvas.hq.dismiss")}
+                        </button>
+                      </div>
+                    )}
                     {(chosen.length > 1 || (chosen.length === 1 && !open && view === "canvas")) && (
                       <div className={styles.chosen} data-testid="selection-bar">
                         <span role="status">
@@ -1276,6 +1410,21 @@ function Editor({
                           {t("playbookEditor.page.retry")}
                         </button>
                       </div>
+                    )}
+                    {history.present.hq && (
+                      <HqBar
+                        changes={history.present.hq}
+                        busy={busy}
+                        ref={hqBar}
+                        onUndo={() => {
+                          step("undoHq");
+                          setNote({ text: keep("canvas.hq.undone") });
+                        }}
+                        onKeep={() => {
+                          step("keepHq");
+                          setNote({ text: keep("canvas.hq.kept") });
+                        }}
+                      />
                     )}
                     {(layout.saveFailed || layout.loadFailed) && (
                       <div role="alert" className={styles.note} data-problem>
@@ -1445,13 +1594,11 @@ function Editor({
           </details>
           <details>
             <summary>
-              {t("playbookEditor.files.summary", { n: String(Object.keys(draft.files).length) })}
+              {t("playbookEditor.files.summary", { n: String(allFiles.length) })}
             </summary>
             <p>{t("playbookEditor.files.body")}</p>
             <ul>
-              {Object.keys(draft.files)
-                .sort()
-                .map((p) => (
+              {allFiles.map((p) => (
                   <li key={p}>{p}</li>
                 ))}
             </ul>
@@ -1557,7 +1704,19 @@ function Editor({
           onClose={() => setAdding(null)}
         />
       )}
-      <ChangesDialog save={{ ...canvasSave, close: closeSave }} word="start" />
+      <ChangesDialog save={{ ...canvasSave, close: closeSave }} word="start" hqWaits={!!waiting} />
+      {arrival?.at === "choice" && (
+        <HqMovedOn
+          dirty={dirty}
+          fresh={!original}
+          onUse={() => putOn(arrival.draft)}
+          onAsk={() => {
+            setArrival(null);
+            ask.openAsk();
+          }}
+          onBack={() => setArrival(null)}
+        />
+      )}
       {reverting && (
         <PlaybookDialog
           tag={t("playbookEditor.dialog.tag")}

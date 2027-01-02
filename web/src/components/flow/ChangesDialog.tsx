@@ -285,7 +285,16 @@ function Review({
   );
 }
 
-export function ChangesDialog({ save, word }: { save: ReturnType<typeof useCanvasSave>; word: ChangeWord }) {
+export function ChangesDialog({
+  save,
+  word,
+  hqWaits = false,
+}: {
+  save: ReturnType<typeof useCanvasSave>;
+  word: ChangeWord;
+  /** A change of HQ's comes onto the canvas once this is settled (#3047). */
+  hqWaits?: boolean;
+}) {
   const t = useT();
   const [seen, setSeen] = useState<string[]>([]);
   const { phase } = save;
@@ -310,6 +319,7 @@ export function ChangesDialog({ save, word }: { save: ReturnType<typeof useCanva
           <ul>
             <li>{t("canvas.lost.kept")}</li>
             <li>{t("canvas.lost.missing")}</li>
+            {hqWaits && <li>{t("canvas.hq.waits")}</li>}
           </ul>
         </div>
       </PlaybookDialog>

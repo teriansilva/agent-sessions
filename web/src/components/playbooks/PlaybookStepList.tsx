@@ -3,8 +3,9 @@
 import { useT } from "../../lib/i18n/useT";
 import buttons from "../ui/actionButton.module.css";
 import type { StartView } from "../flow/startEdits";
-import { StartWords, StepActor } from "./PlaybookFlowCanvas";
+import { HqChip, StartWords, StepActor } from "./PlaybookFlowCanvas";
 import type { Step } from "./playbookDraft";
+import type { HqMarks } from "./hqChanges";
 import { isNote } from "./playbookGraph";
 import styles from "./playbookCanvas.module.css";
 
@@ -47,6 +48,7 @@ export function PlaybookStartList({
 
 export function PlaybookStepList({
   steps,
+  marks,
   selection,
   onOpen,
   onSelect,
@@ -56,6 +58,8 @@ export function PlaybookStepList({
   onRemove,
 }: {
   steps: Step[];
+  /** What HQ changed (#3047), by step id. */
+  marks?: HqMarks;
   selection: string[];
   onOpen: (id: string) => void;
   onSelect: (ids: string[]) => void;
@@ -72,7 +76,7 @@ export function PlaybookStepList({
         const on = selection.includes(step.id);
         const after = step.after ?? [];
         return (
-          <li key={step.id} className={styles.row} data-selected={on} data-step={step.id}>
+          <li key={step.id} className={styles.row} data-selected={on} data-step={step.id} data-hq={marks?.[step.id]}>
             <label className={styles.pick}>
               <input
                 type="checkbox"
@@ -92,6 +96,7 @@ export function PlaybookStepList({
                 {i + 1}. {step.title}
               </button>
               <StepActor step={step} />
+              {marks?.[step.id] && <HqChip mark={marks[step.id]} />}
               <p>
                 {after.length
                   ? t("builder.list.after", { names: after.map(title).join(", ") })

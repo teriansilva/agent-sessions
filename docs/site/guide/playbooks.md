@@ -108,6 +108,21 @@ playbook, in its current version.
 - Your changes are kept while you make a webhook or add the playbook to a project from here. They are
   lost if you close or reload the page.
 
+### Let HQ draft or change it
+
+Ask HQ for a playbook, or for a change to one you saved. Its card shows every file and has two ways on:
+
+- **Show on the canvas** puts HQ's version into the picture as one change. Each step says **New, by HQ**
+  or **Changed by HQ**, and a bar lists everything that is different, also what was removed.
+  - **Undo all** takes it back. **Keep** only removes the marks. Change it further if you like.
+  - Nothing is saved until you choose **Save playbook**.
+  - If you changed the playbook since HQ read it, the page asks first. **Use HQ's version** replaces
+    yours on the canvas, and Undo brings yours back.
+  - HQ works from the saved playbook. Save first if it should build on your latest changes.
+- **Save as it is** saves HQ's version without opening it.
+
+After a save, the card says what your Library holds now.
+
 **Playbook details** holds the name, summary and README. **Workflow properties** names the workflow and
 defines its inputs. Select a step to open its **Properties**:
 
@@ -128,7 +143,7 @@ workflow and restores node focus, including on phones. Clicking the background s
 properties. Advanced groups hold technical IDs, outputs and independence constraints.
 
 Saving writes a local bundle; it does not modify projects pinned to an earlier revision or run
-a workflow. API profile setup and AI creation are not yet available in this editor.
+a workflow.
 
 ## Add prompts directly to a step
 

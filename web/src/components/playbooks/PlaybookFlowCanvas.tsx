@@ -26,6 +26,7 @@ import type { StartView } from "../flow/startEdits";
 import { PART_MIME, isPartDrag } from "../flow/partDrag";
 import type { Step } from "./playbookDraft";
 import { PlaybookActor } from "./PlaybookCard";
+import { hqMarkWord, type HqMark, type HqMarks } from "./hqChanges";
 import { dependencyProblem, graphLayout, isNote } from "./playbookGraph";
 import { COORD_MAX, NODE_H, NODE_W, placeSteps } from "./stepOps";
 import { keep, said, type Said } from "../../lib/i18n/said";
@@ -33,7 +34,7 @@ import { useT } from "../../lib/i18n/useT";
 import buttons from "../ui/actionButton.module.css";
 import styles from "./playbookCanvas.module.css";
 
-type StepNode = Node<{ step: Step; index: number; editable: boolean }, "step">;
+type StepNode = Node<{ step: Step; index: number; editable: boolean; mark?: HqMark }, "step">;
 type StartNode = Node<{ start: StartView; open: boolean }, "start">;
 type AnyNode = StepNode | StartNode;
 /** A start's node id. Step ids hold no colon. */
@@ -55,11 +56,23 @@ export function StepActor({ step }: { step: Step }) {
   );
 }
 
+/** What HQ did to a step (#3047), in words. */
+export function HqChip({ mark }: { mark: HqMark }) {
+  const t = useT();
+  return (
+    <span className={styles.chips}>
+      <span className={styles.chip} data-mark={mark}>
+        {hqMarkWord(t, mark)}
+      </span>
+    </span>
+  );
+}
+
 const FlowStep = memo(function FlowStep({ data, selected }: NodeProps<StepNode>) {
   const t = useT();
-  const { step, index, editable } = data;
+  const { step, index, editable, mark } = data;
   return (
-    <div className={styles.node} data-selected={selected} data-kind={step.actor.kind}>
+    <div className={styles.node} data-selected={selected} data-kind={step.actor.kind} data-hq={mark}>
       <Handle
         type="target"
         id="after"
@@ -81,6 +94,7 @@ const FlowStep = memo(function FlowStep({ data, selected }: NodeProps<StepNode>)
       {step.memory && step.memory !== "none" && (
         <span className={styles.meta}>{t("playbooks.canvas.memory", { memory: step.memory })}</span>
       )}
+      {mark && <HqChip mark={mark} />}
       <Handle
         type="source"
         id="next"
@@ -207,6 +221,8 @@ type Props = {
   tools?: ReactNode;
   /** What starts this workflow: a fixed column left of the steps (#3033). */
   starts?: StartView[];
+  /** What HQ changed (#3047), by step id. */
+  marks?: HqMarks;
   openStart?: string | null;
   onStart?: (ref: string) => void;
   /** Shown instead of the drawing, which stays mounted and keeps its view. */
@@ -245,6 +261,7 @@ function Canvas({
   onPull,
   tools,
   starts = NO_STARTS,
+  marks,
   openStart,
   onStart,
   list,
@@ -275,8 +292,8 @@ function Canvas({
   const placed = useMemo(() => placeSteps(steps, stored ?? own), [steps, stored, own]);
   const editable = !!onChange;
   const data = useMemo(
-    () => steps.map((step, index) => ({ step, index, editable })),
-    [steps, editable],
+    () => steps.map((step, index) => ({ step, index, editable, mark: marks?.[step.id] })),
+    [steps, editable, marks],
   );
   const first = useMemo(() => steps.filter((s) => !isNote(s) && !s.after?.length), [steps]);
   /** The column ends left of the leftmost step and is centred on the steps it starts. */
@@ -306,7 +323,9 @@ function Canvas({
       position: { x, y },
       measured: sizes[step.id],
       selected: selection.includes(step.id),
-      ariaLabel: t("playbooks.canvas.stepLabel", { title: step.title }),
+      ariaLabel: marks?.[step.id]
+        ? t("canvas.hq.stepLabel", { title: step.title, mark: hqMarkWord(t, marks[step.id]) })
+        : t("playbooks.canvas.stepLabel", { title: step.title }),
     };
   });
   const nodes: AnyNode[] = [...startNodes, ...stepNodes];

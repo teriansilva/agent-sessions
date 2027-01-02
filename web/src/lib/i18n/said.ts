@@ -9,7 +9,7 @@
  *  A value may itself be a message: `keep(id, { reason: keep(otherId) })`. */
 export type Said = string | { readonly id: string; readonly values?: Readonly<Record<string, unknown>> };
 
-type Translate = (id: string, values?: Record<string, unknown>) => string;
+export type Translate = (id: string, values?: Record<string, unknown>) => string;
 
 /** A catalog message to keep, rendered later by {@link said}. */
 export const keep = (id: string, values?: Record<string, unknown>): Said => ({ id, values });

@@ -158,6 +158,90 @@ def test_an_edit_after_a_concurrent_save_is_stale_and_writes_nothing(live, ai):
     assert saved["README.md"] == "the Library's version\n"
 
 
+# ---- a playbook card on the canvas (#3047) ------------------------------------------------------
+
+
+def _canvas(a, card: dict):
+    return a.c.get(f"/api/ask/proposals/{card['action_id']}/content?canvas=true", headers=a.hdr)
+
+
+def test_the_canvas_gets_the_whole_draft_and_the_revision_it_was_made_from(live, ai):
+    first = _local_playbook(live, _bundle())
+    cid = _propose_edit(live, ai, "release-train", {"README.md": "# New\n"})
+    (card,) = _cards(live, cid)
+    assert _content(live, card).json()["canvas"] == {
+        "id": "release-train",
+        "new": False,
+        "state": "open",
+    }
+    got = _canvas(live, card).json()
+    assert (got["kind"], got["id"], got["new"]) == ("canvas", "release-train", False)
+    assert got["revision"] == first["revision"]
+    assert got["files"] == {**first["files"], "README.md": "# New\n"}
+    assert got["documents"] == first["documents"] and got["readme"] == "# New\n"
+
+
+def test_a_card_says_when_its_draft_was_saved_or_the_playbook_moved_on(live, ai):
+    first = _local_playbook(live, _bundle())
+    cid = _propose_edit(live, ai, "release-train", {"README.md": "# New\n"})
+    (card,) = _cards(live, cid)
+
+    def save(readme: str, revision: str) -> str:
+        # The canvas sends its documents, so the text of the TOML is written anew.
+        files = {p: {"toml": d} for p, d in first["documents"].items()}
+        r = live.c.put(
+            "/api/playbooks/release-train",
+            json={"revision": revision, "files": {**first["files"], **files, "README.md": readme}},
+            headers=live.hdr,
+        )
+        assert r.status_code == 200, r.text
+        return r.json()["revision"]
+
+    now = save("# New\n", first["revision"])
+    assert _content(live, card).json()["canvas"]["state"] == "saved"
+    save("# Mine\n", now)
+    assert _content(live, card).json()["canvas"]["state"] == "moved"
+    # It can still be shown: the page asks before it replaces anything.
+    assert _canvas(live, card).status_code == 200
+
+
+def test_a_new_playbooks_card_knows_when_its_id_is_taken(live, ai):
+    files = _bundle()
+    cid, _ = _ask(
+        live, ai, call("propose_library", {"group": "playbook", "action": "create", "files": files})
+    )
+    (card,) = _cards(live, cid)
+    assert _content(live, card).json()["canvas"]["state"] == "open"
+    got = _canvas(live, card).json()
+    assert got["new"] is True and got["revision"] is None
+    _local_playbook(live, {**files, "README.md": "something else\n"})
+    assert _content(live, card).json()["canvas"]["state"] == "moved"
+
+
+def test_an_answered_or_altered_card_gives_the_canvas_nothing(live, ai):
+    cid, _ = _ask(
+        live,
+        ai,
+        call("propose_library", {"group": "playbook", "action": "create", "files": _bundle()}),
+    )
+    (card,) = _cards(live, cid)
+    path = ask_store._draft_path(cid, card["action_id"])
+    was = path.read_text()
+    data = json.loads(was)
+    data["files"]["README.md"] = "swapped\n"
+    path.write_text(json.dumps(data, sort_keys=True))
+    assert _canvas(live, card).status_code == 409
+    path.write_text(was)
+    assert _canvas(live, card).status_code == 200
+    r = live.c.post(
+        f"/api/ask/proposals/{card['action_id']}/decide",
+        json={"decision": "dismiss"},
+        headers=live.hdr,
+    )
+    assert r.status_code == 200, r.text
+    assert _canvas(live, card).status_code == 409
+
+
 def test_a_bundled_playbook_is_never_edited_in_place(live, ai):
     cid = _propose_edit(live, ai, "research-brief", {"README.md": "x\n"})
     assert _cards(live, cid) == []

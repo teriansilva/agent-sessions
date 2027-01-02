@@ -2,6 +2,7 @@
  *  starts (#3033), undone together. In memory only. The draft's raw `files` are not part of it: they belong to the loaded revision. */
 import type { Positions } from "../../types/flowNodes";
 import type { StartEdits } from "../flow/startEdits";
+import type { HqChanges } from "./hqChanges";
 import { MANIFEST, type Draft } from "./playbookDraft";
 
 export const HISTORY_MAX = 100;
@@ -13,6 +14,8 @@ export interface Board {
   starts: StartEdits;
   /** The workflow this state's change was made in, so an undo shows what it changed. */
   path: string;
+  /** What HQ changed here (#3047), until it is kept, undone or saved. */
+  hq?: HqChanges;
 }
 export interface History {
   past: Board[];
@@ -24,11 +27,15 @@ export interface History {
   path: string;
 }
 export type HistoryAction =
-  | { type: "commit"; draft?: Draft; layouts?: Board["layouts"]; starts?: StartEdits; path?: string; merge?: unknown }
+  | { type: "commit"; draft?: Draft; layouts?: Board["layouts"]; starts?: StartEdits; path?: string; merge?: unknown; hq?: HqChanges }
   /** Something the last change brought with it, such as a team that was read after it. */
   | { type: "amend"; starts: StartEdits }
   | { type: "undo" }
   | { type: "redo" }
+  /** HQ's change stays and is no longer marked, here or after an undo. */
+  | { type: "keepHq" }
+  /** Back to before HQ's change, with everything done since. Redo brings it all again. */
+  | { type: "undoHq" }
   | { type: "view"; path: string }
   /** The next change starts a state of its own. */
   | { type: "settle" }
@@ -37,7 +44,9 @@ export type HistoryAction =
   /** The server's copy after a save (`keep`), or another revision (which has no past here).
    *  `starts`: what is left to save of them. A save that wrote starts begins a new history: an
    *  earlier state has no words for what they were before. */
-  | { type: "adopt"; draft: Draft; keep: boolean; starts?: StartEdits };
+  | { type: "adopt"; draft: Draft; keep: boolean; starts?: StartEdits }
+  /** Saved meanwhile, while the draft went on: it now lies over what was saved. */
+  | { type: "rebase"; files: Draft["files"] };
 
 export const flowPaths = (draft: Draft) =>
   Object.keys(draft.documents).filter((p) => p !== MANIFEST && p.startsWith("flows/") && p.endsWith(".toml"));
@@ -52,6 +61,17 @@ function made(layouts: Board["layouts"], draft: Draft, before?: Draft): Board["l
   return added.length ? { ...layouts, ...Object.fromEntries(added.map((p) => [p, {}])) } : layouts;
 }
 
+/** Not marked any more. */
+function plain(b: Board): Board {
+  return b.hq ? { ...b, hq: undefined } : b;
+}
+const plainAll = (h: History): History => ({
+  ...h,
+  past: h.past.map(plain),
+  present: plain(h.present),
+  future: h.future.map(plain),
+});
+
 /** `saved`: the server has this playbook, so its layouts are still to be read. */
 export function startHistory(draft: Draft, saved: boolean): History {
   const path = shown(draft);
@@ -65,7 +85,7 @@ export function historyReducer(h: History, a: HistoryAction): History {
       const path = a.path ?? h.path;
       const draft = a.draft ?? h.present.draft;
       const layouts = made(a.layouts ?? h.present.layouts, draft, h.present.draft);
-      const present = { draft, layouts, starts: a.starts ?? h.present.starts, path };
+      const present = { draft, layouts, starts: a.starts ?? h.present.starts, path, hq: a.hq ?? h.present.hq };
       const merge = a.merge ?? null;
       const joins = merge !== null && merge === h.merge;
       return {
@@ -90,6 +110,16 @@ export function historyReducer(h: History, a: HistoryAction): History {
         path: back ? shown(draft, h.present.path, target.path) : shown(draft, target.path),
       };
     }
+    case "keepHq":
+      return plainAll(h);
+    case "undoHq": {
+      const { hq } = h.present;
+      if (!hq) return h;
+      let back = h;
+      do back = historyReducer(back, { type: "undo" });
+      while (back.past.length && back.present.hq === hq);
+      return back;
+    }
     case "amend":
       return { ...h, present: { ...h.present, starts: a.starts } };
     case "view":
@@ -103,10 +133,19 @@ export function historyReducer(h: History, a: HistoryAction): History {
     }
     case "adopt": {
       const path = shown(a.draft, h.path);
-      const present = { ...h.present, draft: a.draft, starts: a.starts ?? h.present.starts, path };
-      return a.keep && !a.starts
-        ? { ...h, present, merge: null, path }
+      const was = plainAll(h);
+      const present = { ...was.present, draft: a.draft, starts: a.starts ?? h.present.starts, path };
+      // An earlier state has no words for a file's old text either.
+      return a.keep && !a.starts && !h.present.draft.others
+        ? { ...was, present, merge: null, path }
         : { past: [], present, future: [], merge: null, path };
+    }
+    case "rebase": {
+      const was = plainAll(h);
+      const present = { ...was.present, draft: { ...h.present.draft, files: a.files } };
+      return h.present.draft.others
+        ? { ...was, past: [], present, future: [], merge: null }
+        : { ...was, present, merge: null };
     }
   }
 }

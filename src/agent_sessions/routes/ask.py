@@ -804,14 +804,17 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
 
     @app.get("/api/ask/proposals/{pid}/content")
     async def proposal_content(
-        pid: str, request: Request, _user: str = Depends(logged_in)
+        pid: str, request: Request, canvas: bool = False, _user: str = Depends(logged_in)
     ) -> JSONResponse:
         """A library card's draft (#1611): the files, the diff or the automation's scope lines,
-        served only while the draft still matches the card's binding."""
+        served only while the draft still matches the card's binding. ``canvas`` asks for a playbook
+        card's whole draft, as the editor reads a playbook (#3047)."""
         if not ask_proposals.valid_pid(pid):
             raise api_error(404, "errors.ask.noSuchProposal")
         try:
-            status, body = await asyncio.to_thread(ask_operations.content, pid)
+            status, body = await asyncio.to_thread(
+                ask_operations.canvas if canvas else ask_operations.content, pid
+            )
         except ask_store.StoreRefused as e:
             return _refused(e, request)
         except ask_store.SidecarUnreadable:

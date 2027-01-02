@@ -1844,6 +1844,28 @@ def bound_draft(pid: str) -> tuple[int, dict, str]:
     return 200, draft, op.id
 
 
+#: The cards whose draft the playbook canvas can take (#3047).
+CANVAS_OPS = frozenset({"playbook.create", "playbook.edit"})
+
+
+def canvas(pid: str) -> tuple[int, dict]:
+    """A playbook card's whole draft for the canvas (#3047), for the operator's browser only. Served
+    under :func:`content`'s rule, and only while the card still waits for its answer. Blocking."""
+    from . import ask_library, ask_proposals
+
+    status, draft, op_id = bound_draft(pid)
+    if status != 200:
+        return status, draft
+    if op_id not in CANVAS_OPS:
+        return 404, {"detail": said("no such card content", "errorsHqCards.ops.noSuchContent")}
+    cid = ask_proposals.locate(pid)
+    if ((ask_proposals._row(cid, pid) if cid else None) or {}).get("state") != PENDING:
+        return 409, {
+            "detail": said("this card was already answered", "errorsHqCards.ops.cardAnswered")
+        }
+    return 200, ask_library.canvas_draft(op_id, draft)
+
+
 def content(pid: str) -> tuple[int, dict]:
     """What a library card shows of its draft, for the operator's browser — never the model.
     Served only while the draft still hashes to what the card is bound to: a draft changed on
@@ -1879,6 +1901,12 @@ def content(pid: str) -> tuple[int, dict]:
 
         return 200, ask_specialists.content_view(draft)
     shown = ask_library.content_view(op_id, draft)
+    if op_id in CANVAS_OPS:
+        from .playbooks import store
+
+        # A Library that can't be read says nothing here; the save says why, as before.
+        with contextlib.suppress(store.StoreError):
+            shown["canvas"] = ask_library.canvas_state(op_id, draft)
     if op_id.startswith("playbook.") and draft.get("relies_on"):
         # The specialists a playbook card says it relies on (#1938), with their state NOW: read
         # from the store and this conversation's cards on every read, never from staging.

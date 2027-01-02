@@ -288,6 +288,7 @@ import type {
   PromptEntry,
   AskConversation,
   AskSessionDecision,
+  AskCanvasDraft,
   AskLibraryContent,
   AskOperationDecision,
   AskCommandDecision,
@@ -3852,6 +3853,9 @@ export const api = {
    *  the draft no longer matches its card. */
   askProposalContent: (id: string) =>
     getJsonWithDetail<AskLibraryContent>(`/api/ask/proposals/${enc(id)}/content`),
+  /** A playbook card's whole draft for the canvas (#3047). 409 once the card was answered. */
+  askCanvasDraft: (id: string) =>
+    getJsonWithDetail<AskCanvasDraft>(`/api/ask/proposals/${enc(id)}/content?canvas=true`),
   /** A message card (#1833): exactly `{decision}` — the server sends its stored entry, so
    *  nothing else is ever carried. */
   decideAskMessage: (id: string, decision: "send" | "dismiss") =>

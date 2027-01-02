@@ -21,7 +21,7 @@ import { openSessionLimit } from "../../lib/sessionLimit";
 import { type ReactNode, useCallback, useId, useRef, useState } from "react";
 
 import { commandFolds, commandOver } from "./commandFold";
-import type { AskCardChange, AskCommandCard, AskMessageCard } from "../../types/api";
+import type { AskCanvasState, AskCardChange, AskCommandCard, AskMessageCard } from "../../types/api";
 import type {
   AskHandoffFile,
   AskTeamRow,
@@ -34,11 +34,11 @@ import type {
 
 import { FolderPickerModal } from "../FolderPickerModal";
 import { LearnLine, LearnQuote } from "./LearnCard";
-import { LibraryContent, OpenInLibrary, OpenWorkflow } from "./LibraryContent";
+import { CanvasNote, LibraryContent, OpenInLibrary, OpenWorkflow } from "./LibraryContent";
 import { FoldRow } from "./SpecialistContent";
 import { Link } from "react-router-dom";
 import { settingsPath } from "../../routes/settingsTabs";
-import { projectPath } from "../../lib/routes";
+import { PLAYBOOK_NEW_PATH, playbookEditPath, projectPath } from "../../lib/routes";
 import { MISSION_ID_RE, missionLink } from "../../lib/missionLink";
 import { Led, type LedTone, Stamp } from "../hud/Meters";
 import c from "./AskCards.module.css";
@@ -1246,7 +1246,11 @@ export function OperationCard({
   const [fileWhy, setFileWhy] = useState<Said>("");
   // A Library card (#1611) offers Confirm only once its content is on screen.
   const [shown, setShown] = useState(false);
-  const onShown = useCallback((v: boolean) => setShown(v), []);
+  const [canvas, setCanvas] = useState<AskCanvasState | undefined>();
+  const onShown = useCallback((v: boolean, at?: AskCanvasState) => {
+    setShown(v);
+    setCanvas(at);
+  }, []);
   const [picking, setPicking] = useState<HTMLElement | null>(null);
   const out =
     p.state === "pending"
@@ -1415,6 +1419,7 @@ export function OperationCard({
             stale={p.state === "stale"}
           />
         ) : null}
+        {canvas && p.state === "pending" ? <CanvasNote canvas={canvas} /> : null}
         {Object.hasOwn(SPECIALIST_NOTE, p.op) && (p.state === "pending" || p.state === "deciding") ? (
           <div className={c.quiet} role="note" data-testid="ask-specialist-note">
             {SPECIALIST_NOTE[p.op]}
@@ -1566,9 +1571,19 @@ export function OperationCard({
       </div>
       {!out ? (
         <div className={c.actions}>
+          {canvas && canvas.state !== "saved" ? (
+            <Link
+              className={c.cta}
+              to={`${canvas.new ? PLAYBOOK_NEW_PATH : playbookEditPath(canvas.id)}?from=${encodeURIComponent(p.action_id)}`}
+              data-testid="ask-operation-canvas"
+            >
+              {t("hqLibrary.canvas.show")}
+            </Link>
+          ) : null}
+          {canvas && canvas.state !== "open" ? null : (
           <button
             type="button"
-            className={danger ? c.ctaDanger : c.cta}
+            className={canvas ? c.ghost : danger ? c.ctaDanger : c.cta}
             disabled={off || !ready}
             onClick={() => {
               if (needsFile && chosen) {
@@ -1583,8 +1598,9 @@ export function OperationCard({
             }}
             data-testid="ask-operation-confirm"
           >
-            {opWord(t, p.op, "verb", p.verb)}
+            {canvas ? t("hqLibrary.canvas.asItIs") : opWord(t, p.op, "verb", p.verb)}
           </button>
+          )}
           <button
             type="button"
             className={c.ghost}

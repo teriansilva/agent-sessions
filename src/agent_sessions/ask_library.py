@@ -1539,7 +1539,63 @@ def content_view(op_id: str, draft: dict) -> dict:
     }
 
 
+def _same_playbook(files: dict, saved: dict) -> bool:
+    """The same playbook: every document says the same and every other file is the same bytes. A
+    save from the canvas writes its TOML anew, so its text may differ where nothing it says does."""
+    from .playbooks import store
+
+    drafted, documents = store._files_of(store.tree_from_files(files))
+    if documents != (saved.get("documents") or {}):
+        return False
+    now = saved.get("files") or {}
+    return drafted.keys() == now.keys() and all(
+        p in documents or v == now[p] for p, v in drafted.items()
+    )
+
+
+def canvas_state(op_id: str, draft: dict) -> dict:
+    """Where a playbook card's draft belongs on the canvas, and what the Library holds there now:
+    ``open`` (what HQ read, or nothing yet), ``saved`` (exactly this draft) or ``moved``. Read from
+    the store on every read. Blocking."""
+    from .playbooks import store
+
+    pid = store._identity_id(store.tree_from_files(draft["files"]))
+    try:
+        saved = store.get_playbook(pid)
+    except store.NotFound:
+        saved = None
+    base = draft.get("revision")
+    if saved is None:
+        state = "moved" if base else "open"
+    elif base and saved.get("revision") == base:
+        state = "open"
+    else:
+        state = "saved" if _same_playbook(draft["files"], saved) else "moved"
+    return {"id": pid, "new": op_id == "playbook.create", "state": state}
+
+
+def canvas_draft(op_id: str, draft: dict) -> dict:
+    """A playbook card's draft as the editor reads a playbook (#3047): every file, the documents
+    parsed, and the revision it was made from (null for a new one). Blocking."""
+    from .playbooks import store
+
+    tree = store.tree_from_files(draft["files"])
+    files, documents = store._files_of(tree)
+    readme = files.get("README.md")
+    return {
+        "kind": "canvas",
+        "id": store._identity_id(tree),
+        "new": op_id == "playbook.create",
+        "revision": draft.get("revision") or None,
+        "files": files,
+        "documents": documents,
+        "readme": readme if isinstance(readme, str) else "",
+    }
+
+
 __all__ = [
+    "canvas_draft",
+    "canvas_state",
     "content_view",
     "prepare",
     "facts",

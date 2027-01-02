@@ -15,12 +15,13 @@ import { protect, rich } from "../../lib/i18n/rich";
 import { keep, said, type Said } from "../../lib/i18n/said";
 import { t as tr } from "../../lib/i18n/runtime";
 import { useT } from "../../lib/i18n/useT";
-import type { AskImportRow, AskLibraryContent, AskMcpLink, AskOperationCard } from "../../types/api";
+import type { AskCanvasState, AskImportRow, AskLibraryContent, AskMcpLink, AskOperationCard } from "../../types/api";
 import c from "./AskCards.module.css";
 import { libraryHref } from "./libraryHref";
 import { automationPath, workflowPath } from "../../lib/routes";
 import { WorkflowBlocks } from "../workflows/WorkflowBlocks";
 import { goCommandWhere, goDisclaimer, goDependencyWords, goVersionWords, toolchainWords } from "../mcp/repoLinkModel";
+import { useLibrarySaves } from "./libraryChanged";
 import { ReliesList, SpecialistContent } from "./SpecialistContent";
 
 const PREVIEW_LINES = 12;
@@ -387,7 +388,8 @@ export function LibraryContent({
   stale = false,
 }: {
   id: string;
-  onShown: (shown: boolean) => void;
+  /** `canvas`: where a playbook card's draft belongs (#3047). */
+  onShown: (shown: boolean, canvas?: AskCanvasState) => void;
   watch?: string;
   stale?: boolean;
 }) {
@@ -397,6 +399,7 @@ export function LibraryContent({
   const [retryable, setRetryable] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const has = useRef(false);
+  const saves = useLibrarySaves();
   useEffect(() => {
     // Confirm starts disabled (the card's own `shown` is false) and an error never enabled it,
     // so a retry has nothing to reset here.
@@ -406,7 +409,7 @@ export function LibraryContent({
         if (!live) return;
         has.current = true;
         setContent(body);
-        onShown(true);
+        onShown(true, "canvas" in body ? body.canvas : undefined);
       },
       (e: unknown) => {
         if (!live || has.current) return;
@@ -421,7 +424,7 @@ export function LibraryContent({
     return () => {
       live = false;
     };
-  }, [id, attempt, onShown, watch]);
+  }, [id, attempt, onShown, watch, saves]);
   if (error) {
     return (
       <div className={c.note} role="alert" data-testid="ask-library-error">
@@ -715,6 +718,24 @@ export function OpenWorkflow({ card }: { card: AskOperationCard }) {
     <Link className={c.libraryLink} to={workflowPath(made.id)} data-testid="ask-workflow-continue">
       {card.state === "partly_done" ? t("hqLibrary.open.continue") : t("hqLibrary.open.setup")}
     </Link>
+  );
+}
+
+/** What the Library holds where a playbook card belongs (#3047), when it is not what HQ read. */
+export function CanvasNote({ canvas }: { canvas: AskCanvasState }) {
+  const t = useT();
+  if (canvas.state === "open") return null;
+  return (
+    <div className={c.note} role="status" data-testid="ask-canvas-note" data-state={canvas.state}>
+      <span>
+        {canvas.state === "saved"
+          ? t("hqLibrary.canvas.saved")
+          : canvas.new
+            ? t("hqLibrary.canvas.taken", { id: canvas.id })
+            : t("hqLibrary.canvas.moved")}
+      </span>
+      {canvas.state === "saved" ? <OpenInLibrary saved={{ kind: "playbook", id: canvas.id }} /> : null}
+    </div>
   );
 }
 
